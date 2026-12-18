@@ -895,6 +895,15 @@ function urunDurumuGuncelle() {
     : '<span style="color:#b91c1c;">Yüklü ürün: 0 — Sebep: ' + esc(urunSebep || "bilinmiyor") + '</span>';
   if (sonOkunanDurum && !sonOkunanDurum.bulundu) {
     html += '<br><span style="color:#b45309;">Okunan: ' + esc(sonOkunanDurum.ham) + ' (Listede bulunamadı)</span>';
+    // Tanı: listede benzer (son 6 / ilk 6 hane aynı) kayıtlar varsa gösterilir; barkod farkını görmek için.
+    const h = sonOkunanDurum.ham.replace(/^0+/, "");
+    if (h.length >= 6) {
+      const son = h.slice(-6), ilk = h.slice(0, 6), benzer = [];
+      for (const k in urunler) { if (k.endsWith(son) || k.replace(/^0+/, "").startsWith(ilk)) { benzer.push(k + " = " + urunler[k]); if (benzer.length >= 3) break; } }
+      html += '<br><span style="color:#64748b;">Benzer kayıt: ' + (benzer.length ? esc(benzer.join(" | ")) : "yok") + '</span>';
+    }
+    const ornek = Object.keys(urunler).slice(0, 2).map(k => k + " (" + k.length + " hane)").join(", ");
+    html += '<br><span style="color:#64748b;">Listeden örnek anahtar: ' + esc(ornek) + '</span>';
   }
   html += '<br><span style="color:#64748b;">Sürüm: ' + esc(SURUM || "?") + ' · Ürün haritası: ' + sayi + '</span>';
   el.innerHTML = html;
