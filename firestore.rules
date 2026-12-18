@@ -1,0 +1,100 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signedIn(){return request.auth != null;}
+  function profilePath(){return /databases/$(database)/documents/profiles/$(request.auth.uid);}
+  function hasProfile(){return signedIn() && exists(profilePath());}
+  function me(){return get(profilePath()).data;}
+  function activeUser(){return hasProfile() && me().active == true;}
+  function isAdmin(){return activeUser() && me().role == 'admin';}
+  // Şube: profilde subeId yoksa yönetici "tum", personel "osmangazi" sayılır (eski hesaplar bozulmaz).
+  function mySube(){return me().get('subeId', me().role == 'admin' ? 'tum' : 'osmangazi');}
+  function tumSube(){return mySube() == 'tum';}
+  function gecerliSube(s){return s in ['osmangazi','hatip'];}
+  // Yeni yazılan belgede subeId varsa geçerli ve kullanıcının şubesine uygun olmalı. subeId YOKSA kabul edilir:
+  // sayfayı henüz yenilememiş eski sürümdeki telefonlar subeId göndermez, kayıt atarken hata almamalı.
+  function subeYazimiUygun(){
+   return !('subeId' in request.resource.data) ||
+          (gecerliSube(request.resource.data.subeId) && (tumSube() || request.resource.data.subeId == mySube()));
+  }
+  // Güncellemede subeId varsa geçerli olmalı ve belgede zaten varsa değişmemeli (şubesiz eski belgeye şube yazılabilir).
+  function subeGuncellemesiUygun(){
+   return !('subeId' in request.resource.data) ||
+          (gecerliSube(request.resource.data.subeId) &&
+           (!('subeId' in resource.data) || request.resource.data.subeId == resource.data.subeId));
+  }
+  // Personel yetkisi: yönetici her zaman yetkilidir; personelde profil.izinler.<anahtar> yoksa varsayılan d kullanılır.
+  function perm(k, d){return activeUser() && (isAdmin() || me().get('izinler', {}).get(k, d));}
+
+  match /profiles/{uid} {
+   allow get: if isAdmin() || (activeUser() && request.auth.uid == uid) || (signedIn() && request.auth.uid == uid && uid == 'g5Xh05fD0zcsWoa04nrrcKCH5me2');
+   allow list: if isAdmin();
+   allow create: if isAdmin() || (signedIn() && request.auth.uid == uid && uid == 'g5Xh05fD0zcsWoa04nrrcKCH5me2' && request.resource.data.keys().hasOnly(['ad','email','role','active']) && request.resource.data.role == 'admin' && request.resource.data.active == true && request.resource.data.email == request.auth.token.email);
+   allow update: if isAdmin();
+   allow delete: if isAdmin() && resource.data.role == 'personel';
+  }
+
+  // Ürün listesi iki şube için ortaktır. Yazma: yönetici veya "ürün listesi düzenleme" yetkili personel.
+  match /products/{barcode} { allow read: if activeUser(); allow create, update, delete: if perm('urunDuzenle', false); }
+  match /productBuckets/{bucketId} { allow read: if activeUser(); allow create, update, delete: if perm('urunDuzenle', false); }
+
+  // meta/urunListesi: ürün listesi sürümü. meta/subeler: şube adları. meta/uygulama: yayınlanan uygulama sürümü (guncelSurum).
+  match /meta/{docId} {
+   allow read: if activeUser();
+   allow create, update: if (docId == 'urunListesi' && perm('urunDuzenle', false))
+     || (docId == 'subeler' && isAdmin() && tumSube())
+     || (docId == 'uygulama' && isAdmin() && tumSube() && request.resource.data.guncelSurum is string);
+   allow delete: if false;
+  }
+
+  match /invoices/{invoiceId} {
+   // Personel yalnızca kendi kayıtlarını okur (şube alanı olsun olmasın). Yönetici: "Tüm Şubeler" ise hepsini, şubeye bağlıysa yalnızca kendi şubesini.
+   allow read: if activeUser() && (
+     resource.data.ownerUid == request.auth.uid ||
+     (isAdmin() && (tumSube() || resource.data.subeId == mySube())));
+   allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid
+     && subeYazimiUygun()
+     && !('silindi' in request.resource.data);
+   allow update: if activeUser() && request.resource.data.ownerUid == resource.data.ownerUid && subeGuncellemesiUygun() && (
+     // Yönetici: tüm şubeler yöneticisi hepsini, şubeye bağlı yönetici yalnızca kendi şubesini günceller (çöpe alma/geri yükleme dahil).
+     (isAdmin() && (tumSube() || resource.data.get('subeId', '') == mySube())) ||
+     // Personel: yalnızca kendi, çöpte olmayan faturası; düzenleme ve silme (çöp kutusuna alma) ayrı yetkilerle.
+     (!isAdmin() && resource.data.ownerUid == request.auth.uid
+        && resource.data.get('silindi', false) != true
+        && (request.resource.data.get('silindi', false) == true ? perm('faturaSil', false) : perm('faturaDuzenle', true))));
+   // GEÇİŞ SÜRESİ: eski sürümdeki yönetici telefonları doğrudan siler, bu yüzden her yönetici silebilir.
+   // Herkes yenilendikten sonra sıkılaştırmak için: ... && resource.data.get('silindi', false) == true
+   allow delete: if isAdmin() && (tumSube() || resource.data.get('subeId', '') == mySube());
+  }
+
+  match /drafts/{uid} {
+   // Kendi taslağı her zaman okunur/yazılır (şubesiz eski taslak dahil); yönetici başkasının taslağında şube kuralına uyar.
+   allow read: if activeUser() && (request.auth.uid == uid ||
+     (isAdmin() && (resource == null || tumSube() || resource.data.get('subeId', 'osmangazi') == mySube())));
+   allow create, update: if activeUser() && (request.auth.uid == uid || isAdmin()) && subeYazimiUygun();
+   allow delete: if activeUser() && (request.auth.uid == uid || isAdmin());
+  }
+
+  match /unlisted/{reportId} {
+   allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid
+     && subeYazimiUygun()
+     && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64
+     && (!('fotoBase64' in request.resource.data) || request.resource.data.fotoBase64.size() < 900000);
+   allow read: if isAdmin() && (tumSube() || resource.data.subeId == mySube());
+   allow update, delete: if isAdmin() && (tumSube() || resource.data.get('subeId', '') == mySube());
+  }
+
+  // İşlem geçmişi: herkes yalnızca kendi adına kayıt ekleyebilir; kayıt değiştirilemez/silinemez; yalnızca yönetici okur.
+  match /auditLog/{logId} {
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid
+     && (gecerliSube(request.resource.data.subeId) || (request.resource.data.subeId == 'tum' && tumSube()))
+     && request.resource.data.islem is string && request.resource.data.ozet is string
+     && request.resource.data.ozet.size() <= 300
+     && request.resource.data.ts == request.time;
+   allow read: if isAdmin() && (tumSube() || resource.data.subeId == mySube());
+   allow update, delete: if false;
+  }
+
+  match /{document=**} { allow read, write: if false; }
+ }
+}

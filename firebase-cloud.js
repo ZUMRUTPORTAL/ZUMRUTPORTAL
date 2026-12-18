@@ -1,6 +1,7 @@
 /* Zümrüt Portal: Firebase Authentication + Cloud Firestore */
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $ = id => document.getElementById(id);
+
 const firebaseConfig = {
   apiKey: "AIzaSyBfJxNuc23OYYQcRffkDyxcXRO0VxD_BxA",
   authDomain: "zpor-b2549.firebaseapp.com",
@@ -9,9 +10,12 @@ const firebaseConfig = {
   messagingSenderId: "649673985347",
   appId: "1:649673985347:web:dfc259c1fd2265907833f6"
 };
+
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+// Yerel önbellek: sayfa yenilemede ve yeniden girişte yalnızca değişen belgeler okunur (kota tasarrufu).
+db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
 // İlk kurulum için yalnızca proje sahibinin Firebase Auth UID'si yönetici profili açabilir.
 const ADMIN_BOOTSTRAP_UID = "g5Xh05fD0zcsWoa04nrrcKCH5me2";
 // Personel eklerken adminin ana oturumunu kapatmamak için ayrı Auth nesnesi.
@@ -24,44 +28,183 @@ const Depo = {
   yaz(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
   sil(k) { localStorage.removeItem(k); }
 };
-let kullanicilar = [], aktifKullanici = null, aktifKalemler = [], tumFaturalar = {}, urunler = {};
+
+let kullanicilar = [];
+let aktifKullanici = null;
+let aktifKalemler = [];
+let tumFaturalar = {};
+let urunler = {};
 let sesAcik = Depo.oku("zumrut_ses", true);
-let html5QrCode = null, kameraAcik = false, fenerAcik = false, kilit = false, sonOkunan = "", sonOkunanZaman = 0, yuklenenUid = "";
+let hizliTarama = Depo.oku("zumrut_hizli_tarama", false);
+let html5QrCode = null;
+let kameraAcik = false;
+let fenerAcik = false;
+let kilit = false;
+let sonOkunan = "";
+let sonOkunanZaman = 0;
+let yuklenenUid = "";
+let duzenlenenFaturaId = "";
+let duzenlenenFaturaOwnerUid = "";
+let duzenlenenFaturaPersonel = "";
+let canliAbonelikler = [];
+let kayitsizlar = [];
+let kayitsizQr = null;
+let kayitsizFotoData = "";
+let bekleyenBarkod = "";
+
+/* SÜRÜM, ŞUBE VE YETKİ ALTYAPISI */
+// Sürüm numarası, bu dosyayı yükleyen <script src="firebase-cloud.js?v=..."> etiketinden okunur; tek kaynak index.html'dir.
+const SURUM = (() => { try { return new URL(document.currentScript.src).searchParams.get("v") || ""; } catch (e) { return ""; } })();
+const SUBE_IDLERI = ["osmangazi", "hatip"];
+let subeler = { osmangazi: "Osmangazi", hatip: "Hatıp" };   // meta/subeler belgesiyle yönetici tarafından değiştirilebilir
+let subeFiltre = "";                                          // yalnızca "Tüm Şubeler" yetkilisi için: "" = tümü
+const VARSAYILAN_IZIN = { raporGor: true, faturaDuzenle: true, faturaSil: false, urunDuzenle: false };
+const IZIN_ETIKETLERI = {
+  raporGor: "Excel / PDF rapor alma",
+  faturaDuzenle: "Geçmiş faturayı düzenleme",
+  faturaSil: "Fatura silme (çöp kutusuna)",
+  urunDuzenle: "Ürün listesi düzenleme"
+};
+let copFaturalar = {};
+let urunSurum = 0;           // cihazdaki ürün listesinin sürümü
+let sonMetaSurum = -1;       // sunucudaki en son görülen sürüm
+let urunKovalarOturumdaCekildi = false;
+
+function tumSube() { return !!aktifKullanici && aktifKullanici.subeId === "tum"; }
+function subeAdi(id) { return id === "tum" ? "Tüm Şubeler" : (subeler[id] || id || "Belirtilmemiş"); }
+// subeId'si olmayan eski faturada: sahibinin profilindeki şube (biliniyorsa), yoksa Osmangazi sayılır.
+function faturaSubeId(f) {
+  if (!f) return "osmangazi";
+  if (f.subeId) return f.subeId;
+  const p = f.ownerUid && kullanicilar.find(u => u.id === f.ownerUid);
+  const s = p ? profilSubeId(p) : "";
+  return SUBE_IDLERI.includes(s) ? s : "osmangazi";
+}
+// "20261219-2" biçimli sürümleri karşılaştırır (a > b ise 1, a < b ise -1; çözümlenemezse 0).
+function surumKarsilastir(a, b) {
+  const p = s => { const m = /^(\d+)-(\d+)$/.exec(String(s || "")); return m ? [+m[1], +m[2]] : null; };
+  const x = p(a), y = p(b);
+  if (!x || !y) return 0;
+  return x[0] !== y[0] ? Math.sign(x[0] - y[0]) : Math.sign(x[1] - y[1]);
+}
+function subeUygun(f) { return !subeFiltre || faturaSubeId(f) === subeFiltre; }
+function izinVar(k) {
+  if (!aktifKullanici) return false;
+  if (aktifKullanici.rol === "admin") return true;
+  const i = aktifKullanici.izinler || {};
+  return i[k] === undefined ? !!VARSAYILAN_IZIN[k] : !!i[k];
+}
+function urunYetkisi() { return izinVar("urunDuzenle"); }
+// Yeni kayıtların şubesi: şubeye bağlı kullanıcıda kendi şubesi, "Tüm Şubeler" yetkilisinde ekrandaki seçim.
+function aktifSayimSubesi() {
+  if (!aktifKullanici) return "osmangazi";
+  if (aktifKullanici.subeId !== "tum") return aktifKullanici.subeId;
+  const s = $("sayimSube") && $("sayimSube").value;
+  return SUBE_IDLERI.includes(s) ? s : (Depo.oku("zumrut_sayim_sube", "osmangazi"));
+}
+function faturaSorgusu() {
+  // Personel yalnızca kendi kayıtlarını okur (tek koşul, indeks gerekmez; eski şubesiz faturalar da gelir).
+  // Şubeye bağlı yönetici yalnızca kendi şubesini, "Tüm Şubeler" yöneticisi hepsini okur.
+  const q = db.collection("invoices");
+  if (aktifKullanici.rol !== "admin") return q.where("ownerUid", "==", aktifKullanici.id);
+  return tumSube() ? q : q.where("subeId", "==", aktifKullanici.subeId);
+}
+function faturalariAyir(snap) {
+  tumFaturalar = {};
+  copFaturalar = {};
+  snap.forEach(d => {
+    const o = Object.assign({ id: d.id }, d.data());
+    if (o.silindi === true) copFaturalar[d.id] = o; else tumFaturalar[d.id] = o;
+  });
+}
+function gorunenFaturalar() { return Object.values(tumFaturalar).filter(subeUygun); }
+
+// İşlem geçmişi (audit log): kritik işlemlerde bir belge yazar; hata işlemi engellemez.
+function islemKaydet(islem, ozet, hedef, subeId) {
+  if (!aktifKullanici) return;
+  db.collection("auditLog").add({
+    ts: firebase.firestore.FieldValue.serverTimestamp(),
+    uid: aktifKullanici.id,
+    ad: aktifKullanici.ad || "",
+    // Fatura işlemlerinde faturanın şubesi verilir. Ortak/genel işlemlerde (ürün listesi, personel, şube ayarları) kullanıcının
+    // kendi şubesi yazılır; "Tüm Şubeler" yetkilisi için bu "tum" olur.
+    subeId: subeId || aktifKullanici.subeId,
+    islem,
+    ozet: String(ozet || "").slice(0, 300),
+    hedef: String(hedef || "").slice(0, 120)
+  }).catch(e => console.error("İşlem geçmişi yazılamadı", e));
+}
 
 function hataMetni(e) {
-  const m = {"auth/invalid-credential":"E-posta veya şifre hatalı.","auth/user-not-found":"Bu e-posta için hesap bulunamadı.","auth/wrong-password":"E-posta veya şifre hatalı.","auth/invalid-email":"E-posta adresini kontrol edin.","auth/email-already-in-use":"Bu e-posta zaten kayıtlı.","auth/weak-password":"Şifre en az 6 karakter olmalı.","auth/too-many-requests":"Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.","auth/network-request-failed":"İnternet bağlantısını kontrol edin.","permission-denied":"Firestore güvenlik kuralları veya kullanıcı yetkileri eksik."};
+  const m = {
+    "auth/invalid-credential": "E-posta veya şifre hatalı.",
+    "auth/user-not-found": "Bu e-posta için hesap bulunamadı.",
+    "auth/wrong-password": "E-posta veya şifre hatalı.",
+    "auth/invalid-email": "E-posta adresini kontrol edin.",
+    "auth/email-already-in-use": "Bu e-posta zaten kayıtlı.",
+    "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+    "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
+    "auth/network-request-failed": "İnternet bağlantısını kontrol edin.",
+    "permission-denied": "Firestore güvenlik kuralları veya kullanıcı yetkileri eksik.",
+    "resource-exhausted": "Firebase günlük ücretsiz kotası doldu. Kota her gün gece yarısı (Pasifik saati, Türkiye'de yaklaşık 11:00) sıfırlanır; sonra tekrar deneyin."
+  };
   return m[e && e.code] || (e && e.message) || "İşlem tamamlanamadı.";
 }
-function girisHatasi(s) { $("loginHata").innerText = s; $("loginHata").style.display = "block"; }
-async function girisYap() {
-  const email = $("loginEmail").value.trim().toLowerCase(), sifre = $("loginSifre").value;
-  if (!email || !sifre) { girisHatasi("E-posta ve şifre girin."); return; }
-  try { $("loginHata").style.display = "none"; await auth.signInWithEmailAndPassword(email, sifre); }
-  catch (e) { girisHatasi(hataMetni(e)); }
+
+function girisHatasi(s) {
+  $("loginHata").innerText = s;
+  $("loginHata").style.display = "block";
 }
+
+async function girisYap() {
+  const email = $("loginEmail").value.trim().toLowerCase();
+  const sifre = $("loginSifre").value;
+  if (!email || !sifre) { girisHatasi("E-posta ve şifre girin."); return; }
+  try {
+    $("loginHata").style.display = "none";
+    await auth.signInWithEmailAndPassword(email, sifre);
+  } catch (e) {
+    girisHatasi(hataMetni(e));
+  }
+}
+
 async function sifreSifirlamaIste() {
   const email = $("loginEmail").value.trim().toLowerCase();
   if (!email) { girisHatasi("Önce e-posta adresinizi yazın."); return; }
-  try { await auth.sendPasswordResetEmail(email); alert("Şifre sıfırlama bağlantısı e-postanıza gönderildi."); }
-  catch (e) { girisHatasi(hataMetni(e)); }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    alert("Şifre sıfırlama bağlantısı e-postanıza gönderildi.");
+  } catch (e) {
+    girisHatasi(hataMetni(e));
+  }
 }
+
 async function bulutFaturalariYukle() {
-  let q = db.collection("invoices");
-  if (aktifKullanici.rol !== "admin") q = q.where("ownerUid", "==", aktifKullanici.id);
-  const snap = await q.get(); tumFaturalar = {};
-  snap.forEach(d => { tumFaturalar[d.id] = Object.assign({id:d.id}, d.data()); });
+  faturalariAyir(await faturaSorgusu().get());
 }
+
+async function subeAdlariniYukle() {
+  try {
+    const s = await db.collection("meta").doc("subeler").get();
+    if (s.exists) {
+      const d = s.data() || {};
+      SUBE_IDLERI.forEach(id => { if (typeof d[id] === "string" && d[id].trim()) subeler[id] = d[id].trim(); });
+    }
+  } catch (e) { /* belge yoksa ya da okunamazsa varsayılan adlar kullanılır */ }
+}
+
 async function bulutVerisiniYukle() {
   if (aktifKullanici.rol === "admin") {
-    const p = await db.collection("profiles").get(); kullanicilar = p.docs.map(d => Object.assign({id:d.id}, d.data()));
+    const p = await db.collection("profiles").get();
+    kullanicilar = p.docs.map(d => Object.assign({ id: d.id }, d.data()));
   } else {
     const p = await db.collection("profiles").doc(aktifKullanici.id).get();
-    kullanicilar = p.exists ? [Object.assign({id:p.id}, p.data())] : [];
+    kullanicilar = p.exists ? [Object.assign({ id: p.id }, p.data())] : [];
   }
-  const products = await db.collection("products").get(); urunler = {};
-  products.forEach(d => { urunler[d.id] = d.data().ad || ""; });
-  await bulutFaturalariYukle();
+  // Ürünler ve faturalar burada tekrar okunmaz: firebaseKaydet() içindeki canlı dinleyiciler aynı verileri
+  // zaten getirir. İkisini birden yapmak her girişte okuma sayısını ikiye katlıyordu.
 }
+
 async function profileYukle(user) {
   if (yuklenenUid === user.uid && aktifKullanici) return;
   yuklenenUid = user.uid;
@@ -69,198 +212,2604 @@ async function profileYukle(user) {
     const profileRef = db.collection("profiles").doc(user.uid);
     let snap = await profileRef.get();
     if (!snap.exists && user.uid === ADMIN_BOOTSTRAP_UID) {
-      await profileRef.set({ad:"İbrahim Etem Korhan",email:user.email || "",role:"admin",active:true});
+      await profileRef.set({ ad: "İbrahim Etem Korhan", email: user.email || "", role: "admin", active: true });
       snap = await profileRef.get();
     }
-    if (!snap.exists || snap.data().active !== true) throw new Error("Bu hesapta etkin portal profili yok. İlk yönetici profilini kurulum kılavuzuna göre oluşturun.");
+    if (!snap.exists || snap.data().active !== true) {
+      throw new Error("Bu hesapta etkin portal profili yok. Yönetici ile iletişime geçin.");
+    }
     const p = snap.data();
-    aktifKullanici = {id:user.uid, email:user.email || p.email || "", ad:p.ad || user.email || "Kullanıcı", rol:p.role || "personel"};
+    aktifKullanici = {
+      id: user.uid,
+      email: user.email || p.email || "",
+      ad: p.ad || user.email || "Kullanıcı",
+      rol: p.role || "personel",
+      // Şubesi atanmamış yönetici tüm şubeleri, şubesi atanmamış personel Osmangazi'yi görür (eski hesaplar bozulmasın).
+      subeId: (p.subeId === "tum" || SUBE_IDLERI.includes(p.subeId)) ? p.subeId : (p.role === "admin" ? "tum" : "osmangazi"),
+      izinler: p.izinler || {}
+    };
+    await subeAdlariniYukle();
     await bulutVerisiniYukle();
-    $("loginOverlay").style.display = "none"; $("anaUygulama").style.display = "block";
-    $("aktifKullaniciTag").innerText = "👤 " + aktifKullanici.ad; $("personelAd").value = aktifKullanici.ad; portalYetkiAyarla(aktifKullanici.rol);
-    $("loginSifre").value = ""; $("loginHata").style.display = "none"; sesButonuGuncelle(); await taslakYukle();
-    if (aktifKullanici.rol === "admin") { $("adminPaneli").style.display = "none"; faturaListesiGuncelle(); await adminKullaniciTablosuCiz(); urunMetniniDoldur(); }
-    else { $("adminPaneli").style.display = "none"; }
+    $("loginOverlay").style.display = "none";
+    $("anaUygulama").style.display = "block";
+    $("aktifKullaniciTag").innerText = "👤 " + aktifKullanici.ad;
+    $("personelAd").value = aktifKullanici.ad;
+    portalYetkiAyarla(aktifKullanici.rol);
+    arayuzuSubeVeYetkiyeGoreKur();
+    $("loginSifre").value = "";
+    $("loginHata").style.display = "none";
+    sesButonuGuncelle();
+    if ($("hizliTaramaModu")) $("hizliTaramaModu").checked = !!hizliTarama;
+    await taslakYukle();
+    personelGecmisFaturalariGuncelle();
+    if (aktifKullanici.rol === "admin") {
+      $("adminPaneli").style.display = "none";
+      faturaPersonelFiltreDoldur();
+      faturaListesiGuncelle();
+      await adminKullaniciTablosuCiz();
+      urunMetniniDoldur();
+    } else {
+      $("adminPaneli").style.display = "none";
+    }
+    portalOzetCiz();
     firebaseKaydet();
   } catch (e) {
-    yuklenenUid = ""; aktifKullanici = null; girisHatasi(hataMetni(e)); await auth.signOut();
+    yuklenenUid = "";
+    aktifKullanici = null;
+    girisHatasi(hataMetni(e));
+    await auth.signOut();
   }
 }
-auth.onAuthStateChanged(user => {
-  if (user) profileYukle(user);
-  else { canliDinleyicileriKapat(); yuklenenUid=""; aktifKullanici=null; kullanicilar=[]; tumFaturalar={}; urunler={}; aktifKalemler=[]; $("anaUygulama").style.display="none"; $("loginOverlay").style.display="flex"; }
-});
-async function cikisYap() { await kameraKapat(); await auth.signOut(); }
 
-let canliAbonelikler = [], kayitsizlar = [], kayitsizQr = null, kayitsizFotoData = "";
-function canliDinleyicileriKapat() { canliAbonelikler.forEach(unsub => { try { unsub(); } catch(e) {} }); canliAbonelikler=[]; }
+auth.onAuthStateChanged(user => {
+  if (user) {
+    profileYukle(user);
+  } else {
+    canliDinleyicileriKapat();
+    yuklenenUid = "";
+    aktifKullanici = null;
+    kullanicilar = [];
+    tumFaturalar = {};
+    copFaturalar = {};
+    urunler = {};
+    urunSurum = 0;
+    sonMetaSurum = -1;
+    urunKovalarOturumdaCekildi = false;
+    subeFiltre = "";
+    aktifKalemler = [];
+    kayitsizlar = [];
+    duzenlemeDurumTemizle();
+    $("anaUygulama").style.display = "none";
+    $("loginOverlay").style.display = "flex";
+  }
+});
+
+async function cikisYap() {
+  await kameraKapat();
+  await auth.signOut();
+}
+
+function canliDinleyicileriKapat() {
+  canliAbonelikler.forEach(unsub => { try { unsub(); } catch (e) {} });
+  canliAbonelikler = [];
+}
+
 function firebaseKaydet() {
   if (!aktifKullanici) return;
   canliDinleyicileriKapat();
-  $("bulutDurum").innerText = "Firestore canlı eşitlemesi bağlı. Değişiklikler diğer cihazlara aktarılıyor.";
-  const p = db.collection("products").onSnapshot(s => {
-    urunler={}; s.forEach(d => { urunler[d.id]=d.data().ad||""; });
-    if (aktifKullanici && aktifKullanici.rol==="admin" && document.activeElement !== $("urunMetin")) urunMetniniDoldur();
-    tabloCiz();
-  }, e => { $("bulutDurum").innerText="Ürün eşitleme hatası: "+hataMetni(e); });
-  let iq=db.collection("invoices"); if(aktifKullanici.rol!=="admin") iq=iq.where("ownerUid","==",aktifKullanici.id);
-  const i=iq.onSnapshot(s => {
-    tumFaturalar={}; s.forEach(d=>{tumFaturalar[d.id]=Object.assign({id:d.id},d.data());});
-    if(aktifKullanici && aktifKullanici.rol==="admin") faturaListesiGuncelle();
-  },e=>{ $("bulutDurum").innerText="Fatura eşitleme hatası: "+hataMetni(e); });
-  canliAbonelikler.push(p,i);
-  if(aktifKullanici.rol==="admin") {
-    const u=db.collection("profiles").onSnapshot(s=>{
-      kullanicilar=s.docs.map(d=>Object.assign({id:d.id},d.data()));
-      const me=kullanicilar.find(x=>x.id===aktifKullanici.id);
-      if(!me || me.active!==true){auth.signOut();return;}
-      if(me.ad && me.ad!==aktifKullanici.ad){aktifKullanici.ad=me.ad;$("aktifKullaniciTag").innerText="👤 "+me.ad;$("personelAd").value=me.ad;}
+  $("bulutDurum").innerText = "Firestore canlı eşitlemesi bağlı. Değişiklikler diğer cihazlara anlık aktarılıyor.";
+
+  // Ürün listesi: yalnızca 1 küçük metadata belgesi dinlenir; 64 kova ancak sürüm değişince yeniden indirilir.
+  const p = urunListesiBaslat();
+
+  const i = faturaSorgusu().onSnapshot(s => {
+    faturalariAyir(s);
+    personelGecmisFaturalariGuncelle();
+    if (aktifKullanici && aktifKullanici.rol === "admin") {
+      faturaPersonelFiltreDoldur();
+      faturaListesiGuncelle();
+      copKutusuCiz();
+      eskiFaturalaraSubeAta();
+    }
+    portalOzetCiz();
+  }, e => { $("bulutDurum").innerText = "Fatura eşitleme hatası: " + hataMetni(e); });
+
+  // Yeni sürüm uyarısı: meta/uygulama.guncelSurum bu cihazdaki sürümden yeniyse üstte uyarı çubuğu gösterilir.
+  const g = db.collection("meta").doc("uygulama").onSnapshot(uygulamaSurumunuKontrolEt, () => { /* kurallar henüz yayınlanmadıysa sessizce geç */ });
+
+  canliAbonelikler.push(p, i, g);
+
+  if (aktifKullanici.rol === "admin") {
+    const u = db.collection("profiles").onSnapshot(s => {
+      kullanicilar = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      const me = kullanicilar.find(x => x.id === aktifKullanici.id);
+      if (!me || me.active !== true) { auth.signOut(); return; }
+      if (me.ad && me.ad !== aktifKullanici.ad) {
+        aktifKullanici.ad = me.ad;
+        $("aktifKullaniciTag").innerText = "👤 " + me.ad + " · " + subeAdi(aktifKullanici.subeId);
+        $("personelAd").value = me.ad;
+      }
       adminKullaniciTablosuCiz();
-    },e=>{ $("bulutDurum").innerText="Kullanıcı eşitleme hatası: "+hataMetni(e); });
-    const k=db.collection("unlisted").orderBy("createdAt","desc").onSnapshot(s=>{
-      kayitsizlar=s.docs.map(d=>Object.assign({id:d.id},d.data())); kayitsizlariCiz();
-    },e=>{ $("bulutDurum").innerText="Bildirim eşitleme hatası: "+hataMetni(e); });
-    canliAbonelikler.push(u,k);
+      faturaPersonelFiltreDoldur();
+    }, e => { $("bulutDurum").innerText = "Kullanıcı eşitleme hatası: " + hataMetni(e); });
+
+    // Şubeye bağlı yönetici yalnızca kendi şubesinin bildirimlerini okuyabilir (sıralama tarayıcıda yapılır, bileşik indeks gerekmesin).
+    const kq = tumSube()
+      ? db.collection("unlisted").orderBy("createdAt", "desc")
+      : db.collection("unlisted").where("subeId", "==", aktifKullanici.subeId);
+    const k = kq.onSnapshot(s => {
+      kayitsizlar = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      if (!tumSube()) kayitsizlar.sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
+      kayitsizlariCiz();
+      portalOzetCiz();
+    }, e => { $("bulutDurum").innerText = "Bildirim eşitleme hatası: " + hataMetni(e); });
+
+    canliAbonelikler.push(u, k);
   }
 }
 
+/* TARİH VE SIRALAMA YARDIMCILARI */
+function faturaTarihi(f) {
+  if (!f) return new Date(0);
+  if (f.updatedAt && typeof f.updatedAt.toDate === "function") return f.updatedAt.toDate();
+  if (f.createdAt && typeof f.createdAt.toDate === "function") return f.createdAt.toDate();
+  if (f.updatedAt && typeof f.updatedAt.seconds === "number") return new Date(f.updatedAt.seconds * 1000);
+  if (f.createdAt && typeof f.createdAt.seconds === "number") return new Date(f.createdAt.seconds * 1000);
+  if (typeof f.tarih === "string") {
+    const m = f.tarih.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+      return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+    }
+  }
+  return new Date(0);
+}
+
+function tarihYmd(date) {
+  if (!date || date.getTime() <= 0) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return y + "-" + m + "-" + d;
+}
+
+/* ANA MENÜ CANLI ÖZET KARTLARI */
+function portalOzetCiz() {
+  const wrap = $("portalOzetKartlar");
+  if (!wrap || !aktifKullanici) return;
+
+  const isAdmin = aktifKullanici.rol === "admin";
+  const faturaList = gorunenFaturalar();
+  const bugunYmd = tarihYmd(new Date());
+  const bugunFaturaSayisi = faturaList.filter(f => tarihYmd(faturaTarihi(f)) === bugunYmd).length;
+  const toplamAdet = faturaList.reduce((acc, f) => acc + (f.kalemler || []).reduce((m, x) => m + (+x.adet || 0), 0), 0);
+  const urunSayisi = Object.keys(urunler).length;
+  const kayitsizSayisi = kayitsizlar.length;
+
+  // Rozetleri güncelle
+  const navBadge = $("navKayitsizBadge");
+  if (navBadge) {
+    navBadge.innerText = kayitsizSayisi;
+    navBadge.style.display = isAdmin && kayitsizSayisi > 0 ? "inline-block" : "none";
+  }
+  const tileBadge = $("tileKayitsizBadge");
+  if (tileBadge) {
+    tileBadge.innerText = kayitsizSayisi + " yeni bildirim";
+    tileBadge.style.display = isAdmin && kayitsizSayisi > 0 ? "inline-block" : "none";
+  }
+
+  if (isAdmin) {
+    wrap.innerHTML =
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'yonetim\',\'faturalar\')">' +
+        '<span class="kpi-label">Toplam Fatura</span>' +
+        '<span class="kpi-value">' + faturaList.length + '</span>' +
+        '<span class="kpi-sub">Bugün: ' + bugunFaturaSayisi + ' fatura</span>' +
+      '</div>' +
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'yonetim\',\'faturalar\')">' +
+        '<span class="kpi-label">Sayılan Toplam Adet</span>' +
+        '<span class="kpi-value">' + toplamAdet.toLocaleString("tr-TR") + '</span>' +
+        '<span class="kpi-sub">Tüm kayıtlı faturalar</span>' +
+      '</div>' +
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'yonetim\',\'kayitsiz\')">' +
+        '<span class="kpi-label">Bekleyen Ürün Bildirimi</span>' +
+        '<span class="kpi-value' + (kayitsizSayisi > 0 ? ' accent' : '') + '">' + kayitsizSayisi + '</span>' +
+        '<span class="kpi-sub">' + (kayitsizSayisi > 0 ? 'İncelemek için tıklayın' : 'Bekleyen bildirim yok') + '</span>' +
+      '</div>' +
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'yonetim\',\'urunler\')">' +
+        '<span class="kpi-label">Kayıtlı Ürün</span>' +
+        '<span class="kpi-value">' + urunSayisi.toLocaleString("tr-TR") + '</span>' +
+        '<span class="kpi-sub">Aktif ürün kataloğu</span>' +
+      '</div>';
+  } else {
+    const taslakAdet = aktifKalemler.reduce((a, k) => a + (+k.adet || 0), 0);
+    wrap.innerHTML =
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'sayim\',\'aktif\')">' +
+        '<span class="kpi-label">Aktif Taslak</span>' +
+        '<span class="kpi-value' + (aktifKalemler.length > 0 ? ' accent' : '') + '">' + aktifKalemler.length + ' kalem</span>' +
+        '<span class="kpi-sub">Toplam ' + taslakAdet + ' adet</span>' +
+      '</div>' +
+      '<div class="kpi-card clickable" onclick="portalBolumAc(\'sayim\',\'gecmis\')">' +
+        '<span class="kpi-label">Kayıtlı Faturalarım</span>' +
+        '<span class="kpi-value">' + faturaList.length + '</span>' +
+        '<span class="kpi-sub">Bugün: ' + bugunFaturaSayisi + ' fatura</span>' +
+      '</div>' +
+      '<div class="kpi-card">' +
+        '<span class="kpi-label">Kayıtlı Ürün Kataloğu</span>' +
+        '<span class="kpi-value">' + urunSayisi.toLocaleString("tr-TR") + '</span>' +
+        '<span class="kpi-sub">Barkod eşleşmesi aktif</span>' +
+      '</div>';
+  }
+}
+
+/* SEKMELER */
 function adminSekmeDegis(t) {
-  ["faturalar","kayitsiz","kullanicilar","urunler","bulut"].forEach(x => {
-    $("adminSekme"+x[0].toUpperCase()+x.slice(1)).style.display = x===t ? "block" : "none";
-    $("btnTab"+x[0].toUpperCase()+x.slice(1)).className = x===t ? "active" : "";
+  // Yönetici olmayan ama ürün listesi yetkisi olan personel yalnızca "Ürün Listesi" sekmesini görür.
+  if (aktifKullanici && aktifKullanici.rol !== "admin") t = "urunler";
+  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut"].forEach(x => {
+    const panel = $("adminSekme" + x[0].toUpperCase() + x.slice(1));
+    const btn = $("btnTab" + x[0].toUpperCase() + x.slice(1));
+    if (panel) panel.style.display = x === t ? "block" : "none";
+    if (btn) btn.className = x === t ? "active" : "";
+  });
+  if (t === "cop") copKutusuCiz();
+  if (t === "karsilastir") karsFaturaListesiDoldur();
+  if (t === "gecmis" && !islemKayitlari.length) islemGecmisiYukle();
+}
+
+function sayimSekmeDegis(t) {
+  const isAktif = t !== "gecmis";
+  if ($("sayimSekmeAktif")) $("sayimSekmeAktif").style.display = isAktif ? "block" : "none";
+  if ($("sayimSekmeGecmis")) $("sayimSekmeGecmis").style.display = isAktif ? "none" : "block";
+  if ($("btnSayimTabAktif")) $("btnSayimTabAktif").className = isAktif ? "active" : "";
+  if ($("btnSayimTabGecmis")) $("btnSayimTabGecmis").className = isAktif ? "" : "active";
+  if (!isAktif) {
+    kameraKapat();
+    personelGecmisFaturalariGuncelle();
+  }
+}
+
+/* KAYITSIZ ÜRÜNLER */
+function kayitsizlariCiz() {
+  if (!$("kayitsizUrunListesi")) return;
+  $("kayitsizSayacBadge").innerText = kayitsizlar.length;
+  if (!kayitsizlar.length) {
+    $("kayitsizUrunListesi").innerHTML = '<div class="not">Bekleyen ürün bildirimi yok.</div>';
+    return;
+  }
+  $("kayitsizUrunListesi").innerHTML = kayitsizlar.map(x => {
+    const img = typeof x.fotoBase64 === "string" && x.fotoBase64.startsWith("data:image/")
+      ? '<img class="kayitsiz-thumb" src="' + esc(x.fotoBase64) + '" alt="Ürün fotoğrafı" title="Büyütmek için tıklayın" onclick="resimOnizle(this.src)">'
+      : '';
+    return '<div class="kayitsiz-item">' +
+      img +
+      '<div style="flex:1">' +
+        '<b>' + esc(x.barkod || "") + '</b>' +
+        '<div>' + esc(x.not || "Ürün adı girilmemiş") + '</div>' +
+        '<div class="not">Bildiren: ' + esc(x.personel || "") + ' · <b>Şube: ' + esc(x.subeId ? subeAdi(x.subeId) : "Belirtilmemiş") + '</b> · ' + esc(x.tarih || "") + '</div>' +
+        '<div class="action-group">' +
+          '<button class="btn-del" style="background:#178968" onclick="kayitsizUrunuEkle(\'' + esc(x.id) + '\')">✔️ Ürün Listesine Ekle</button>' +
+          '<button class="btn-del" onclick="kayitsizSil(\'' + esc(x.id) + '\')">Sil</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }).join("");
+}
+
+function kayitsizModalAc() {
+  kayitsizFotoData = "";
+  $("kayitsizBarkod").value = "";
+  $("kayitsizNot").value = "";
+  $("kayitsizFoto").value = "";
+  $("fotoOnizlemeAlani").style.display = "none";
+  $("kayitsizModal").style.display = "flex";
+}
+
+async function kayitsizModalKapat() {
+  if (kayitsizQr) {
+    try { await kayitsizQr.stop(); kayitsizQr.clear(); } catch (e) {}
+    kayitsizQr = null;
+  }
+  $("kayitsizReader").style.display = "none";
+  $("kayitsizModal").style.display = "none";
+}
+
+function fotoSecildi(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (!f.type.startsWith("image/")) { alert("Lütfen resim dosyası seçin."); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    kayitsizFotoData = String(r.result || "");
+    $("kayitsizFotoOnizleme").src = kayitsizFotoData;
+    $("fotoOnizlemeAlani").style.display = "block";
+  };
+  r.readAsDataURL(f);
+}
+
+async function fotoKucult(data) {
+  if (!data) return "";
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => {
+      const scale = Math.min(1, 600 / Math.max(im.width, im.height));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(im.width * scale));
+      c.height = Math.max(1, Math.round(im.height * scale));
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.55));
+    };
+    im.onerror = reject;
+    im.src = data;
   });
 }
 
-function kayitsizlariCiz() {
-  if(!$("kayitsizUrunListesi"))return;
-  $("kayitsizSayacBadge").innerText=kayitsizlar.length;
-  if(!kayitsizlar.length){$("kayitsizUrunListesi").innerHTML='<div class="not">Bekleyen ürün bildirimi yok.</div>';return;}
-  $("kayitsizUrunListesi").innerHTML=kayitsizlar.map(x=>{
-    const img=typeof x.fotoBase64==="string"&&x.fotoBase64.startsWith("data:image/")?'<img class="kayitsiz-thumb" src="'+esc(x.fotoBase64)+'" alt="Ürün fotoğrafı">':'';
-    return '<div class="kayitsiz-item">'+img+'<div style="flex:1"><b>'+esc(x.barkod||"")+'</b><div>'+esc(x.not||"Ürün adı girilmemiş")+'</div><div class="not">Bildiren: '+esc(x.personel||"")+' · '+esc(x.tarih||"")+'</div><button class="btn-del" style="background:#16a34a" onclick="kayitsizUrunuEkle(\''+esc(x.id)+'\')">Ürün listesine ekle</button> <button class="btn-del" onclick="kayitsizSil(\''+esc(x.id)+'\')">Sil</button></div></div>';
-  }).join("");
-}
-function kayitsizModalAc(){kayitsizFotoData="";$("kayitsizBarkod").value="";$("kayitsizNot").value="";$("kayitsizFoto").value="";$("fotoOnizlemeAlani").style.display="none";$("kayitsizModal").style.display="flex";}
-async function kayitsizModalKapat(){if(kayitsizQr){try{await kayitsizQr.stop();kayitsizQr.clear();}catch(e){}kayitsizQr=null;}$("kayitsizReader").style.display="none";$("kayitsizModal").style.display="none";}
-function fotoSecildi(input){const f=input.files&&input.files[0];if(!f)return;if(!f.type.startsWith("image/")){alert("Lütfen resim dosyası seçin.");return;}const r=new FileReader();r.onload=()=>{kayitsizFotoData=String(r.result||"");$("kayitsizFotoOnizleme").src=kayitsizFotoData;$("fotoOnizlemeAlani").style.display="block";};r.readAsDataURL(f);}
-async function fotoKucult(data){if(!data)return "";return new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>{const scale=Math.min(1,600/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));c.getContext("2d").drawImage(im,0,0,c.width,c.height);resolve(c.toDataURL("image/jpeg",0.55));};im.onerror=reject;im.src=data;});}
-async function kayitsizBarkodKameraBaslat(){try{$("kayitsizReader").style.display="block";if(kayitsizQr){await kayitsizQr.stop();kayitsizQr.clear();}kayitsizQr=new Html5Qrcode("kayitsizReader");await kayitsizQr.start({facingMode:"environment"},{fps:10,qrbox:{width:240,height:120}},async text=>{$("kayitsizBarkod").value=text;if(kayitsizQr){try{await kayitsizQr.stop();kayitsizQr.clear();}catch(e){}kayitsizQr=null;}$("kayitsizReader").style.display="none";});}catch(e){alert("Barkod kamerası açılamadı: "+e);}}
-async function kayitsizUrunGonder(){const barkod=$("kayitsizBarkod").value.trim(),aciklama=$("kayitsizNot").value.trim();if(!aktifKullanici){alert("Önce giriş yapın.");return;}if(!barkod){alert("Barkod girin veya okutun.");return;}try{const foto=await fotoKucult(kayitsizFotoData);if(foto.length>850000){alert("Fotoğraf çok büyük. Daha küçük bir fotoğraf seçin.");return;}await db.collection("unlisted").add({barkod,not:aciklama,fotoBase64:foto,ownerUid:aktifKullanici.id,personel:aktifKullanici.ad,tarih:new Date().toLocaleString("tr-TR"),createdAt:firebase.firestore.FieldValue.serverTimestamp()});await kayitsizModalKapat();alert("Ürün bildirimi yöneticiye gönderildi.");}catch(e){alert("Bildirim gönderilemedi: "+hataMetni(e));}}
-async function kayitsizUrunuEkle(id){if(aktifKullanici?.rol!=="admin")return;const x=kayitsizlar.find(a=>a.id===id);if(!x)return;const ad=x.not||prompt(x.barkod+" için ürün adı:");if(!ad)return;try{await db.collection("products").doc(x.barkod).set({ad:ad.trim(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});await db.collection("unlisted").doc(id).delete();}catch(e){alert("Ürün eklenemedi: "+hataMetni(e));}}
-async function kayitsizSil(id){if(aktifKullanici?.rol!=="admin"||!confirm("Bu ürün bildirimi silinsin mi?"))return;try{await db.collection("unlisted").doc(id).delete();}catch(e){alert(hataMetni(e));}}
-async function tumKayitsizlariTemizle(){if(aktifKullanici?.rol!=="admin"||!kayitsizlar.length||!confirm("Tüm ürün bildirimleri silinsin mi?"))return;try{let b=db.batch(),n=0;for(const x of kayitsizlar){b.delete(db.collection("unlisted").doc(x.id));if(++n===400){await b.commit();b=db.batch();n=0;}}if(n)await b.commit();}catch(e){alert(hataMetni(e));}}
-async function adminKullaniciTablosuCiz() {
-  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
-  const snap = await db.collection("profiles").get(); kullanicilar = snap.docs.map(d => Object.assign({id:d.id}, d.data()));
-  $("kullaniciTablosu").innerHTML = kullanicilar.map(u =>
-    '<tr><td><b>'+esc(u.ad)+'</b>'+(u.active===false?'<span class="urun-ad"> (Erişim kapalı)</span>':'')+'</td><td>'+esc(u.email)+'</td><td><span class="badge">'+esc(String(u.role||"personel").toUpperCase())+'</span> '+(u.id===aktifKullanici.id?'':'<button class="btn-del" style="background:#1677ff" onclick="personelRolDegistir(\''+esc(u.id)+'\')">'+(u.role==="admin"?"Personel Yap":"Yönetici Yap")+'</button>')+'</td><td>'+
-    '<button class="btn-del" style="background:#475569" onclick="personelAdiDegistir(\''+esc(u.id)+'\')">Adı Değiştir</button> '+
-    '<button class="btn-del" style="background:#d97706" onclick="sifreSifirlamaGonder(\''+esc(u.id)+'\')">Sıfırlama E-postası</button> '+
-    (u.role === "admin" ? "" : '<button class="btn-del" onclick="personelSil(\''+esc(u.id)+'\')">Erişimi Kapat</button> <button class="btn-del" onclick="personelProfiliSil(\''+esc(u.id)+'\')">Profili Sil</button>')+'</td></tr>').join("");
-}
-async function personelEkle() {
-  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
-  const ad=$("yeniPersonelAd").value.trim(), email=$("yeniPersonelEmail").value.trim().toLowerCase(), sifre=$("yeniPersonelSifre").value, role=$("yeniPersonelRol").value;
-  if (!ad||!email||!sifre) { alert("Ad, e-posta ve başlangıç şifresi girin."); return; }
-  if (sifre.length<6) { alert("Şifre en az 6 karakter olmalı."); return; }
+async function kayitsizBarkodKameraBaslat() {
   try {
-    const c=await personelAuth.createUserWithEmailAndPassword(email,sifre);
-    await db.collection("profiles").doc(c.user.uid).set({ad,email,role,active:true,createdAt:firebase.firestore.FieldValue.serverTimestamp()});
-    await personelAuth.signOut(); $("yeniPersonelAd").value=""; $("yeniPersonelEmail").value=""; $("yeniPersonelSifre").value=""; $("yeniPersonelRol").value="personel";
-    await adminKullaniciTablosuCiz(); alert(ad+" hesabı oluşturuldu ("+(role==="admin"?"yönetici":"personel")+").");
-  } catch(e) { try { await personelAuth.signOut(); } catch(x) {} alert("Hesap oluşturulamadı: "+hataMetni(e)); }
-}
-async function personelAdiDegistir(id) {
-  const u=kullanicilar.find(x=>x.id===id); if(!u||aktifKullanici.rol!=="admin")return;
-  const ad=prompt(u.ad+" için yeni görünen ad:",u.ad); if(!ad||!ad.trim())return;
-  try { await db.collection("profiles").doc(id).update({ad:ad.trim()}); if(id===aktifKullanici.id){aktifKullanici.ad=ad.trim();$("aktifKullaniciTag").innerText="👤 "+ad.trim();$("personelAd").value=ad.trim();} await adminKullaniciTablosuCiz(); }
-  catch(e){alert("Ad güncellenemedi: "+hataMetni(e));}
-}
-async function sifreSifirlamaGonder(id) {
-  const u=kullanicilar.find(x=>x.id===id); if(!u||!u.email||aktifKullanici.rol!=="admin")return;
-  if(!confirm(u.email+" adresine şifre sıfırlama bağlantısı gönderilsin mi?"))return;
-  try { await auth.sendPasswordResetEmail(u.email); alert("Sıfırlama bağlantısı gönderildi: "+u.email); } catch(e){alert(hataMetni(e));}
-}
-
-async function personelProfiliSil(id) {
-  const u=kullanicilar.find(x=>x.id===id);
-  if(!u||u.role==="admin"||aktifKullanici?.rol!=="admin")return;
-  if(!confirm(u.ad+" profilini portal listesinden kalıcı olarak kaldırayım mı? Portal erişimi kapanır. Faturalar ve eski kayıtlar korunur. Firebase Authentication giriş hesabı ayrıca Firebase Console’dan silinmelidir."))return;
-  try {
-    await db.collection("profiles").doc(id).delete();
-    kullanicilar=kullanicilar.filter(x=>x.id!==id);
-    await adminKullaniciTablosuCiz();
-    alert("Portal profili silindi. Tam hesap silme için Firebase Console → Authentication → Users bölümünden bu e-posta hesabını da silin.");
-  } catch(e) {
-    alert("Profil silinemedi: "+hataMetni(e)+". Firestore kurallarınız admin için profil silmeye izin vermiyor olabilir.");
+    $("kayitsizReader").style.display = "block";
+    if (kayitsizQr) { await kayitsizQr.stop(); kayitsizQr.clear(); }
+    kayitsizQr = tarayiciOlustur("kayitsizReader");
+    await kayitsizQr.start({ facingMode: "environment" }, tarayiciAyari(), async text => {
+      $("kayitsizBarkod").value = text;
+      if (kayitsizQr) {
+        try { await kayitsizQr.stop(); kayitsizQr.clear(); } catch (e) {}
+        kayitsizQr = null;
+      }
+      $("kayitsizReader").style.display = "none";
+    });
+  } catch (e) {
+    alert("Barkod kamerası açılamadı: " + e);
   }
 }
 
+async function kayitsizUrunGonder() {
+  const barkod = $("kayitsizBarkod").value.trim();
+  const aciklama = $("kayitsizNot").value.trim();
+  if (!aktifKullanici) { alert("Önce giriş yapın."); return; }
+  if (!barkod) { alert("Barkod girin veya okutun."); return; }
+  try {
+    const foto = await fotoKucult(kayitsizFotoData);
+    if (foto.length > 850000) { alert("Fotoğraf çok büyük. Daha küçük bir fotoğraf seçin."); return; }
+    await db.collection("unlisted").add({
+      barkod,
+      not: aciklama,
+      fotoBase64: foto,
+      ownerUid: aktifKullanici.id,
+      personel: aktifKullanici.ad,
+      subeId: aktifSayimSubesi(),
+      tarih: new Date().toLocaleString("tr-TR"),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await kayitsizModalKapat();
+    uyari("📤 Ürün bildirimi yöneticiye gönderildi.");
+  } catch (e) {
+    alert("Bildirim gönderilemedi: " + hataMetni(e));
+  }
+}
+
+async function kayitsizUrunuEkle(id) {
+  if (aktifKullanici?.rol !== "admin") return;
+  const x = kayitsizlar.find(a => a.id === id);
+  if (!x) return;
+  const ad = prompt(x.barkod + " barkodu için ürün adını onaylayın veya düzenleyin:", x.not || "");
+  if (ad === null || !ad.trim()) return;
+  try {
+    if (!gecerliBarkod(x.barkod)) throw new Error("Bu barkod ürün listesine eklenemez (boşluk veya / içeriyor).");
+    await urunleriBirlestir({ [x.barkod]: ad.trim() });
+    await db.collection("unlisted").doc(id).delete();
+    uyari("✅ Ürün listesine eklendi: " + ad.trim());
+  } catch (e) {
+    alert("Ürün eklenemedi: " + hataMetni(e));
+  }
+}
+
+async function kayitsizSil(id) {
+  if (aktifKullanici?.rol !== "admin" || !confirm("Bu ürün bildirimi silinsin mi?")) return;
+  try { await db.collection("unlisted").doc(id).delete(); } catch (e) { alert(hataMetni(e)); }
+}
+
+async function tumKayitsizlariTemizle() {
+  if (aktifKullanici?.rol !== "admin" || !kayitsizlar.length || !confirm("Tüm ürün bildirimleri silinsin mi?")) return;
+  try {
+    let b = db.batch(), n = 0;
+    for (const x of kayitsizlar) {
+      b.delete(db.collection("unlisted").doc(x.id));
+      if (++n === 400) { await b.commit(); b = db.batch(); n = 0; }
+    }
+    if (n) await b.commit();
+  } catch (e) {
+    alert(hataMetni(e));
+  }
+}
+
+/* PERSONEL YÖNETİMİ */
+async function adminKullaniciTablosuCiz() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const snap = await db.collection("profiles").get();
+  kullanicilar = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  $("kullaniciTablosu").innerHTML = kullanicilar.map(u => {
+    const kapali = u.active === false;
+    const durumRozet = kapali
+      ? '<span class="badge-status-off">Erişim Kapalı</span>'
+      : '<span class="badge-status-ok">Aktif</span>';
+    const erisimButon = u.role === "admin"
+      ? ""
+      : (kapali
+          ? '<button class="btn-del" style="background:#178968" onclick="personelAktifEt(\'' + esc(u.id) + '\')">Erişimi Aç</button> '
+          : '<button class="btn-del" onclick="personelSil(\'' + esc(u.id) + '\')">Erişimi Kapat</button> ') +
+        '<button class="btn-del" style="background:#7f1d1d" onclick="personelProfiliSil(\'' + esc(u.id) + '\')">Profili Sil</button>';
+
+    return '<tr>' +
+      '<td><b>' + esc(u.ad) + '</b></td>' +
+      '<td>' + esc(u.email) + '</td>' +
+      '<td><span class="badge">' + esc(String(u.role || "personel").toUpperCase()) + '</span> ' + durumRozet + ' ' +
+        '<span class="badge">🏬 ' + esc(subeAdi(profilSubeId(u))) + '</span> ' +
+        (u.id === aktifKullanici.id ? '' : '<button class="btn-del" style="background:#1d6fd6;margin-top:4px;" onclick="personelRolDegistir(\'' + esc(u.id) + '\')">' + (u.role === "admin" ? "Personel Yap" : "Yönetici Yap") + '</button>') +
+      '</td>' +
+      '<td><div class="action-group" style="margin-top:0;">' +
+        '<button class="btn-del" style="background:#475569" onclick="personelAdiDegistir(\'' + esc(u.id) + '\')">Adı Değiştir</button>' +
+        '<button class="btn-del" style="background:#0f766e" onclick="personelYetkiAc(\'' + esc(u.id) + '\')">Şube / Yetkiler</button>' +
+        '<button class="btn-del" style="background:#c7782c" onclick="sifreSifirlamaGonder(\'' + esc(u.id) + '\')">Sıfırlama E-postası</button>' +
+        erisimButon +
+      '</div></td>' +
+    '</tr>';
+  }).join("");
+}
+
+async function personelEkle() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const ad = $("yeniPersonelAd").value.trim();
+  const email = $("yeniPersonelEmail").value.trim().toLowerCase();
+  const sifre = $("yeniPersonelSifre").value;
+  const role = $("yeniPersonelRol").value;
+  let subeId = $("yeniPersonelSube") ? $("yeniPersonelSube").value : "osmangazi";
+  if (role !== "admin" && subeId === "tum" && !confirm("Bu personele 'Tüm Şubeler' yetkisi verilsin mi? Personel iki şubenin de kendi kayıtlarını görebilir.")) return;
+  if (!subeId) subeId = role === "admin" ? "tum" : "osmangazi";
+  if (!ad || !email || !sifre) { alert("Ad, e-posta ve başlangıç şifresi girin."); return; }
+  if (sifre.length < 6) { alert("Şifre en az 6 karakter olmalı."); return; }
+  try {
+    const c = await personelAuth.createUserWithEmailAndPassword(email, sifre);
+    await db.collection("profiles").doc(c.user.uid).set({
+      ad, email, role, active: true, subeId,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    islemKaydet("personel_ekle", ad + " (" + role + ", " + subeAdi(subeId) + ") eklendi", c.user.uid);
+    await personelAuth.signOut();
+    $("yeniPersonelAd").value = "";
+    $("yeniPersonelEmail").value = "";
+    $("yeniPersonelSifre").value = "";
+    $("yeniPersonelRol").value = "personel";
+    await adminKullaniciTablosuCiz();
+    uyari("✅ " + ad + " hesabı oluşturuldu.");
+  } catch (e) {
+    try { await personelAuth.signOut(); } catch (x) {}
+    alert("Hesap oluşturulamadı: " + hataMetni(e));
+  }
+}
+
+async function personelAdiDegistir(id) {
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || aktifKullanici.rol !== "admin") return;
+  const ad = prompt(u.ad + " için yeni görünen ad:", u.ad);
+  if (!ad || !ad.trim()) return;
+  try {
+    await db.collection("profiles").doc(id).update({ ad: ad.trim() });
+    if (id === aktifKullanici.id) {
+      aktifKullanici.ad = ad.trim();
+      $("aktifKullaniciTag").innerText = "👤 " + ad.trim();
+      $("personelAd").value = ad.trim();
+    }
+    await adminKullaniciTablosuCiz();
+  } catch (e) {
+    alert("Ad güncellenemedi: " + hataMetni(e));
+  }
+}
+
+async function sifreSifirlamaGonder(id) {
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || !u.email || aktifKullanici.rol !== "admin") return;
+  if (!confirm(u.email + " adresine şifre sıfırlama bağlantısı gönderilsin mi?")) return;
+  try {
+    await auth.sendPasswordResetEmail(u.email);
+    alert("Sıfırlama bağlantısı gönderildi: " + u.email);
+  } catch (e) {
+    alert(hataMetni(e));
+  }
+}
+
+async function personelProfiliSil(id) {
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || u.role === "admin" || aktifKullanici?.rol !== "admin") return;
+  if (!confirm(u.ad + " profilini portal listesinden kalıcı olarak kaldırayım mı? Portal erişimi kapanır. Faturalar ve eski kayıtlar korunur.")) return;
+  try {
+    await db.collection("profiles").doc(id).delete();
+    kullanicilar = kullanicilar.filter(x => x.id !== id);
+    await adminKullaniciTablosuCiz();
+    alert("Portal profili silindi. Tam hesap silme için Firebase Console → Authentication → Users bölümünden bu e-posta hesabını da silin.");
+  } catch (e) {
+    alert("Profil silinemedi: " + hataMetni(e));
+  }
+}
 
 async function personelRolDegistir(id) {
-  const u=kullanicilar.find(x=>x.id===id);
-  if(!u||aktifKullanici?.rol!=="admin"||id===aktifKullanici.id)return;
-  const role=u.role==="admin"?"personel":"admin";
-  if(!confirm(u.ad+" kullanıcısının yetkisi "+(role==="admin"?"YÖNETİCİ":"PERSONEL")+" olarak değiştirilsin mi?"))return;
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || aktifKullanici?.rol !== "admin" || id === aktifKullanici.id) return;
+  const role = u.role === "admin" ? "personel" : "admin";
+  if (!confirm(u.ad + " kullanıcısının yetkisi " + (role === "admin" ? "YÖNETİCİ" : "PERSONEL") + " olarak değiştirilsin mi?")) return;
   try {
-    await db.collection("profiles").doc(id).update({role});
+    await db.collection("profiles").doc(id).update({ role });
     await adminKullaniciTablosuCiz();
-    alert(u.ad+" için yetki güncellendi.");
-  } catch(e) {
-    alert("Yetki değiştirilemedi: "+hataMetni(e)+". Firestore kurallarınız admin için rol değiştirmeye izin vermiyor olabilir.");
+    uyari("✅ " + u.ad + " yetkisi güncellendi.");
+  } catch (e) {
+    alert("Yetki değiştirilemedi: " + hataMetni(e));
   }
 }
 
 async function personelSil(id) {
-  const u=kullanicilar.find(x=>x.id===id); if(!u||u.role==="admin"||aktifKullanici.rol!=="admin")return;
-  if(!confirm(u.ad+" hesabının erişimi kapatılsın mı? Kayıtları korunur."))return;
-  try { await db.collection("profiles").doc(id).update({active:false}); await adminKullaniciTablosuCiz(); } catch(e){alert(hataMetni(e));}
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || u.role === "admin" || aktifKullanici.rol !== "admin") return;
+  if (!confirm(u.ad + " hesabının erişimi kapatılsın mı? Kayıtları korunur.")) return;
+  try {
+    await db.collection("profiles").doc(id).update({ active: false });
+    await adminKullaniciTablosuCiz();
+    uyari("Erişim kapatıldı: " + u.ad);
+  } catch (e) {
+    alert(hataMetni(e));
+  }
 }
 
-function urunMetniniDoldur() { $("urunMetin").value=Object.entries(urunler).map(x=>x[0]+";"+x[1]).join("\n"); $("urunSayac").innerText=Object.keys(urunler).length; }
-function urunMetniniCoz(m) { const o={}; m.split(/\r?\n/).forEach(s=>{s=s.trim();if(!s)return;const i=s.search(/[;,\t]/);if(i<1)return;const b=s.slice(0,i).trim().replace(/^"|"$/g,""),a=s.slice(i+1).trim().replace(/^"|"$/g,"");if(b&&a)o[b]=a;});return o; }
+async function personelAktifEt(id) {
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || aktifKullanici.rol !== "admin") return;
+  if (!confirm(u.ad + " hesabının portal erişimi tekrar açılsın mı?")) return;
+  try {
+    await db.collection("profiles").doc(id).update({ active: true });
+    await adminKullaniciTablosuCiz();
+    uyari("✅ Erişim tekrar açıldı: " + u.ad);
+  } catch (e) {
+    alert(hataMetni(e));
+  }
+}
+
+/* ÜRÜN LİSTESİ
+   Her ürünü ayrı belge yapmak 22 bin+ üründe ücretsiz kotayı (günlük 20 bin yazma / 50 bin okuma) aşar.
+   Bu yüzden ürünler 64 "kova" belgesine bölünür: productBuckets/kNN → { items: { barkod: ad } }
+   (22 bin ürün = 64 yazma, giriş başına ~128 okuma). */
+const URUN_KOVA_SAYISI = 64;
+function urunKovaId(b) {
+  let h = 0;
+  for (let i = 0; i < b.length; i++) h = (h * 31 + b.charCodeAt(i)) >>> 0;
+  return "k" + String(h % URUN_KOVA_SAYISI).padStart(2, "0");
+}
+function urunleriKovala(obj) {
+  const k = {};
+  for (const b in obj) { const id = urunKovaId(b); (k[id] = k[id] || {})[b] = obj[b]; }
+  return k;
+}
+// Kova belgesindeki ürünleri okur. Beklenen biçim { items: { barkod: ad } }; farklı biçimler de (urunler/products/urunlar alanı,
+// doğrudan barkod anahtarları, değeri { ad: "…" } olan kayıtlar) kabul edilir ki eski/farklı yazılmış belgeler boş görünmesin.
+const KOVA_META_ALANLARI = new Set(["updatedAt", "guncelleme", "guncelleyen", "surum", "sayi", "createdAt"]);
+function urunDegeriMetne(v) {
+  if (v == null) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number") return String(v);
+  if (typeof v === "object") {
+    const a = v.ad !== undefined ? v.ad : (v.urunAdi !== undefined ? v.urunAdi : (v.name !== undefined ? v.name : v.urun));
+    return typeof a === "string" ? a : "";
+  }
+  return "";
+}
+function kovaUrunleri(veri) {
+  if (!veri || typeof veri !== "object") return {};
+  const harita = ["items", "urunler", "products", "urunlar"].map(k => veri[k]).find(v => v && typeof v === "object" && !Array.isArray(v));
+  const kaynak = harita || veri;
+  const o = {};
+  for (const b in kaynak) {
+    if (!harita && (KOVA_META_ALANLARI.has(b) || (kaynak[b] && typeof kaynak[b] === "object" && typeof kaynak[b].toDate === "function"))) continue;
+    const ad = urunDegeriMetne(kaynak[b]);
+    if (ad !== "" || harita) o[b] = ad;
+  }
+  return o;
+}
+function kovalardanUrunler(snap) {
+  const o = {};
+  snap.forEach(d => Object.assign(o, kovaUrunleri(d.data())));
+  return o;
+}
+
+/* ÜRÜN LİSTESİ SÜRÜMÜ VE YEREL ÖNBELLEK (IndexedDB)
+   meta/urunListesi → { surum, guncelleme, guncelleyen }. Liste her değiştiğinde sürüm 1 artar.
+   Açılışta yalnızca bu belge okunur (1 okuma); cihazdaki sürüm aynıysa 64 kova yeniden indirilmez. */
+let idbBaglanti = null;
+function idbAc() {
+  if (!idbBaglanti) {
+    idbBaglanti = new Promise((res, rej) => {
+      const r = indexedDB.open("zumrutPortal", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("kv");
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    idbBaglanti.catch(() => { idbBaglanti = null; });
+  }
+  return idbBaglanti;
+}
+// IndexedDB bazı tarayıcılarda (gizli sekme, engellenmiş bağlantı) hiç yanıt vermeyebilir; bu yüzden her işlem zaman aşımına bağlıdır.
+// Önbellek takılırsa ürün listesi yüklemesi beklemez, doğrudan Firestore'dan indirilir.
+const idbSure = (sozu, ms) => Promise.race([sozu, new Promise(res => setTimeout(() => res(undefined), ms))]);
+async function idbOku(k) {
+  try {
+    return await idbSure((async () => {
+      const d = await idbAc();
+      return await new Promise((res, rej) => {
+        const q = d.transaction("kv").objectStore("kv").get(k);
+        q.onsuccess = () => res(q.result);
+        q.onerror = () => rej(q.error);
+      });
+    })(), 2500);
+  } catch (e) { return undefined; }
+}
+async function idbYaz(k, v) {
+  try {
+    await idbSure((async () => {
+      const d = await idbAc();
+      await new Promise((res, rej) => {
+        const t = d.transaction("kv", "readwrite");
+        t.objectStore("kv").put(v, k);
+        t.oncomplete = res;
+        t.onerror = () => rej(t.error);
+      });
+    })(), 4000);
+  } catch (e) { /* önbellek yazılamazsa uygulama yine çalışır, sadece sonraki açılışta kovalar yeniden indirilir */ }
+}
+// Önbellekteki ürün haritası kullanılabilir mi? (nesne, en az bir kayıt, değerler metin)
+function urunHaritasiGecerli(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  const k = Object.keys(o);
+  if (!k.length) return false;
+  for (let i = 0; i < Math.min(k.length, 20); i++) if (typeof o[k[i]] !== "string") return false;
+  return true;
+}
+let urunOnbellekZamanlayici = null;
+function urunOnbellegiKaydet() {
+  clearTimeout(urunOnbellekZamanlayici);
+  urunOnbellekZamanlayici = setTimeout(() => idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() }), 800);
+}
+function urunArayuziniYenile() {
+  if (!aktifKullanici) return;
+  if (urunYetkisi() && document.activeElement !== $("urunMetin")) urunMetniniDoldur();
+  tabloCiz();
+  barkodOnizlemeGuncelle();
+  portalOzetCiz();
+  urunDurumuGuncelle();
+}
+
+let urunCekiliyor = false, urunCekimTekrar = false, eskiUrunlerSoruldu = false;
+let urunSebep = "Henüz yüklenmedi";         // liste boşken ekranda gösterilen gerçek neden
+let sonOkunanDurum = null;                   // { ham, bulundu } son okutulan/yazılan barkod
+function urunSayisiMetni() { return Object.keys(urunler).length.toLocaleString("tr-TR"); }
+// Barkod kutusunun altındaki durum satırı: yüklü ürün sayısı, boşsa gerçek neden, son okunan barkod eşleşmediyse uyarı.
+function urunDurumuGuncelle() {
+  const el = $("urunDurumSatiri");
+  if (!el) return;
+  const sayi = Object.keys(urunler).length;
+  let html = sayi > 0
+    ? '<span style="color:#137a5e;">Yüklü ürün: ' + sayi.toLocaleString("tr-TR") + '</span>'
+    : '<span style="color:#b91c1c;">Yüklü ürün: 0 — Sebep: ' + esc(urunSebep || "bilinmiyor") + '</span>';
+  if (sonOkunanDurum && !sonOkunanDurum.bulundu) {
+    html += '<br><span style="color:#b45309;">Okunan: ' + esc(sonOkunanDurum.ham) + ' (Listede bulunamadı)</span>';
+  }
+  el.innerHTML = html;
+}
+// 64 kovayı sunucudan indirip belleğe ve IndexedDB'ye yazar. { ok, sayi, hata } döndürür.
+async function urunKovalariCek(surum, metaYok) {
+  if (urunCekiliyor) { urunCekimTekrar = true; return { ok: false, sayi: 0, hata: "Başka bir indirme sürüyor" }; }
+  urunCekiliyor = true;
+  urunSebep = "Ürün listesi indiriliyor…";
+  urunDurumuGuncelle();
+  let sonuc = { ok: false, sayi: 0, hata: "" };
+  try {
+    const zamanAsimi = (s, ms) => Promise.race([s, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("Sunucu 30 sn içinde yanıt vermedi."), { code: "zaman-asimi" })), ms))]);
+    let ks;
+    try {
+      ks = await zamanAsimi(db.collection("productBuckets").get({ source: "server" }), 30000);
+    } catch (e) {
+      // Sunucuya ulaşılamıyorsa Firestore'un cihazdaki önbelleği denenir (daha önce indirilmiş kovalar).
+      try { ks = await db.collection("productBuckets").get({ source: "cache" }); } catch (e2) { ks = null; }
+      if (!ks || ks.empty) throw e;
+    }
+    let yeni = ks.empty ? {} : kovalardanUrunler(ks);
+    let kaynak = "productBuckets (" + ks.size + " belge)";
+    // Kovalar boşsa eski düzen (products/{barkod}.ad) denenir; yalnızca yönetici okuyup kovalara taşıyabilir (22 bin okuma).
+    if (!urunHaritasiGecerli(yeni) && aktifKullanici && aktifKullanici.rol === "admin" && !eskiUrunlerSoruldu) {
+      eskiUrunlerSoruldu = true;
+      if (confirm("productBuckets koleksiyonunda ürün bulunamadı.\nEski 'products' koleksiyonundaki ürünler okunup yeni düzene taşınsın mı?\n(Ürün sayısı kadar okuma yapılır; Spark planda günlük 50 bin okuma sınırı vardır.)")) {
+        const ps = await db.collection("products").get();
+        const eski = {};
+        ps.forEach(d => { const ad = urunDegeriMetne(d.data()); if (ad && gecerliBarkod(d.id)) eski[d.id] = ad; });
+        if (urunHaritasiGecerli(eski)) {
+          const kovalar = urunleriKovala(eski);
+          await urunYaz(batch => {
+            for (let i = 0; i < URUN_KOVA_SAYISI; i++) {
+              const id = "k" + String(i).padStart(2, "0");
+              batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+            }
+          }, "urun_tasima", "Eski products koleksiyonundan " + Object.keys(eski).length + " ürün kovalara taşındı", "");
+          yeni = eski;
+          kaynak = "products (taşındı, " + ps.size + " belge)";
+        }
+      }
+    }
+    if (!urunHaritasiGecerli(yeni)) {
+      sonuc.hata = ks.empty
+        ? "Firestore'da productBuckets boş" + (aktifKullanici && aktifKullanici.rol === "admin" ? "; ürün listesini Excel'den yükleyin." : "; yöneticinin ürün listesini yüklemesi gerekir.")
+        : "productBuckets belgeleri var (" + ks.size + ") ama içlerinde okunabilir ürün yok (beklenen alan: items).";
+    } else {
+      {
+        urunler = yeni;
+        urunSurum = surum;
+        urunKovalarOturumdaCekildi = true;
+        sonuc = { ok: true, sayi: Object.keys(yeni).length, hata: "" };
+        urunArayuziniYenile();   // önce ekran: önbellek yazımı takılsa bile ürün adları görünür
+        // Eski kurulumda metadata belgesi yoksa yönetici ilk girişte oluşturur (sürüm 1).
+        if (metaYok && aktifKullanici && aktifKullanici.rol === "admin") {
+          urunSurum = 1;
+          try {
+            await db.collection("meta").doc("urunListesi").set({ surum: 1, guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: aktifKullanici.ad });
+          } catch (e) { urunSurum = 0; }
+        }
+        await idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() });
+      }
+    }
+  } catch (e) {
+    sonuc.hata = (e && e.code ? e.code + ": " : "") + hataMetni(e);
+    if ($("bulutDurum")) $("bulutDurum").innerText = "Ürün listesi indirilemedi: " + sonuc.hata;
+  } finally {
+    urunCekiliyor = false;
+    urunSebep = sonuc.ok ? "" : sonuc.hata;
+    urunDurumuGuncelle();
+    if (urunCekimTekrar) { urunCekimTekrar = false; if (sonMetaSurum >= 0 && sonMetaSurum !== urunSurum) urunKovalariCek(sonMetaSurum, false); }
+  }
+  return sonuc;
+}
+
+// firebaseKaydet() içinden çağrılır; dinleyiciyi kapatacak fonksiyonu döndürür.
+function urunListesiBaslat() {
+  const onbellekHazir = idbOku("urunListesi").then(o => {
+    // Bozuk ya da boş önbellek kullanılmaz; sürüm aynı görünse bile kovalar yeniden indirilir.
+    if (o && urunHaritasiGecerli(o.urunler) && !Object.keys(urunler).length) {
+      urunler = o.urunler;
+      urunSurum = +o.surum || 0;
+      urunArayuziniYenile();
+    }
+  });
+  const kapat = db.collection("meta").doc("urunListesi").onSnapshot({ includeMetadataChanges: true }, async snap => {
+    // includeMetadataChanges: sunucuyla doğrulama yalnızca "meta" değişikliği olduğundan, bu seçenek olmadan
+    // önbellekten gelen ilk anlık görüntüden sonra sunucu onayı hiç iletilmeyebilir.
+    await onbellekHazir;
+    if (!aktifKullanici) return;
+    const surum = snap.exists ? (+snap.data().surum || 0) : 0;
+    sonMetaSurum = surum;
+    if (snap.metadata.hasPendingWrites) return;   // kendi yazımız: urunYaz() sürümü zaten ilerletir
+    const onbellekVar = urunHaritasiGecerli(urunler);
+    // Cihazda ürün yoksa sürüm ne olursa olsun (önbellekten gelen anlık görüntüde bile) indirmeyi dene.
+    if (!onbellekVar) { urunKovalariCek(surum, !snap.exists); return; }
+    if (snap.metadata.fromCache) return;          // sunucu onayını bekle
+    if (snap.exists && surum === urunSurum) return;
+    if (!snap.exists && urunKovalarOturumdaCekildi) return;
+    urunKovalariCek(surum, !snap.exists);
+  }, e => {
+    $("bulutDurum").innerText = "Ürün sürümü okunamadı: " + hataMetni(e);
+    // Kurallar yayınlanmadıysa veya meta okunamıyorsa liste boş kalmasın: kovalar doğrudan indirilir.
+    onbellekHazir.then(() => { if (!urunKovalarOturumdaCekildi || !urunHaritasiGecerli(urunler)) urunKovalariCek(urunSurum, false); });
+  });
+  // Emniyet: açılıştan 6 sn sonra hâlâ ürün yoksa (ne snapshot ne hata geldiyse) kovaları zorla indir.
+  const bekci = setTimeout(() => {
+    if (aktifKullanici && !urunHaritasiGecerli(urunler) && !urunCekiliyor) urunKovalariCek(sonMetaSurum >= 0 ? sonMetaSurum : urunSurum, false);
+  }, 6000);
+  return () => { clearTimeout(bekci); kapat(); };
+}
+
+// Kurtarma: yerel önbelleği siler ve 64 kovayı sunucudan zorla yeniden indirir (tek tık).
+async function urunListesiniYenidenIndir() {
+  if (!aktifKullanici) return;
+  const dugmeler = ["btnUrunYenidenIndir", "btnUrunYenidenIndir2"].map($).filter(Boolean);
+  dugmeler.forEach(b => { b.disabled = true; });
+  try {
+    for (let i = 0; i < 40 && urunCekiliyor; i++) await new Promise(r => setTimeout(r, 250));   // süren indirme bitsin
+    await idbYaz("urunListesi", null);
+    const onceki = Object.keys(urunler).length;
+    uyari("⏳ Ürün listesi indiriliyor…");
+    const s = await urunKovalariCek(sonMetaSurum >= 0 ? sonMetaSurum : urunSurum, false);
+    if (s.ok) uyari("✅ Ürün listesi yenilendi: " + s.sayi.toLocaleString("tr-TR") + " ürün");
+    else alert("Ürün listesi indirilemedi: " + s.hata + (onceki ? "\nMevcut liste (" + onceki + " ürün) kullanılmaya devam ediyor." : ""));
+  } finally {
+    dugmeler.forEach(b => { b.disabled = false; });
+  }
+}
+
+// Yönetici/yetkili ürün yazımı: kova değişiklikleri ile sürüm artışı tek batch'te yazılır.
+async function urunYaz(batchDoldur, islem, ozet, hedef) {
+  const senkron = urunSurum === sonMetaSurum;
+  const batch = db.batch();
+  batchDoldur(batch);
+  batch.set(db.collection("meta").doc("urunListesi"), {
+    surum: firebase.firestore.FieldValue.increment(1),
+    guncelleme: firebase.firestore.FieldValue.serverTimestamp(),
+    guncelleyen: aktifKullanici.ad
+  }, { merge: true });
+  // Sunucu onayı (includeMetadataChanges) commit() dönmeden gelebilir; kendi yazımız için beklenen sürüm önceden işlenir.
+  const eskiSurum = urunSurum;
+  if (senkron) urunSurum = sonMetaSurum + 1;
+  try {
+    await batch.commit();
+  } catch (e) {
+    urunSurum = eskiSurum;
+    throw e;
+  }
+  urunOnbellegiKaydet();
+  if (islem) islemKaydet(islem, ozet, hedef);
+}
+
+function urunMetniniDoldur() {
+  $("urunMetin").value = Object.entries(urunler).map(x => x[0] + ";" + x[1]).join("\n");
+  $("urunSayac").innerText = Object.keys(urunler).length;
+  if ($("urunTablosu")) urunListesiCiz();
+}
+
+// Panelden tek ürün ekleme / Excel ile toplu ekleme: yalnızca verilen ürünleri yazar, diğerlerine dokunmaz.
+function gecerliBarkod(b) { return b.length > 0 && b.length <= 64 && !/[\/\s]/.test(b) && !/^__.*__$/.test(b); }
+
+async function urunleriBirlestir(yeni, islem, ozet) {
+  const kovalar = urunleriKovala(yeni), idler = Object.keys(kovalar);
+  if (!idler.length) return 0;
+  await urunYaz(batch => {
+    idler.forEach(id => {
+      batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    });
+  }, islem || "urun_listesi", ozet || (Object.keys(yeni).length + " ürün eklendi / güncellendi"), "");
+  Object.assign(urunler, yeni);
+  urunMetniniDoldur();
+  if (typeof portalOzetCiz === "function") portalOzetCiz();
+  return Object.keys(yeni).length;
+}
+
+async function urunTekEkle() {
+  if (!aktifKullanici || !urunYetkisi()) return;
+  const b = $("yeniUrunBarkod").value.trim(), a = $("yeniUrunAd").value.trim();
+  if (!b || !a) { alert("Barkod ve ürün adını girin."); return; }
+  if (!gecerliBarkod(b)) { alert("Barkod boşluk veya / içeremez (en fazla 64 karakter)."); return; }
+  if (urunler[b] && urunler[b] !== a && !confirm(b + " zaten kayıtlı: '" + urunler[b] + "'. Adı '" + a + "' olarak güncellensin mi?")) return;
+  try {
+    await urunleriBirlestir({ [b]: a }, "urun_ekle", b + " — " + a);
+    $("yeniUrunBarkod").value = ""; $("yeniUrunAd").value = ""; $("yeniUrunBarkod").focus();
+    uyari("✅ Ürün kaydedildi: " + b + " — " + a);
+  } catch (e) { alert("Ürün kaydedilemedi: " + hataMetni(e)); }
+}
+
+async function urunSil(b) {
+  if (!aktifKullanici || !urunYetkisi() || !b || !confirm(b + " (" + (urunler[b] || "") + ") ürün listesinden silinsin mi?")) return;
+  try {
+    const ad = urunler[b] || "";
+    await urunYaz(batch => {
+      batch.update(db.collection("productBuckets").doc(urunKovaId(b)), new firebase.firestore.FieldPath("items", b), firebase.firestore.FieldValue.delete());
+    }, "urun_sil", b + " — " + ad, "");
+    delete urunler[b];
+    urunMetniniDoldur();
+    portalOzetCiz();
+  } catch (e) { alert("Ürün silinemedi: " + hataMetni(e)); }
+}
+
+// Mevcut ürünün barkodunu ve/veya adını değiştirir. Barkod değişirse eski kayıt silinir, yeni kovaya yazılır; sürüm 1 artar.
+async function urunDuzenle(eskiB) {
+  if (!aktifKullanici || !urunYetkisi() || urunler[eskiB] === undefined) return;
+  const yeniB0 = prompt("Barkod (değiştirmek için düzenleyin):", eskiB);
+  if (yeniB0 === null) return;
+  const yeniB = yeniB0.trim();
+  if (!gecerliBarkod(yeniB)) { alert("Barkod boşluk veya / içeremez (en fazla 64 karakter)."); return; }
+  const yeniAd0 = prompt("Ürün adı:", urunler[eskiB]);
+  if (yeniAd0 === null) return;
+  const yeniAd = yeniAd0.trim();
+  if (!yeniAd) { alert("Ürün adı boş olamaz."); return; }
+  const barkodDegisti = yeniB !== eskiB;
+  if (!barkodDegisti && yeniAd === urunler[eskiB]) return;
+  if (barkodDegisti && urunler[yeniB] !== undefined && !confirm(yeniB + " zaten kayıtlı: '" + urunler[yeniB] + "'. Üzerine yazılsın mı?")) return;
+  try {
+    await urunYaz(batch => {
+      const yeniRef = db.collection("productBuckets").doc(urunKovaId(yeniB));
+      batch.set(yeniRef, { items: { [yeniB]: yeniAd }, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      if (barkodDegisti) {
+        batch.update(db.collection("productBuckets").doc(urunKovaId(eskiB)), new firebase.firestore.FieldPath("items", eskiB), firebase.firestore.FieldValue.delete());
+      }
+    }, "urun_duzenle", eskiB + " — " + urunler[eskiB] + "  →  " + yeniB + " — " + yeniAd, "");
+    if (barkodDegisti) delete urunler[eskiB];
+    urunler[yeniB] = yeniAd;
+    urunMetniniDoldur();
+    portalOzetCiz();
+    tabloCiz();
+    uyari("✅ Ürün güncellendi: " + yeniB);
+  } catch (e) { alert("Ürün güncellenemedi: " + hataMetni(e)); }
+}
+
+function urunListesiCiz() {
+  const tb = $("urunTablosu");
+  if (!tb) return;
+  const q = ($("urunAra").value || "").trim().toLocaleLowerCase("tr-TR");
+  const hepsi = Object.entries(urunler).filter(([b, a]) => !q || b.includes(q) || kucukHarf(a).includes(q));
+  const goster = hepsi.slice(0, 50);
+  tb.innerHTML = goster.map(([b, a]) => '<tr><td>' + esc(b) + '</td><td>' + esc(a) + '</td><td><div class="action-group" style="margin-top:0;"><button class="btn-del" style="background:#1d6fd6" data-b="' + esc(b) + '" onclick="urunDuzenle(this.dataset.b)">✏️ Düzenle</button><button class="btn-del" data-b="' + esc(b) + '" onclick="urunSil(this.dataset.b)">Sil</button></div></td></tr>').join("");
+  $("urunTabloNot").innerText = hepsi.length ? (hepsi.length > 50 ? "İlk 50 / " + hepsi.length + " ürün gösteriliyor. Aramayı daraltın." : hepsi.length + " ürün") : (q ? "Aramaya uyan ürün yok." : "Henüz ürün eklenmedi.");
+}
+
+function urunMetniniCoz(m) {
+  const o = {};
+  m.split(/\r?\n/).forEach(s => {
+    s = s.trim();
+    if (!s) return;
+    const i = s.search(/[;,\t]/);
+    if (i < 1) return;
+    const b = s.slice(0, i).trim().replace(/^"|"$/g, "");
+    const a = s.slice(i + 1).trim().replace(/^"|"$/g, "");
+    if (b && a) o[b] = a;
+  });
+  return o;
+}
+
 async function urunleriKaydet() {
-  if(!aktifKullanici||aktifKullanici.rol!=="admin")return; const next=urunMetniniCoz($("urunMetin").value);
-  try { const old=await db.collection("products").get(); let batch=db.batch(),n=0;
-    for(const d of old.docs) if(!Object.prototype.hasOwnProperty.call(next,d.id)){batch.delete(d.ref);if(++n>=400){await batch.commit();batch=db.batch();n=0;}}
-    for(const b in next){batch.set(db.collection("products").doc(b),{ad:next[b],updatedAt:firebase.firestore.FieldValue.serverTimestamp()});if(++n>=400){await batch.commit();batch=db.batch();n=0;}}
-    if(n)await batch.commit(); urunler=next; urunMetniniDoldur(); alert(Object.keys(next).length+" ürün Firebase'e kaydedildi.");
-  }catch(e){alert("Ürünler kaydedilemedi: "+hataMetni(e));}
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const next = urunMetniniCoz($("urunMetin").value);
+  for (const b in next) if (!gecerliBarkod(b)) { alert("Geçersiz barkod (boşluk veya / içeremez): " + b); return; }
+  try {
+    const kovalar = urunleriKovala(next);
+    await urunYaz(batch => {
+      for (let i = 0; i < URUN_KOVA_SAYISI; i++) {
+        const id = "k" + String(i).padStart(2, "0");
+        batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      }
+    }, "urun_liste_degistir", "Ürün listesi metinle değiştirildi (" + Object.keys(next).length + " ürün)", "");
+    urunler = next;
+    urunMetniniDoldur();
+    portalOzetCiz();
+    uyari("💾 " + Object.keys(next).length + " ürün kaydedildi.");
+  } catch (e) {
+    alert("Ürünler kaydedilemedi: " + hataMetni(e));
+  }
 }
-function urunDosyaYukle(i){const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$("urunMetin").value=String(r.result||"").replace(/^\uFEFF/,"");urunleriKaydet();i.value="";};r.readAsText(f,"utf-8");}
 
-function sesButonuGuncelle(){$("btnSes").innerText=sesAcik?"🔊 Ses: Açık":"🔇 Ses: Kapalı";}
-function sesDegistir(){sesAcik=!sesAcik;Depo.yaz("zumrut_ses",sesAcik);sesButonuGuncelle();}
-function bip(err){if(!sesAcik)return;try{const c=new(window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator();o.frequency.value=err?300:900;o.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close();},err?300:150);}catch(e){}}
-function uyari(m,h){const e=$("okunduUyari");e.innerText=m;e.className=h?"hata":"";e.style.display="block";clearTimeout(uyari.t);uyari.t=setTimeout(()=>e.style.display="none",1400);}
-async function kameraDegistir(){kameraAcik?await kameraKapat():kameraAc();}
-function kameraAc(){if(kameraAcik)return;html5QrCode=new Html5Qrcode("reader");html5QrCode.start({facingMode:"environment"},{fps:10,qrbox:{width:250,height:150}},text=>{const n=Date.now();if(kilit||(text===sonOkunan&&n-sonOkunanZaman<3000))return;kilit=true;sonOkunan=text;sonOkunanZaman=n;if(!$("faturaBaslik").value.trim()){uyari("⚠️ Önce Fatura / İrsaliye adını yazın!",true);bip(true);setTimeout(()=>kilit=false,1500);return;}adetSor(text);}).then(()=>{kameraAcik=true;$("btnKamera").innerText="⏹️ Kamerayı Durdur";$("btnKamera").className="btn btn-gray";$("btnFener").style.display="block";}).catch(e=>{html5QrCode=null;alert("Kamera açılamadı: "+e);});}
-let bekleyenBarkod="";
-function adetSor(b){bekleyenBarkod=b;$("modalBarkod").innerText=b;$("modalUrun").innerText=urunler[b]||"";const m=aktifKalemler.find(x=>x.barkod===b);$("modalMevcut").innerText=m?"Listede zaten "+m.adet+" adet var, girdiğiniz adet üzerine eklenir.":"";$("modalAdet").value=1;$("adetModal").style.display="flex";bip();if(navigator.vibrate)navigator.vibrate(150);setTimeout(()=>{$("modalAdet").focus();$("modalAdet").select();},80);}
-function adetModalKapat(){$("adetModal").style.display="none";bekleyenBarkod="";sonOkunanZaman=Date.now();kilit=false;}
-function adetOnayla(){const a=parseInt($("modalAdet").value);if(!a||a<1){alert("Lütfen 1 veya daha büyük bir adet girin!");return;}const b=bekleyenBarkod;$("barkodGiris").value=b;$("adet").value=a;const ok=kalemEkle(true);adetModalKapat();if(ok){bip();uyari("✅ EKLENDİ: "+b+" × "+a+"\nSıradaki barkodu okutun");}}
-function adetIptal(){$("barkodGiris").value="";adetModalKapat();uyari("İptal edildi. Sıradaki barkodu okutun");}
-async function kameraKapat(){if(html5QrCode&&kameraAcik){try{await html5QrCode.stop();html5QrCode.clear();}catch(e){}}html5QrCode=null;kameraAcik=false;fenerAcik=false;$("btnKamera").innerText="📷 Kamerayı Başlat";$("btnKamera").className="btn btn-primary";$("btnFener").style.display="none";}
-async function fenerDegistir(){try{const v=document.querySelector("#reader video"),t=v.srcObject.getVideoTracks()[0];fenerAcik=!fenerAcik;await t.applyConstraints({advanced:[{torch:fenerAcik}]});$("btnFener").innerText=fenerAcik?"🔦 Fener: Açık":"🔦 Fener";}catch(e){fenerAcik=false;alert("Bu cihaz veya tarayıcı fener kontrolünü desteklemiyor.");}}
+// Excel/CSV sat\u0131rlar\u0131n\u0131 "barkod;\u00FCr\u00FCn ad\u0131" metnine \u00E7evirir: 1. s\u00FCtun barkod, 2. s\u00FCtun \u00FCr\u00FCn ad\u0131.
+// Ba\u015Fl\u0131k sat\u0131r\u0131 (ilk s\u00FCtunu rakam olmayan ilk sat\u0131r) otomatik atlan\u0131r.
+function urunSatirlariniMetneCevir(satirlar) {
+  const cikti = [];
+  satirlar.forEach((s, idx) => {
+    const b = String(s[0] == null ? "" : s[0]).trim();
+    const a = String(s[1] == null ? "" : s[1]).trim();
+    if (!b || !a) return;
+    if (idx === 0 && !/^\d+$/.test(b.replace(/\s/g, ""))) return;
+    cikti.push(b.replace(/\s/g, "") + ";" + a);
+  });
+  return cikti.join("\n");
+}
 
-function kalemEkle(auto){if(!$("faturaBaslik").value.trim()){uyari("⚠️ Önce Fatura / İrsaliye adını yazın!",true);if(!auto)alert("Önce Fatura / İrsaliye adını yazın!");return false;}const b=$("barkodGiris").value.trim(),a=Math.max(1,parseInt($("adet").value)||1);if(!b){alert("Lütfen barkod okutun veya yazın!");return false;}const m=aktifKalemler.find(x=>x.barkod===b);if(m){m.adet+=a;m.saat=new Date().toLocaleTimeString("tr-TR");}else{const s=parseInt($("siraNo").value)||(aktifKalemler.length+1);aktifKalemler.push({sira:s,barkod:b,adet:a,saat:new Date().toLocaleTimeString("tr-TR")});$("siraNo").value=s+1;}$("barkodGiris").value="";$("adet").value=1;tabloCiz();taslakKaydet();return true;}
-function kalemSil(i){const k=aktifKalemler[i];if(!k||!confirm(k.barkod+" satırı silinsin mi?"))return;aktifKalemler.splice(i,1);tabloCiz();taslakKaydet();}
-function tabloCiz(){$("kalemTablosu").innerHTML=aktifKalemler.map((k,i)=>({k,i})).reverse().map(x=>'<tr><td><span class="badge">#'+esc(x.k.sira)+'</span></td><td>'+esc(x.k.barkod)+(urunler[x.k.barkod]?'<span class="urun-ad">'+esc(urunler[x.k.barkod])+'</span>':'')+'</td><td><span class="badge-qty">'+x.k.adet+'</span></td><td><button class="btn-del" onclick="kalemSil('+x.i+')">Sil</button></td></tr>').join("");$("kalemSayac").innerText=aktifKalemler.length;$("toplamAdet").innerText=aktifKalemler.reduce((a,k)=>a+k.adet,0);}
-function taslakKaydet(){if(!aktifKullanici)return;const t={baslik:$("faturaBaslik").value,kalemler:aktifKalemler,sira:$("siraNo").value};Depo.yaz("zumrut_taslak_"+aktifKullanici.id,t);clearTimeout(taslakKaydet.timer);taslakKaydet.timer=setTimeout(()=>db.collection("drafts").doc(aktifKullanici.id).set(Object.assign({},t,{updatedAt:firebase.firestore.FieldValue.serverTimestamp()})).catch(e=>console.error("Taslak kaydedilemedi",e)),500);}
-async function taslakYukle(){let t=null;try{const s=await db.collection("drafts").doc(aktifKullanici.id).get();if(s.exists)t=s.data();}catch(e){}if(!t)t=Depo.oku("zumrut_taslak_"+aktifKullanici.id,null);aktifKalemler=t&&t.kalemler||[];$("faturaBaslik").value=t&&t.baslik||"";$("siraNo").value=t&&t.sira||aktifKalemler.length+1;tabloCiz();if(aktifKalemler.length)uyari("📝 Yarım kalan sayımınız geri yüklendi ("+aktifKalemler.length+" kalem)");}
-async function taslakTemizle(){if(aktifKalemler.length&&!confirm("Listedeki tüm kalemler silinecek. Emin misiniz?"))return;aktifKalemler=[];$("faturaBaslik").value="";$("siraNo").value=1;$("barkodGiris").value="";Depo.sil("zumrut_taslak_"+aktifKullanici.id);try{await db.collection("drafts").doc(aktifKullanici.id).delete();}catch(e){alert(hataMetni(e));}tabloCiz();}
+function urunDosyaYukle(i) {
+  const f = i.files[0];
+  if (!f) return;
+  if (!aktifKullanici || !urunYetkisi()) { i.value = ""; return; }
+  const excelMi = /\.(xlsx|xlsm|xls)$/i.test(f.name);
+  const r = new FileReader();
+  r.onerror = () => { alert("Dosya okunamadı."); i.value = ""; };
+  r.onload = async () => {
+    try {
+      let metin;
+      if (excelMi) {
+        if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin veya CSV yükleyin."); return; }
+        const wb = XLSX.read(r.result, { type: "array" });
+        // raw:true → sayı olarak kayıtlı uzun barkodlar hücrenin görünen "8.69E+12" biçimine değil, gerçek değerine (8690000000011) çevrilir
+        const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+        metin = urunSatirlariniMetneCevir(satirlar);
+      } else {
+        metin = String(r.result || "").replace(/^﻿/, "");
+      }
+      const okunan = urunMetniniCoz(metin), yeni = {};
+      let atlanan = 0;
+      Object.keys(okunan).forEach(b => { if (gecerliBarkod(b)) yeni[b] = okunan[b]; else atlanan++; });
+      const toplam = Object.keys(yeni).length;
+      if (!toplam) { alert("Dosyada barkod (1. sütun) ve ürün adı (2. sütun) bulunamadı."); return; }
+      const guncel = Object.keys(yeni).filter(b => urunler[b] !== undefined && urunler[b] !== yeni[b]).length;
+      const yeniSayi = Object.keys(yeni).filter(b => urunler[b] === undefined).length;
+      if (!confirm(toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek" + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
+      await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi): " + f.name);
+      // Liste yüklendiyse, listedeki ürünler okutulunca otomatik eklensin
+      if (!hizliTarama) {
+        hizliTarama = true;
+        Depo.yaz("zumrut_hizli_tarama", true);
+        if ($("hizliTaramaModu")) $("hizliTaramaModu").checked = true;
+      }
+      uyari("💾 " + toplam + " ürün eklendi/güncellendi.\n⚡ Hızlı tarama açıldı");
+    } catch (e) {
+      alert("Dosya işlenemedi: " + hataMetni(e));
+    } finally {
+      i.value = "";
+    }
+  };
+  if (excelMi) r.readAsArrayBuffer(f); else r.readAsText(f, "utf-8");
+}
 
-async function faturaKaydet(){const baslik=$("faturaBaslik").value.trim();if(!baslik){alert("Lütfen fatura adını yazın!");return;}if(!aktifKalemler.length){alert("Listede hiç ürün yok!");return;}const ex=Object.entries(tumFaturalar).find(x=>x[1].baslik===baslik&&(aktifKullanici.rol==="admin"||x[1].ownerUid===aktifKullanici.id));if(ex&&!confirm("'"+baslik+"' faturası zaten var. Üzerine yazılsın mı?"))return;const now=new Date(),d={baslik,ownerUid:aktifKullanici.id,personel:aktifKullanici.ad,tarih:now.toLocaleDateString("tr-TR")+" "+now.toLocaleTimeString("tr-TR"),kalemler:aktifKalemler.map(k=>Object.assign({},k,{urun:urunler[k.barkod]||""})),updatedAt:firebase.firestore.FieldValue.serverTimestamp()};try{if(ex)await db.collection("invoices").doc(ex[0]).set(d);else{d.createdAt=firebase.firestore.FieldValue.serverTimestamp();await db.collection("invoices").add(d);}aktifKalemler=[];$("faturaBaslik").value="";$("barkodGiris").value="";$("siraNo").value=1;Depo.sil("zumrut_taslak_"+aktifKullanici.id);try{await db.collection("drafts").doc(aktifKullanici.id).delete();}catch(e){}tabloCiz();await bulutFaturalariYukle();uyari("💾 Fatura Firebase'e kaydedildi: "+baslik);if(aktifKullanici.rol==="admin")faturaListesiGuncelle();}catch(e){alert("Fatura kaydedilemedi: "+hataMetni(e));}}
-function faturaListesiGuncelle(){if(!aktifKullanici||aktifKullanici.rol!=="admin")return;const q=$("faturaAra").value.trim().toLocaleLowerCase("tr-TR"),s=$("faturaSecici"),old=s.value,rows=Object.entries(tumFaturalar).filter(x=>!q||(x[1].baslik||"").toLocaleLowerCase("tr-TR").includes(q)||(x[1].personel||"").toLocaleLowerCase("tr-TR").includes(q));genelRaporCiz();if(!rows.length){s.innerHTML="<option value=''>Kayıtlı fatura yok</option>";$("detayTablosu").innerHTML="";$("faturaOzet").innerText="";return;}s.innerHTML=rows.map(x=>'<option value="'+esc(x[0])+'">'+esc(x[1].baslik)+' — '+esc(x[1].personel)+'</option>').join("");if(rows.some(x=>x[0]===old))s.value=old;faturaDetayGoster();}
-function genelRaporCiz(){const a=Object.values(tumFaturalar),k=a.reduce((n,f)=>n+(f.kalemler||[]).length,0),adet=a.reduce((n,f)=>n+(f.kalemler||[]).reduce((m,x)=>m+(+x.adet||0),0),0);$("genelRapor").innerHTML="<b>Genel toplam:</b> "+a.length+" fatura, "+k+" kalem, "+adet+" adet";}
-function faturaDetayGoster(){const f=tumFaturalar[$("faturaSecici").value];if(!f){$("detayTablosu").innerHTML="";$("faturaOzet").innerText="";return;}const a=f.kalemler||[],n=a.reduce((x,k)=>x+(+k.adet||0),0);$("faturaOzet").innerHTML="<b>Personel:</b> "+esc(f.personel)+"<br><b>Tarih:</b> "+esc(f.tarih)+"<br><b>Kalem:</b> "+a.length+" | <b>Toplam:</b> "+n+" Adet";$("detayTablosu").innerHTML=a.map(k=>'<tr><td><span class="badge">#'+esc(k.sira)+'</span></td><td>'+esc(k.barkod)+((k.urun||urunler[k.barkod])?'<span class="urun-ad">'+esc(k.urun||urunler[k.barkod])+'</span>':'')+'</td><td><span class="badge-qty">'+esc(k.adet)+'</span></td><td>'+esc(k.saat)+'</td></tr>').join("");}
-async function faturaSil(){const id=$("faturaSecici").value,f=tumFaturalar[id];if(!id||!f||aktifKullanici.rol!=="admin"||!confirm("'"+f.baslik+"' faturası kalıcı olarak silinsin mi?"))return;try{await db.collection("invoices").doc(id).delete();delete tumFaturalar[id];faturaListesiGuncelle();}catch(e){alert(hataMetni(e));}}
+/* SES, KAMERA, HIZLI TARAMA VE BARKOD SAYIM */
+function sesButonuGuncelle() {
+  $("btnSes").innerText = sesAcik ? "🔊 Ses: Açık" : "🔇 Ses: Kapalı";
+}
 
-async function eskiVerileriAktar(){if(!aktifKullanici||aktifKullanici.rol!=="admin")return;const ps=Depo.oku("zumrut_urunler",{}),fs=Depo.oku("zumrut_faturalar",{}),draft=Depo.oku("zumrut_taslak_admin",null),pn=Object.keys(ps).length,fn=Object.keys(fs).length;if(!pn&&!fn&&!draft){alert("Bu tarayıcıda aktarılacak eski kayıt yok.");return;}if(!confirm("Bu cihazdaki "+pn+" ürün ve "+fn+" fatura Firebase'e kopyalansın mı? Yerel kayıtlar silinmez."))return;try{let b=db.batch(),n=0;for(const k in ps){b.set(db.collection("products").doc(k),{ad:String(ps[k]),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});if(++n>=400){await b.commit();b=db.batch();n=0;}}for(const title in fs){const dup=Object.values(tumFaturalar).some(f=>f.baslik===title&&f.ownerUid===aktifKullanici.id);if(!dup){const f=fs[title];b.set(db.collection("invoices").doc(),{baslik:title,ownerUid:aktifKullanici.id,personel:f.personel||aktifKullanici.ad,tarih:f.tarih||new Date().toLocaleString("tr-TR"),kalemler:f.kalemler||[],createdAt:firebase.firestore.FieldValue.serverTimestamp(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});if(++n>=400){await b.commit();b=db.batch();n=0;}}}if(n)await b.commit();if(draft)await db.collection("drafts").doc(aktifKullanici.id).set(Object.assign({},draft,{updatedAt:firebase.firestore.FieldValue.serverTimestamp()}),{merge:true});await bulutVerisiniYukle();urunMetniniDoldur();faturaListesiGuncelle();alert("Eski veriler Firebase'e aktarıldı. Yerel kopyalar korunuyor.");}catch(e){alert("Aktarım tamamlanamadı: "+hataMetni(e));}}
+function sesDegistir() {
+  sesAcik = !sesAcik;
+  Depo.yaz("zumrut_ses", sesAcik);
+  sesButonuGuncelle();
+}
 
-const BASLIKLAR=["Sıra No","Barkod","Ürün Adı","Adet","Kayıt Saati","Personel","Fatura Başlığı","Fatura Tarihi"];
-function satirlariHazirla(f){return(f.kalemler||[]).map(k=>[k.sira,k.barkod,k.urun||urunler[k.barkod]||"",k.adet,k.saat,f.personel,f.baslik,f.tarih]);}
-function excelIndir(){const f=tumFaturalar[$("faturaSecici").value];if(!f)return;if(!window.XLSX){alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor.");csvIndir();return;}const ws=XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f)));ws["!cols"]=[{wch:8},{wch:18},{wch:28},{wch:8},{wch:12},{wch:20},{wch:24},{wch:20}];const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Fatura");XLSX.writeFile(wb,(f.baslik||"fatura").replace(/[\\/:*?"<>|]/g,"_")+".xlsx");}
-function csvIndir(){const f=tumFaturalar[$("faturaSecici").value];if(!f)return;const q=v=>'"'+String(v).replace(/"/g,'""')+'"',csv="\uFEFF"+BASLIKLAR.map(q).join(";")+"\n"+satirlariHazirla(f).map(a=>a.map(q).join(";")).join("\n")+"\n",link=document.createElement("a");link.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8;"}));link.download=(f.baslik||"fatura").replace(/[\\/:*?"<>|]/g,"_")+".csv";link.click();URL.revokeObjectURL(link.href);}
-$("loginEmail").addEventListener("keydown",e=>{if(e.key==="Enter")girisYap();});
-$("loginSifre").addEventListener("keydown",e=>{if(e.key==="Enter")girisYap();});
+function hizliTaramaDegistir() {
+  hizliTarama = !!$("hizliTaramaModu").checked;
+  Depo.yaz("zumrut_hizli_tarama", hizliTarama);
+  uyari(hizliTarama ? "⚡ Hızlı Tarama (+1) açıldı" : "Adet sorma penceresi aktif");
+}
+
+function bip(err) {
+  if (!sesAcik) return;
+  try {
+    const c = new (window.AudioContext || window.webkitAudioContext)();
+    const o = c.createOscillator();
+    o.frequency.value = err ? 300 : 900;
+    o.connect(c.destination);
+    o.start();
+    setTimeout(() => { o.stop(); c.close(); }, err ? 300 : 150);
+  } catch (e) {}
+}
+
+function uyari(m, h) {
+  const e = $("okunduUyari");
+  e.innerText = m;
+  e.className = h ? "hata" : "";
+  e.style.display = "block";
+  clearTimeout(uyari.t);
+  uyari.t = setTimeout(() => { e.style.display = "none"; }, 1600);
+}
+
+/* BARKOD ÇÖZME, EAN SAĞLAMA VE HIZLI ÜRÜN ARAMA */
+// Baştaki sıfırı kaybolmuş (Excel) ya da UPC/EAN farkı olan barkodu listedeki gerçek anahtara eşler.
+// Kameradan/klavyeden gelen barkoddaki boşlukları ve görünmez karakterleri (sıfır genişlikli boşluk, BOM, kontrol karakterleri) siler.
+function barkodTemizle(b) {
+  return String(b == null ? "" : b).replace(/[\u0000-\u0020\u007F-\u00A0\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF]/g, "");
+}
+// Listedeki anahtarların temizlenmiş/sıfırsız karşılıkları (listede görünmez karakter veya farklı sıfır dolgusu varsa yine eşleşsin).
+let urunIndeks = null, urunIndeksSayisi = -1, urunIndeksHaritasi = null;
+function urunIndeksiHazirla() {
+  const sayi = Object.keys(urunler).length;
+  if (urunIndeks && urunIndeksSayisi === sayi && urunIndeksHaritasi === urunler) return urunIndeks;
+  const idx = new Map();
+  for (const k in urunler) {
+    const t = barkodTemizle(k);
+    const anahtar = /^\d+$/.test(t) ? (t.replace(/^0+/, "") || "0") : t.toLocaleLowerCase("tr-TR");
+    if (!idx.has(anahtar)) idx.set(anahtar, k);
+  }
+  urunIndeks = idx; urunIndeksSayisi = sayi; urunIndeksHaritasi = urunler;
+  return idx;
+}
+// Eşleştirme sırası: tam eşleşme → baştaki sıfırları atılmış → 12 haneli UPC'nin başına 0 eklenmiş (EAN-13) → 8/13/14 haneye sıfır dolgusu
+// → listedeki anahtarlar temizlenip karşılaştırılır. Bulunamazsa temizlenmiş barkod aynen döner.
+function barkodCoz(b) {
+  b = barkodTemizle(b);
+  if (!b || urunler[b] !== undefined) return b;
+  if (/^\d+$/.test(b)) {
+    const sade = b.replace(/^0+/, "");
+    const adaylar = [sade];
+    if (b.length === 12) adaylar.push("0" + b);
+    [8, 12, 13, 14].forEach(len => adaylar.push(sade.padStart(len, "0")));
+    for (const k of adaylar) if (k && urunler[k] !== undefined) return k;
+  }
+  const idx = urunIndeksiHazirla();
+  const anahtar = /^\d+$/.test(b) ? (b.replace(/^0+/, "") || "0") : b.toLocaleLowerCase("tr-TR");
+  return idx.has(anahtar) ? idx.get(anahtar) : b;
+}
+
+// Ürün adı: önce barkod olduğu gibi, olmazsa baştaki sıfır / UPC-EAN farkı giderilmiş haliyle aranır. Bulunamazsa "".
+function urunAdi(b) {
+  b = String(b == null ? "" : b).trim();
+  if (!b) return "";
+  const a = urunler[b];
+  if (a !== undefined && a !== "") return a;
+  const c = urunler[barkodCoz(b)];
+  return c === undefined ? "" : c;
+}
+
+// EAN-8 / UPC-A / EAN-13 sağlama hanesi; bozuk kamera okumalarını eler. Diğer biçimlerde hep true.
+function barkodSagMi(b) {
+  if (!/^\d+$/.test(b) || ![8, 12, 13].includes(b.length)) return true;
+  let t = 0;
+  for (let i = 0; i < b.length - 1; i++) t += ((b.length - 1 - i) % 2 === 1 ? 3 : 1) * Number(b[i]);
+  return (10 - (t % 10)) % 10 === Number(b[b.length - 1]);
+}
+
+const kucukAdOnbellek = new Map();
+function kucukHarf(s) {
+  let k = kucukAdOnbellek.get(s);
+  if (k === undefined) { k = String(s).toLocaleLowerCase("tr-TR"); kucukAdOnbellek.set(s, k); }
+  return k;
+}
+
+// Boşlukla ayrılan her kelime ürün adında ya da barkodda geçmeli.
+function urunBulListe(q, limit) {
+  const kel = q.toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
+  const out = [];
+  if (!kel.length) return out;
+  for (const b in urunler) {
+    const ad = kucukHarf(urunler[b]);
+    if (kel.every(k => ad.includes(k) || b.includes(k))) {
+      out.push([b, urunler[b]]);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+let oneriZamanlayici = null;
+function urunOnerileriCiz(q) {
+  const el = $("urunOneriler");
+  if (!el) return;
+  if (q.length < 2) { el.innerHTML = ""; return; }
+  const r = urunBulListe(q, 8);
+  el.innerHTML = r.length
+    ? r.map(([b, a]) => '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="urunOneriSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(b) + '</span></button>').join("")
+    : '<div class="oneri-bos">Eşleşen ürün yok</div>';
+}
+
+function urunOneriSec(b) {
+  $("barkodGiris").value = b;
+  $("urunOneriler").innerHTML = "";
+  barkodOnizlemeGuncelle();
+  $("adet").focus();
+  $("adet").select();
+}
+
+// Enter: yazılan ürün adıysa ilk öneriyi seçer (true), değilse normal ekleme akışına bırakır (false).
+function urunOneriEnter() {
+  const v = ($("barkodGiris").value || "").trim();
+  if (!v || urunler[barkodCoz(v)] !== undefined || /^\d+$/.test(v)) return false;
+  const r = urunBulListe(v, 2);
+  if (!r.length) return false;
+  if (r.length === 1) { urunOneriSec(r[0][0]); return true; }
+  // Birden fazla çeşit var: otomatik seçme, listeyi hemen göster ve kullanıcıya bırak.
+  clearTimeout(oneriZamanlayici);
+  urunOnerileriCiz(v);
+  return true;
+}
+
+let urunAraZamanlayici = null;
+function urunListesiCizGecikmeli() {
+  clearTimeout(urunAraZamanlayici);
+  urunAraZamanlayici = setTimeout(urunListesiCiz, 150);
+}
+
+function tarayiciOlustur(id) {
+  // Orijinal, denenmiş ayar: biçim kısıtı ve yerel dedektör bayrağı yok.
+  return new Html5Qrcode(id);
+}
+
+function tarayiciAyari() {
+  return {
+    fps: 10,
+    qrbox: { width: 250, height: 150 }
+  };
+}
+
+function surekliOdakDene(sel) {
+  setTimeout(() => {
+    try {
+      const v = document.querySelector(sel + " video");
+      const t = v && v.srcObject && v.srcObject.getVideoTracks()[0];
+      if (t) t.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+    } catch (e) {}
+  }, 800);
+}
+
+function barkodOnizlemeGuncelle() {
+  const el = $("barkodOnizleme");
+  if (!el) return;
+  const ham = ($("barkodGiris")?.value || "").trim();
+  const b = barkodCoz(ham);
+  clearTimeout(oneriZamanlayici);
+  if (!ham) { el.textContent = ""; el.className = "barkod-preview"; urunOnerileriCiz(""); return; }
+  const adi = urunAdi(b);
+  if (adi) {
+    urunOnerileriCiz("");
+    el.textContent = "✅ " + adi;
+    el.className = "barkod-preview found";
+  } else {
+    oneriZamanlayici = setTimeout(() => urunOnerileriCiz(ham), 120);
+    el.textContent = "⚠️ Ürün listesinde kayıtlı değil (kayıtsız barkod olarak eklenecek)";
+    el.className = "barkod-preview missing";
+  }
+}
+
+async function kameraDegistir() {
+  kameraAcik ? await kameraKapat() : kameraAc();
+}
+
+function kameraAc() {
+  if (kameraAcik) return;
+  html5QrCode = tarayiciOlustur("reader");
+  taramaGeriCagri = (text, donuk) => {
+    const ham = String(text == null ? "" : text);
+    text = barkodCoz(ham);   // boşluk/görünmez karakter temizlenir, sıfır ve UPC farkları listeye göre giderilir
+    if (!text) return;
+    // Döndürülmüş karelerden (donuk === true) gelen okuma yanlış rakam üretebilir: listede yoksa sağlama hanesi tutmalı.
+    // html5-qrcode geri çağrısı ikinci parametre olarak bir sonuç nesnesi verir; yalnızca açık true değeri döndürülmüş kare sayılır.
+    if (donuk === true && urunAdi(text) === "" && !barkodSagMi(text)) return;
+    const n = Date.now();
+    const bekleme = hizliTarama ? 1800 : 3000;
+    if (kilit || (text === sonOkunan && n - sonOkunanZaman < bekleme)) return;
+    kilit = true;
+    sonOkunan = text;
+    sonOkunanZaman = n;
+    sonOkunanDurum = { ham: barkodTemizle(ham), bulundu: urunAdi(text) !== "" };
+    urunDurumuGuncelle();
+
+    if (!$("faturaBaslik").value.trim()) {
+      uyari("⚠️ Önce Fatura / İrsaliye adını yazın!", true);
+      bip(true);
+      setTimeout(() => { kilit = false; }, 1400);
+      return;
+    }
+
+    // Hızlı mod: listedeki ürün otomatik +1 eklenir; listede olmayan ürün için adet/bildirim penceresi açılır.
+    // (Ürün listesi hiç yoksa eski davranış: her barkod otomatik eklenir.)
+    if (hizliTarama && (urunAdi(text) !== "" || !Object.keys(urunler).length)) {
+      $("barkodGiris").value = text;
+      $("adet").value = 1;
+      const ad = urunAdi(text);
+      const ok = kalemEkle(true);
+      if (ok) {
+        bip();
+        if (navigator.vibrate) navigator.vibrate(100);
+        uyari("⚡ +1 EKLENDİ: " + text + (ad ? "\n" + ad : "\n(Listede bulunamadı)"));
+      }
+      setTimeout(() => { kilit = false; }, 850);
+      return;
+    }
+
+    adetSor(text);
+  };
+  html5QrCode.start({ facingMode: "environment" }, tarayiciAyari(), taramaGeriCagri).then(() => {
+    kameraAcik = true;
+    donukTaramaBaslat();
+    $("btnKamera").innerText = "⏹️ Kamerayı Durdur";
+    $("btnKamera").className = "btn btn-gray";
+    $("btnFener").style.display = "block";
+    surekliOdakDene("#reader");
+  }).catch(e => {
+    html5QrCode = null;
+    alert("Kamera açılamadı: " + e);
+  });
+}
+
+function adetSor(b) {
+  bekleyenBarkod = b;
+  $("modalBarkod").innerText = b;
+  $("modalUrun").innerText = urunAdi(b) || "Kayıtsız barkod";
+  const m = aktifKalemler.find(x => x.barkod === b);
+  $("modalMevcut").innerText = m ? "Listede zaten " + m.adet + " adet var, girdiğiniz adet üzerine eklenir." : "";
+  $("modalAdet").value = 1;
+  $("adetModal").style.display = "flex";
+  bip();
+  if (navigator.vibrate) navigator.vibrate(150);
+  setTimeout(() => { $("modalAdet").focus(); $("modalAdet").select(); }, 80);
+}
+
+function adetModalKapat() {
+  $("adetModal").style.display = "none";
+  bekleyenBarkod = "";
+  sonOkunanZaman = Date.now();
+  kilit = false;
+}
+
+function adetOnayla() {
+  const a = parseInt($("modalAdet").value, 10);
+  if (!a || a < 1) { alert("Lütfen 1 veya daha büyük bir adet girin!"); return; }
+  const b = bekleyenBarkod;
+  $("barkodGiris").value = b;
+  $("adet").value = a;
+  const ok = kalemEkle(true);
+  adetModalKapat();
+  if (ok) {
+    bip();
+    uyari("✅ EKLENDİ: " + b + " × " + a + "\nSıradaki barkodu okutun");
+  }
+}
+
+function adetIptal() {
+  $("barkodGiris").value = "";
+  barkodOnizlemeGuncelle();
+  adetModalKapat();
+  uyari("İptal edildi. Sıradaki barkodu okutun");
+}
+
+/* Her yönden okuma: tüm kareyi ayrıca tarar. Destekleyen cihazda yerel BarcodeDetector (her açıda okur),
+   desteklemeyenlerde kareyi 90° çevirip okur (dikey barkodlar). Ters (180°) barkod yatay okumayla zaten çözülür. */
+let taramaGeriCagri = null, donTimer = null, donMesgul = false, donOkuyucu = null, donSira = 0;
+const DONUK_ACILAR = [90, 45, 135];
+function donukTaramaDurdur() {
+  clearInterval(donTimer);
+  donTimer = null;
+  donMesgul = false;
+}
+function donukTaramaBaslat() {
+  donukTaramaDurdur();
+  let det = null;
+  if ("BarcodeDetector" in window) {
+    try { det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] }); } catch (e) { det = null; }
+  }
+  if (!det && !donOkuyucu) {
+    let el = $("donukOkuyucu");
+    if (!el) { el = document.createElement("div"); el.id = "donukOkuyucu"; el.style.display = "none"; document.body.appendChild(el); }
+    donOkuyucu = new Html5Qrcode("donukOkuyucu", { verbose: false });
+  }
+  const c = document.createElement("canvas");
+  donTimer = setInterval(async () => {
+    if (donMesgul || !kameraAcik || kilit) return;
+    const v = document.querySelector("#reader video");
+    if (!v || !v.videoWidth) return;
+    donMesgul = true;
+    try {
+      let text = "";
+      if (det) {
+        const r = await det.detect(v);
+        if (r.length) text = r[0].rawValue;
+      } else if (window.ZXingWASM) {
+        // ZXing-C++ (wasm): 0°/90°/180°/270° ve yaklaşık ±20° eğimi kendisi okur; çapraz (45°) için kareyi ayrıca döndürür.
+        const cap = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+        const w = Math.round(v.videoWidth * cap), h = Math.round(v.videoHeight * cap);
+        const capraz = donSira++ % 2 === 1;
+        const yan = capraz ? Math.ceil(Math.hypot(w, h)) : 0;
+        c.width = capraz ? yan : w;
+        c.height = capraz ? yan : h;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, c.width, c.height);
+        if (capraz) {
+          g.translate(yan / 2, yan / 2);
+          g.rotate(Math.PI / 4);
+          g.drawImage(v, -w / 2, -h / 2, w, h);
+        } else {
+          g.drawImage(v, 0, 0, w, h);
+        }
+        const sonuc = await ZXingWASM.readBarcodes(g.getImageData(0, 0, c.width, c.height), {
+          formats: ["EAN-13", "EAN-8", "UPC-A", "UPC-E", "Code128"],
+          maxNumberOfSymbols: 1
+        });
+        if (sonuc.length) text = sonuc[0].text;
+      } else {
+        // wasm yüklenemediyse eski yedek: sıradaki açıyı dene. Kare küçültülüp kare tuvale sığdırılır.
+        const aci = DONUK_ACILAR[donSira++ % DONUK_ACILAR.length] * Math.PI / 180;
+        const olcek = Math.min(1, 1100 / Math.hypot(v.videoWidth, v.videoHeight));
+        const yan = Math.ceil(Math.hypot(v.videoWidth, v.videoHeight) * olcek);
+        c.width = yan; c.height = yan;
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, yan, yan);
+        g.setTransform(1, 0, 0, 1, yan / 2, yan / 2);
+        g.rotate(aci);
+        g.drawImage(v, -v.videoWidth * olcek / 2, -v.videoHeight * olcek / 2, v.videoWidth * olcek, v.videoHeight * olcek);
+        const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.8));
+        text = await donOkuyucu.scanFile(new File([blob], "kare.jpg", { type: "image/jpeg" }), false);
+      }
+      if (text && taramaGeriCagri) taramaGeriCagri(String(text), true);
+    } catch (e) { /* bu karede barkod yok */ }
+    finally { donMesgul = false; }
+  }, det || window.ZXingWASM ? 250 : 500);
+}
+
+async function kameraKapat() {
+  donukTaramaDurdur();
+  if (html5QrCode && kameraAcik) {
+    try { await html5QrCode.stop(); html5QrCode.clear(); } catch (e) {}
+  }
+  html5QrCode = null;
+  kameraAcik = false;
+  fenerAcik = false;
+  if ($("btnKamera")) {
+    $("btnKamera").innerText = "📷 Kamerayı Başlat";
+    $("btnKamera").className = "btn btn-primary";
+  }
+  if ($("btnFener")) $("btnFener").style.display = "none";
+}
+
+async function fenerDegistir() {
+  try {
+    const v = document.querySelector("#reader video");
+    const t = v.srcObject.getVideoTracks()[0];
+    fenerAcik = !fenerAcik;
+    await t.applyConstraints({ advanced: [{ torch: fenerAcik }] });
+    $("btnFener").innerText = fenerAcik ? "🔦 Fener: Açık" : "🔦 Fener";
+  } catch (e) {
+    fenerAcik = false;
+    alert("Bu cihaz veya tarayıcı fener kontrolünü desteklemiyor.");
+  }
+}
+
+/* KALEM EKLEME VE YERİNDE ADET DÜZENLEME */
+function kalemEkle(auto) {
+  if (!$("faturaBaslik").value.trim()) {
+    uyari("⚠️ Önce Fatura / İrsaliye adını yazın!", true);
+    if (!auto) alert("Önce Fatura / İrsaliye adını yazın!");
+    return false;
+  }
+  const b = barkodCoz($("barkodGiris").value);
+  const a = Math.max(1, parseInt($("adet").value, 10) || 1);
+  if (!b) { alert("Lütfen barkod okutun veya yazın!"); return false; }
+  sonOkunanDurum = { ham: barkodTemizle($("barkodGiris").value), bulundu: urunAdi(b) !== "" };
+  urunDurumuGuncelle();
+
+  const m = aktifKalemler.find(x => x.barkod === b);
+  if (m) {
+    m.adet += a;
+    m.saat = new Date().toLocaleTimeString("tr-TR");
+  } else {
+    const s = parseInt($("siraNo").value, 10) || (aktifKalemler.length + 1);
+    aktifKalemler.push({ sira: s, barkod: b, adet: a, saat: new Date().toLocaleTimeString("tr-TR") });
+    $("siraNo").value = s + 1;
+  }
+  $("barkodGiris").value = "";
+  $("adet").value = 1;
+  barkodOnizlemeGuncelle();
+  tabloCiz();
+  taslakKaydet();
+  portalOzetCiz();
+  return true;
+}
+
+function kalemAdetDegistir(i, delta) {
+  const k = aktifKalemler[i];
+  if (!k) return;
+  const yeni = (+k.adet || 0) + delta;
+  if (yeni <= 0) {
+    kalemSil(i);
+    return;
+  }
+  k.adet = yeni;
+  k.saat = new Date().toLocaleTimeString("tr-TR");
+  tabloCiz();
+  taslakKaydet();
+  portalOzetCiz();
+}
+
+function kalemAdetSor(i) {
+  const k = aktifKalemler[i];
+  if (!k) return;
+  const v = prompt(k.barkod + " için yeni adet:", String(k.adet));
+  if (v === null) return;
+  const n = parseInt(v, 10);
+  if (!n || n < 1) { alert("Lütfen 1 veya daha büyük bir sayı girin."); return; }
+  k.adet = n;
+  k.saat = new Date().toLocaleTimeString("tr-TR");
+  tabloCiz();
+  taslakKaydet();
+  portalOzetCiz();
+}
+
+// Yanlış okunan barkodu satırı silmeden düzeltir; adet korunur, ürün adı yeni barkoda göre listeden gelir.
+function kalemBarkodDuzenle(i) {
+  const k = aktifKalemler[i];
+  if (!k) return;
+  const girilen = prompt("Doğru barkodu yazın (eski: " + k.barkod + "):", k.barkod);
+  if (girilen === null) return;
+  const yeni = barkodCoz(girilen.trim());
+  if (!yeni || !gecerliBarkod(yeni)) { alert("Geçerli bir barkod girin (boşluk veya / içeremez, en fazla 64 karakter)."); return; }
+  if (yeni === k.barkod) return;
+  const ad = urunler[yeni];
+  if (ad === undefined && !confirm(yeni + " ürün listesinde kayıtlı değil. Yine de bu barkod kullanılsın mı?")) return;
+  const baska = aktifKalemler.findIndex((x, j) => j !== i && x.barkod === yeni);
+  if (baska >= 0) {
+    if (!confirm(yeni + " zaten listede (" + aktifKalemler[baska].adet + " adet). İki satır birleştirilsin mi?")) return;
+    aktifKalemler[baska].adet = (+aktifKalemler[baska].adet || 0) + (+k.adet || 0);
+    aktifKalemler[baska].saat = new Date().toLocaleTimeString("tr-TR");
+    aktifKalemler.splice(i, 1);
+  } else {
+    k.barkod = yeni;
+    k.saat = new Date().toLocaleTimeString("tr-TR");
+  }
+  tabloCiz();
+  taslakKaydet();
+  portalOzetCiz();
+  uyari("✏️ Barkod düzeltildi: " + yeni + (ad ? "\n" + ad : ""));
+}
+
+function kalemSil(i) {
+  const k = aktifKalemler[i];
+  if (!k || !confirm(k.barkod + " satırı silinsin mi?")) return;
+  aktifKalemler.splice(i, 1);
+  tabloCiz();
+  taslakKaydet();
+  portalOzetCiz();
+}
+
+function tabloCiz() {
+  $("kalemTablosu").innerHTML = aktifKalemler.map((k, i) => ({ k, i })).reverse().map(x =>
+    '<tr>' +
+      '<td><span class="badge">#' + esc(x.k.sira) + '</span></td>' +
+      '<td><b>' + esc(x.k.barkod) + '</b> <button type="button" class="qty-btn" style="width:auto;padding:0 8px;" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt">✏️</button>' + (urunAdi(x.k.barkod) ? '<span class="urun-ad">' + esc(urunAdi(x.k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      '<td>' +
+        '<div class="qty-control">' +
+          '<button type="button" class="qty-btn" onclick="kalemAdetDegistir(' + x.i + ',-1)" title="1 azalt">−</button>' +
+          '<span class="badge-qty qty-val" onclick="kalemAdetSor(' + x.i + ')" title="Elle adet girmek için tıklayın">' + esc(x.k.adet) + '</span>' +
+          '<button type="button" class="qty-btn" onclick="kalemAdetDegistir(' + x.i + ',1)" title="1 artır">+</button>' +
+        '</div>' +
+      '</td>' +
+      '<td><button class="btn-del" onclick="kalemSil(' + x.i + ')">Sil</button></td>' +
+    '</tr>'
+  ).join("");
+  $("kalemSayac").innerText = aktifKalemler.length;
+  $("toplamAdet").innerText = aktifKalemler.reduce((a, k) => a + (+k.adet || 0), 0);
+}
+
+/* TASLAK VE DÜZENLEME DURUMU */
+function duzenlemeDurumTemizle() {
+  duzenlenenFaturaId = "";
+  duzenlenenFaturaOwnerUid = "";
+  duzenlenenFaturaPersonel = "";
+  if ($("duzenlemeBilgi")) $("duzenlemeBilgi").style.display = "none";
+}
+
+function duzenlemeIptal() {
+  if (aktifKalemler.length && !confirm("Düzenleme bırakılsın ve aktif liste temizlensin mi?")) return;
+  duzenlemeDurumTemizle();
+  aktifKalemler = [];
+  $("faturaBaslik").value = "";
+  $("siraNo").value = 1;
+  $("barkodGiris").value = "";
+  barkodOnizlemeGuncelle();
+  tabloCiz();
+  portalOzetCiz();
+}
+
+function faturayiDuzenlemeyeYukle(id) {
+  const f = tumFaturalar[id];
+  if (!f) return;
+  if (aktifKullanici.rol !== "admin" && !izinVar("faturaDuzenle")) { alert("Kayıtlı faturayı düzenleme yetkiniz yok."); return; }
+  if (aktifKalemler.length && !confirm("Aktif sayım listesinde kaydedilmemiş kalemler var. Seçili faturayı düzenlemek için üzerlerine yazılsın mı?")) return;
+  duzenlenenFaturaId = id;
+  duzenlenenFaturaOwnerUid = f.ownerUid || aktifKullanici.id;
+  duzenlenenFaturaPersonel = f.personel || aktifKullanici.ad;
+  $("faturaBaslik").value = f.baslik || "";
+  aktifKalemler = (f.kalemler || []).map((k, idx) => ({
+    sira: k.sira || (idx + 1),
+    barkod: k.barkod || "",
+    adet: Math.max(1, parseInt(k.adet, 10) || 1),
+    saat: k.saat || ""
+  }));
+  const maxSira = aktifKalemler.reduce((m, k) => Math.max(m, +k.sira || 0), 0);
+  $("siraNo").value = maxSira + 1;
+  if ($("duzenlemeMetin")) {
+    $("duzenlemeMetin").innerText = "✏️ Kayıtlı fatura düzenleniyor: " + (f.baslik || "") + " (" + (f.personel || "") + ")";
+  }
+  if ($("duzenlemeBilgi")) $("duzenlemeBilgi").style.display = "flex";
+  tabloCiz();
+  portalBolumAc("sayim", "aktif");
+  uyari("✏️ Fatura düzenleme için yüklendi");
+}
+
+function taslakKaydet() {
+  if (!aktifKullanici || duzenlenenFaturaId) return;
+  const t = { baslik: $("faturaBaslik").value, kalemler: aktifKalemler, sira: $("siraNo").value, subeId: aktifSayimSubesi() };
+  Depo.yaz("zumrut_taslak_" + aktifKullanici.id, t);
+  clearTimeout(taslakKaydet.timer);
+  taslakKaydet.timer = setTimeout(() => {
+    db.collection("drafts").doc(aktifKullanici.id)
+      .set(Object.assign({}, t, { updatedAt: firebase.firestore.FieldValue.serverTimestamp() }))
+      .catch(e => console.error("Taslak kaydedilemedi", e));
+  }, 500);
+}
+
+async function taslakYukle() {
+  let t = null;
+  try {
+    const s = await db.collection("drafts").doc(aktifKullanici.id).get();
+    if (s.exists) t = s.data();
+  } catch (e) {}
+  if (!t) t = Depo.oku("zumrut_taslak_" + aktifKullanici.id, null);
+  // Başka şubeye ait taslak (personelin şubesi değişmişse) bu kullanıcıya gösterilmez.
+  if (t && t.subeId && !tumSube() && t.subeId !== aktifKullanici.subeId) t = null;
+  if (t && t.subeId && tumSube() && $("sayimSube") && SUBE_IDLERI.includes(t.subeId)) $("sayimSube").value = t.subeId;
+  aktifKalemler = (t && t.kalemler) || [];
+  $("faturaBaslik").value = (t && t.baslik) || "";
+  $("siraNo").value = (t && t.sira) || (aktifKalemler.length + 1);
+  tabloCiz();
+  if (aktifKalemler.length) uyari("📝 Yarım kalan sayımınız geri yüklendi (" + aktifKalemler.length + " kalem)");
+}
+
+async function taslakTemizle() {
+  if (aktifKalemler.length && !confirm("Listedeki tüm kalemler silinecek. Emin misiniz?")) return;
+  duzenlemeDurumTemizle();
+  aktifKalemler = [];
+  $("faturaBaslik").value = "";
+  $("siraNo").value = 1;
+  $("barkodGiris").value = "";
+  barkodOnizlemeGuncelle();
+  Depo.sil("zumrut_taslak_" + aktifKullanici.id);
+  try { await db.collection("drafts").doc(aktifKullanici.id).delete(); } catch (e) { alert(hataMetni(e)); }
+  tabloCiz();
+  portalOzetCiz();
+}
+
+async function faturaKaydet() {
+  const baslik = $("faturaBaslik").value.trim();
+  if (!baslik) { alert("Lütfen fatura adını yazın!"); return; }
+  if (!aktifKalemler.length) { alert("Listede hiç ürün yok!"); return; }
+
+  let targetId = duzenlenenFaturaId;
+  let targetOwnerUid = duzenlenenFaturaOwnerUid || aktifKullanici.id;
+  let targetPersonel = duzenlenenFaturaPersonel || aktifKullanici.ad;
+  // Şube: düzenlenen faturada kendi şubesi korunur; yenisinde işlemi yapanın şubesi yazılır.
+  let hedefSube = targetId && tumFaturalar[targetId] ? faturaSubeId(tumFaturalar[targetId]) : aktifSayimSubesi();
+
+  if (!targetId) {
+    const ex = Object.entries(tumFaturalar).find(x =>
+      x[1].baslik === baslik && faturaSubeId(x[1]) === hedefSube && (aktifKullanici.rol === "admin" || x[1].ownerUid === aktifKullanici.id)
+    );
+    if (ex) {
+      if (!confirm("'" + baslik + "' faturası zaten var. Üzerine yazılsın mı?")) return;
+      targetId = ex[0];
+      targetOwnerUid = ex[1].ownerUid || aktifKullanici.id;
+      targetPersonel = ex[1].personel || aktifKullanici.ad;
+    }
+  }
+  if (targetId && aktifKullanici.rol !== "admin" && !izinVar("faturaDuzenle")) { alert("Kayıtlı faturayı düzenleme yetkiniz yok."); return; }
+
+  const now = new Date();
+  const payload = {
+    baslik,
+    ownerUid: targetOwnerUid,
+    personel: targetPersonel,
+    subeId: hedefSube,
+    tarih: now.toLocaleDateString("tr-TR") + " " + now.toLocaleTimeString("tr-TR"),
+    kalemler: aktifKalemler.map(k => Object.assign({}, k, { urun: urunAdi(k.barkod) })),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+
+  try {
+    if (targetId) {
+      const mevcut = tumFaturalar[targetId];
+      if (mevcut && mevcut.createdAt) payload.createdAt = mevcut.createdAt;
+      await db.collection("invoices").doc(targetId).set(payload);
+    } else {
+      payload.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+      await db.collection("invoices").add(payload);
+    }
+    islemKaydet(targetId ? "fatura_duzenle" : "fatura_olustur",
+      "'" + baslik + "' — " + aktifKalemler.length + " kalem / " + aktifKalemler.reduce((a, k) => a + (+k.adet || 0), 0) + " adet (" + targetPersonel + ")",
+      targetId || "", hedefSube);
+
+    const duzenlemeMiydi = !!duzenlenenFaturaId;
+    duzenlemeDurumTemizle();
+    aktifKalemler = [];
+    $("faturaBaslik").value = "";
+    $("barkodGiris").value = "";
+    $("siraNo").value = 1;
+    barkodOnizlemeGuncelle();
+    Depo.sil("zumrut_taslak_" + aktifKullanici.id);
+    try { await db.collection("drafts").doc(aktifKullanici.id).delete(); } catch (e) {}
+    tabloCiz();
+    // Fatura listesi canlı dinleyiciyle kendiliğinden güncellenir; tüm koleksiyonu yeniden okumaya gerek yok.
+    personelGecmisFaturalariGuncelle();
+    if (aktifKullanici.rol === "admin") {
+      faturaPersonelFiltreDoldur();
+      faturaListesiGuncelle();
+    }
+    portalOzetCiz();
+    uyari(duzenlemeMiydi ? "✅ Fatura güncellendi: " + baslik : "💾 Fatura Firebase'e kaydedildi: " + baslik);
+  } catch (e) {
+    alert("Fatura kaydedilemedi: " + hataMetni(e));
+  }
+}
+
+/* PERSONEL GEÇMİŞ FATURALARI */
+function personelGecmisFaturalariGuncelle() {
+  if (!aktifKullanici || !$("gecmisFaturaSecici")) return;
+  const q = ($("gecmisFaturaAra")?.value || "").trim().toLocaleLowerCase("tr-TR");
+  const kendi = Object.entries(tumFaturalar)
+    .filter(x => x[1].ownerUid === aktifKullanici.id)
+    .sort((a, b) => faturaTarihi(b[1]) - faturaTarihi(a[1]));
+
+  if ($("gecmisFaturaSayac")) $("gecmisFaturaSayac").innerText = kendi.length;
+
+  const filtered = kendi.filter(x => !q || (x[1].baslik || "").toLocaleLowerCase("tr-TR").includes(q));
+  const sel = $("gecmisFaturaSecici");
+  const old = sel.value;
+
+  if (!filtered.length) {
+    sel.innerHTML = "<option value=''>Kayıtlı fatura bulunamadı</option>";
+    $("gecmisDetayTablosu").innerHTML = "";
+    $("gecmisFaturaOzet").innerHTML = "";
+    return;
+  }
+
+  sel.innerHTML = filtered.map(x => {
+    const kSay = (x[1].kalemler || []).length;
+    return '<option value="' + esc(x[0]) + '">' + esc(x[1].baslik) + ' (' + esc(x[1].tarih || "") + ' · ' + kSay + ' kalem)</option>';
+  }).join("");
+
+  if (filtered.some(x => x[0] === old)) sel.value = old;
+  personelGecmisDetayGoster();
+}
+
+function faturaOzetHtml(f) {
+  const kalemler = f.kalemler || [];
+  const toplamAdet = kalemler.reduce((x, k) => x + (+k.adet || 0), 0);
+  const kayitsizAdet = kalemler.filter(k => !(k.urun || urunAdi(k.barkod))).length;
+  return '<div class="fatura-ozet-grid">' +
+    '<div class="fatura-ozet-item"><span>Personel / Şube</span><b>' + esc(f.personel || "-") + ' · ' + esc(subeAdi(faturaSubeId(f))) + '</b></div>' +
+    '<div class="fatura-ozet-item"><span>Son Kayıt Tarihi</span><b>' + esc(f.tarih || "-") + '</b></div>' +
+    '<div class="fatura-ozet-item"><span>Kalem / Toplam Adet</span><b>' + kalemler.length + ' kalem / ' + toplamAdet + ' adet</b></div>' +
+    '<div class="fatura-ozet-item"><span>Kayıtsız Barkod</span><b style="color:' + (kayitsizAdet > 0 ? '#b45309' : '#137a5e') + ';">' + kayitsizAdet + ' adet</b></div>' +
+  '</div>';
+}
+
+function faturaSatirlariHtml(f) {
+  return (f.kalemler || []).map(k =>
+    '<tr>' +
+      '<td><span class="badge">#' + esc(k.sira) + '</span></td>' +
+      '<td><b>' + esc(k.barkod) + '</b>' + ((k.urun || urunAdi(k.barkod)) ? '<span class="urun-ad">' + esc(k.urun || urunAdi(k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      '<td><span class="badge-qty">' + esc(k.adet) + '</span></td>' +
+      '<td>' + esc(k.saat || "-") + '</td>' +
+    '</tr>'
+  ).join("");
+}
+
+function personelGecmisDetayGoster() {
+  const f = tumFaturalar[$("gecmisFaturaSecici").value];
+  if (!f) {
+    $("gecmisDetayTablosu").innerHTML = "";
+    $("gecmisFaturaOzet").innerHTML = "";
+    return;
+  }
+  $("gecmisFaturaOzet").innerHTML = faturaOzetHtml(f);
+  $("gecmisDetayTablosu").innerHTML = faturaSatirlariHtml(f);
+}
+
+function seciliGecmisFaturayiDuzenle() {
+  const id = $("gecmisFaturaSecici").value;
+  if (!id || !tumFaturalar[id]) { alert("Önce bir fatura seçin."); return; }
+  faturayiDuzenlemeyeYukle(id);
+}
+
+/* YÖNETİCİ FATURA FİLTRELEME, SIRALAMA VE RAPORLAMA */
+function faturaPersonelFiltreDoldur() {
+  const sel = $("faturaPersonelFiltre");
+  if (!sel) return;
+  const onceki = sel.value;
+  const isimler = new Set();
+  Object.values(tumFaturalar).forEach(f => { if (f.personel) isimler.add(f.personel); });
+  kullanicilar.forEach(u => { if (u.ad) isimler.add(u.ad); });
+  const sirali = Array.from(isimler).sort((a, b) => a.localeCompare(b, "tr"));
+  sel.innerHTML = '<option value="">Tüm Personeller</option>' +
+    sirali.map(ad => '<option value="' + esc(ad) + '">' + esc(ad) + '</option>').join("");
+  if (onceki && sirali.includes(onceki)) sel.value = onceki;
+}
+
+function faturaFiltreTemizle() {
+  $("faturaAra").value = "";
+  $("faturaPersonelFiltre").value = "";
+  $("faturaTarihBas").value = "";
+  $("faturaTarihBit").value = "";
+  faturaListesiGuncelle();
+}
+
+function filtrelenmisFaturalar() {
+  const q = ($("faturaAra")?.value || "").trim().toLocaleLowerCase("tr-TR");
+  const personel = $("faturaPersonelFiltre")?.value || "";
+  const tBas = $("faturaTarihBas")?.value || "";
+  const tBit = $("faturaTarihBit")?.value || "";
+
+  return Object.entries(tumFaturalar)
+    .filter(x => {
+      const f = x[1];
+      if (!subeUygun(f)) return false;
+      if (q && !(f.baslik || "").toLocaleLowerCase("tr-TR").includes(q) && !(f.personel || "").toLocaleLowerCase("tr-TR").includes(q)) return false;
+      if (personel && (f.personel || "") !== personel) return false;
+      if (tBas || tBit) {
+        const ymd = tarihYmd(faturaTarihi(f));
+        if (!ymd) return false;
+        if (tBas && ymd < tBas) return false;
+        if (tBit && ymd > tBit) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => faturaTarihi(b[1]) - faturaTarihi(a[1]));
+}
+
+function faturaListesiGuncelle() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const s = $("faturaSecici");
+  const old = s.value;
+  const rows = filtrelenmisFaturalar();
+  genelRaporCiz(rows);
+  if ($("topluSilPanel") && $("topluSilPanel").style.display === "block") {
+    topluSilListesiCiz(rows);
+  }
+
+  if (!rows.length) {
+    s.innerHTML = "<option value=''>Filtreye uyan fatura yok</option>";
+    $("detayTablosu").innerHTML = "";
+    $("faturaOzet").innerHTML = "";
+    return;
+  }
+
+  s.innerHTML = rows.map(x => {
+    const f = x[1];
+    const kSay = (f.kalemler || []).length;
+    return '<option value="' + esc(x[0]) + '">' + esc(f.baslik) + ' — ' + esc(f.personel) + ' [' + esc(subeAdi(faturaSubeId(f))) + '] (' + esc(f.tarih || "") + ' · ' + kSay + ' kalem)</option>';
+  }).join("");
+
+  if (rows.some(x => x[0] === old)) s.value = old;
+  faturaDetayGoster();
+}
+
+function genelRaporCiz(filteredRows) {
+  const tum = gorunenFaturalar();
+  const gosterilen = filteredRows ? filteredRows.map(x => x[1]) : tum;
+  const k = gosterilen.reduce((n, f) => n + (f.kalemler || []).length, 0);
+  const adet = gosterilen.reduce((n, f) => n + (f.kalemler || []).reduce((m, x) => m + (+x.adet || 0), 0), 0);
+  const filtreNotu = gosterilen.length !== tum.length ? " (toplam " + tum.length + " faturadan filtrelendi)" : "";
+  $("genelRapor").innerHTML = "<b>Rapor özeti:</b> " + gosterilen.length + " fatura" + filtreNotu + ", " + k + " kalem, " + adet.toLocaleString("tr-TR") + " adet.";
+}
+
+function faturaDetayGoster() {
+  const f = tumFaturalar[$("faturaSecici").value];
+  if (!f) {
+    $("detayTablosu").innerHTML = "";
+    $("faturaOzet").innerHTML = "";
+    return;
+  }
+  $("faturaOzet").innerHTML = faturaOzetHtml(f);
+  $("detayTablosu").innerHTML = faturaSatirlariHtml(f);
+}
+
+function adminFaturaDuzenle() {
+  const id = $("faturaSecici").value;
+  if (!id || !tumFaturalar[id]) { alert("Önce bir fatura seçin."); return; }
+  faturayiDuzenlemeyeYukle(id);
+}
+
+async function faturaSil() {
+  const id = $("faturaSecici").value;
+  const f = tumFaturalar[id];
+  if (!id || !f || aktifKullanici.rol !== "admin" || !confirm("'" + f.baslik + "' faturası Çöp Kutusu'na taşınsın mı? (Yönetici geri yükleyebilir.)")) return;
+  try {
+    await faturalariCopeAt([id]);
+    seciliFaturaIdler.delete(id);
+    uyari("🗑️ Fatura Çöp Kutusu'na taşındı.");
+  } catch (e) {
+    alert(hataMetni(e));
+  }
+}
+
+// Soft delete: belge silinmez; silindi=true, silinmeTarihi ve silenKullanici yazılır. Canlı dinleyici listeleri günceller.
+async function faturalariCopeAt(idler) {
+  const secili = idler.filter(id => tumFaturalar[id]);
+  if (!secili.length) return 0;
+  let b = db.batch(), n = 0;
+  for (const id of secili) {
+    b.update(db.collection("invoices").doc(id), {
+      silindi: true,
+      silinmeTarihi: firebase.firestore.FieldValue.serverTimestamp(),
+      silenKullanici: aktifKullanici.ad,
+      silenUid: aktifKullanici.id
+    });
+    if (++n >= 400) { await b.commit(); b = db.batch(); n = 0; }
+  }
+  if (n) await b.commit();
+  const adlar = secili.map(id => tumFaturalar[id].baslik).slice(0, 5).join(", ");
+  islemKaydet("fatura_sil", secili.length + " fatura çöp kutusuna taşındı: " + adlar + (secili.length > 5 ? " …" : ""),
+    secili.length === 1 ? secili[0] : "", secili.length === 1 ? faturaSubeId(tumFaturalar[secili[0]]) : "");
+  secili.forEach(id => {
+    copFaturalar[id] = Object.assign({}, tumFaturalar[id], { silindi: true, silenKullanici: aktifKullanici.ad });
+    delete tumFaturalar[id];
+  });
+  personelGecmisFaturalariGuncelle();
+  if (aktifKullanici.rol === "admin") { faturaListesiGuncelle(); copKutusuCiz(); }
+  portalOzetCiz();
+  return secili.length;
+}
+
+// Personel (faturaSil yetkisiyle) kendi faturasını çöp kutusuna taşır.
+async function personelFaturaSil() {
+  const id = $("gecmisFaturaSecici").value;
+  const f = tumFaturalar[id];
+  if (!f) { alert("Önce bir fatura seçin."); return; }
+  if (!izinVar("faturaSil")) { alert("Fatura silme yetkiniz yok."); return; }
+  if (!confirm("'" + f.baslik + "' faturası Çöp Kutusu'na taşınsın mı? Geri yüklemek için yöneticiye başvurmanız gerekir.")) return;
+  try {
+    await faturalariCopeAt([id]);
+    uyari("🗑️ Fatura Çöp Kutusu'na taşındı.");
+  } catch (e) { alert(hataMetni(e)); }
+}
+
+/* TOPLU FATURA SİLME */
+let seciliFaturaIdler = new Set();
+
+function topluSilPanelDegistir(zorlaAcik) {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const panel = $("topluSilPanel");
+  if (!panel) return;
+  const acilacak = typeof zorlaAcik === "boolean" ? zorlaAcik : panel.style.display !== "block";
+  panel.style.display = acilacak ? "block" : "none";
+  if (acilacak) {
+    topluSilListesiCiz();
+  } else {
+    seciliFaturaIdler.clear();
+    if ($("topluSeciliSayac")) $("topluSeciliSayac").innerText = "0";
+  }
+}
+
+function topluSilListesiCiz(verilenRows) {
+  const liste = $("topluSilListesi");
+  if (!liste) return;
+  const rows = verilenRows || filtrelenmisFaturalar();
+  const gorunenIdler = new Set(rows.map(x => x[0]));
+  for (const id of Array.from(seciliFaturaIdler)) {
+    if (!gorunenIdler.has(id)) seciliFaturaIdler.delete(id);
+  }
+  if ($("topluSeciliSayac")) $("topluSeciliSayac").innerText = seciliFaturaIdler.size;
+
+  if (!rows.length) {
+    liste.innerHTML = '<div class="not" style="padding:12px;">Filtreye uyan fatura yok.</div>';
+    return;
+  }
+
+  liste.innerHTML = rows.map(x => {
+    const id = x[0];
+    const f = x[1];
+    const kSay = (f.kalemler || []).length;
+    const adet = (f.kalemler || []).reduce((a, k) => a + (+k.adet || 0), 0);
+    const checked = seciliFaturaIdler.has(id) ? " checked" : "";
+    return '<label class="bulk-row">' +
+      '<input type="checkbox" data-id="' + esc(id) + '"' + checked + ' onchange="faturaSecimDegistir(this.dataset.id, this.checked)">' +
+      '<span><b>' + esc(f.baslik || "(Başlıksız)") + '</b> — ' + esc(f.personel || "-") + '</span>' +
+      '<span class="bulk-meta">' + esc(f.tarih || "") + ' · ' + kSay + ' kalem / ' + adet + ' adet</span>' +
+    '</label>';
+  }).join("");
+}
+
+function faturaSecimDegistir(id, secili) {
+  if (!id) return;
+  if (secili) seciliFaturaIdler.add(id);
+  else seciliFaturaIdler.delete(id);
+  if ($("topluSeciliSayac")) $("topluSeciliSayac").innerText = seciliFaturaIdler.size;
+}
+
+function topluSilTumunuSec(sec) {
+  const rows = filtrelenmisFaturalar();
+  if (sec) {
+    rows.forEach(x => seciliFaturaIdler.add(x[0]));
+  } else {
+    seciliFaturaIdler.clear();
+  }
+  topluSilListesiCiz(rows);
+}
+
+async function topluFaturaSil() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const silinecekler = Array.from(seciliFaturaIdler).filter(id => !!tumFaturalar[id]);
+  if (!silinecekler.length) {
+    alert("Lütfen silmek istediğiniz faturaları işaretleyin.");
+    return;
+  }
+  if (!confirm("Seçili " + silinecekler.length + " fatura Çöp Kutusu'na taşınacak (geri yüklenebilir). Devam edilsin mi?")) return;
+
+  const btn = $("btnTopluFaturaSil");
+  if (btn) btn.disabled = true;
+  try {
+    await faturalariCopeAt(silinecekler);
+    silinecekler.forEach(id => seciliFaturaIdler.delete(id));
+    faturaListesiGuncelle();
+    uyari("🗑️ " + silinecekler.length + " fatura Çöp Kutusu'na taşındı.");
+  } catch (e) {
+    alert("Toplu silme tamamlanamadı: " + hataMetni(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ESKİ VERİ AKTARIMI */
+async function eskiVerileriAktar() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const ps = Depo.oku("zumrut_urunler", {});
+  const fs = Depo.oku("zumrut_faturalar", {});
+  const draft = Depo.oku("zumrut_taslak_admin", null);
+  const pn = Object.keys(ps).length;
+  const fn = Object.keys(fs).length;
+  if (!pn && !fn && !draft) { alert("Bu tarayıcıda aktarılacak eski kayıt yok."); return; }
+  if (!confirm("Bu cihazdaki " + pn + " ürün ve " + fn + " fatura Firebase'e kopyalansın mı? Yerel kayıtlar silinmez.")) return;
+  try {
+    const eskiUrunler = {};
+    for (const k in ps) if (gecerliBarkod(k) && ps[k]) eskiUrunler[k] = String(ps[k]);
+    await urunleriBirlestir(eskiUrunler);
+    let b = db.batch(), n = 0;
+    for (const title in fs) {
+      const dup = Object.values(tumFaturalar).some(f => f.baslik === title && f.ownerUid === aktifKullanici.id);
+      if (!dup) {
+        const f = fs[title];
+        b.set(db.collection("invoices").doc(), {
+          baslik: title,
+          ownerUid: aktifKullanici.id,
+          personel: f.personel || aktifKullanici.ad,
+          subeId: aktifSayimSubesi(),
+          tarih: f.tarih || new Date().toLocaleString("tr-TR"),
+          kalemler: f.kalemler || [],
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        if (++n >= 400) { await b.commit(); b = db.batch(); n = 0; }
+      }
+    }
+    if (n) await b.commit();
+    if (draft) {
+      await db.collection("drafts").doc(aktifKullanici.id).set(Object.assign({}, draft, { updatedAt: firebase.firestore.FieldValue.serverTimestamp() }), { merge: true });
+    }
+    await bulutVerisiniYukle();
+    urunMetniniDoldur();
+    faturaPersonelFiltreDoldur();
+    faturaListesiGuncelle();
+    portalOzetCiz();
+    alert("Eski veriler Firebase'e aktarıldı. Yerel kopyalar korunuyor.");
+  } catch (e) {
+    alert("Aktarım tamamlanamadı: " + hataMetni(e));
+  }
+}
+
+/* EXCEL & CSV DIŞA AKTARIM */
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube"];
+
+function satirlariHazirla(f) {
+  return (f.kalemler || []).map(k => [
+    k.sira,
+    k.barkod,
+    k.urun || urunAdi(k.barkod),
+    k.adet,
+    k.saat,
+    f.personel,
+    f.baslik,
+    f.tarih,
+    subeAdi(faturaSubeId(f))
+  ]);
+}
+
+function excelIndir(ozelId) {
+  if (!izinVar("raporGor")) { alert("Rapor alma yetkiniz yok."); return; }
+  const id = ozelId || $("faturaSecici").value;
+  const f = tumFaturalar[id];
+  if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
+  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f)));
+  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Fatura");
+  XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
+}
+
+function csvIndir(ozelId) {
+  if (!izinVar("raporGor")) { alert("Rapor alma yetkiniz yok."); return; }
+  const id = ozelId || $("faturaSecici").value;
+  const f = tumFaturalar[id];
+  if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
+  const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f).map(a => a.map(q).join(";")).join("\n") + "\n";
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+  link.download = (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function topluExcelIndir() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const rows = filtrelenmisFaturalar().map(x => x[1]);
+  if (!rows.length) { alert("Dışa aktarılacak fatura bulunamadı."); return; }
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
+
+  const ozetBaslik = ["Fatura Başlığı", "Personel", "Fatura Tarihi", "Kalem Sayısı", "Toplam Adet", "Şube"];
+  const ozetSatirlar = rows.map(f => {
+    const kalemler = f.kalemler || [];
+    const toplam = kalemler.reduce((a, k) => a + (+k.adet || 0), 0);
+    return [f.baslik || "", f.personel || "", f.tarih || "", kalemler.length, toplam, subeAdi(faturaSubeId(f))];
+  });
+
+  const tumKalemSatirlar = [];
+  rows.forEach(f => {
+    satirlariHazirla(f).forEach(s => tumKalemSatirlar.push(s));
+  });
+
+  const wb = XLSX.utils.book_new();
+  const wsOzet = XLSX.utils.aoa_to_sheet([ozetBaslik].concat(ozetSatirlar));
+  wsOzet["!cols"] = [{ wch: 26 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsOzet, "Fatura Özeti");
+
+  const wsKalem = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(tumKalemSatirlar));
+  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsKalem, "Tüm Kalemler");
+
+  const dosyaAdi = "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xlsx";
+  XLSX.writeFile(wb, dosyaAdi);
+  uyari("📦 " + rows.length + " fatura Excel olarak indirildi.");
+}
+
+/* YENİ SÜRÜM UYARISI */
+function uygulamaSurumunuKontrolEt(snap) {
+  if (!aktifKullanici || !SURUM || snap.metadata.hasPendingWrites) return;
+  const guncel = snap.exists ? String(snap.data().guncelSurum || "") : "";
+  // "Tüm Şubeler" yöneticisi yeni sürümü açtığında yayınlanan sürüm belgeye yazılır; diğer cihazlar farkı görür.
+  if (aktifKullanici.rol === "admin" && tumSube() && surumKarsilastir(SURUM, guncel) > 0) {
+    db.collection("meta").doc("uygulama").set({
+      guncelSurum: SURUM,
+      guncelleme: firebase.firestore.FieldValue.serverTimestamp(),
+      guncelleyen: aktifKullanici.ad
+    }, { merge: true }).catch(e => console.error("Sürüm bilgisi yazılamadı", e));
+    return;
+  }
+  const bar = $("guncellemeCubugu");
+  if (bar) bar.style.display = guncel && surumKarsilastir(guncel, SURUM) > 0 ? "flex" : "none";
+}
+// Adrese zaman damgası eklenir: telefon önbelleğindeki eski index.html yerine sunucudaki yenisi istenir.
+function yeniSurumeGec() {
+  location.replace(location.pathname + "?s=" + Date.now());
+}
+
+/* ŞUBE ARAYÜZÜ, YETKİLER VE SÜRÜM GÖSTERGESİ */
+function profilSubeId(u) {
+  return (u.subeId === "tum" || SUBE_IDLERI.includes(u.subeId)) ? u.subeId : (u.role === "admin" ? "tum" : "osmangazi");
+}
+
+function subeSecicileriDoldur() {
+  const secenek = (tumu, bos) =>
+    (bos ? '<option value="">' + bos + '</option>' : '') +
+    SUBE_IDLERI.map(id => '<option value="' + id + '">' + esc(subeler[id]) + '</option>').join("") +
+    (tumu ? '<option value="tum">Tüm Şubeler</option>' : '');
+  const doldur = (id, html) => { const el = $(id); if (!el) return; const o = el.value; el.innerHTML = html; if (o && Array.from(el.options).some(x => x.value === o)) el.value = o; };
+  doldur("subeFiltre", secenek(false, "Tüm Şubeler"));
+  doldur("sayimSube", secenek(false));
+  doldur("yeniPersonelSube", secenek(true));
+  doldur("yetkiSube", secenek(true));
+  if ($("sayimSube") && !$("sayimSube").value) $("sayimSube").value = Depo.oku("zumrut_sayim_sube", "osmangazi");
+  if ($("subeAdOsmangazi")) $("subeAdOsmangazi").value = subeler.osmangazi;
+  if ($("subeAdHatip")) $("subeAdHatip").value = subeler.hatip;
+}
+
+function arayuzuSubeVeYetkiyeGoreKur() {
+  if (!aktifKullanici) return;
+  if ($("surumRozet")) $("surumRozet").textContent = SURUM ? "Sürüm " + SURUM : "";
+  subeSecicileriDoldur();
+  const tum = tumSube(), admin = aktifKullanici.rol === "admin";
+  $("aktifKullaniciTag").innerText = "👤 " + aktifKullanici.ad + " · " + subeAdi(aktifKullanici.subeId);
+  if ($("subeFiltreAlani")) $("subeFiltreAlani").style.display = tum ? "flex" : "none";
+  if ($("sayimSubeAlani")) $("sayimSubeAlani").style.display = tum ? "block" : "none";
+  if ($("yeniPersonelSube")) $("yeniPersonelSube").value = "osmangazi";
+  if ($("subeAdlariKart")) $("subeAdlariKart").style.display = admin && tum ? "block" : "none";
+  const goster = (id, acik) => { if ($(id)) $(id).style.display = acik ? "" : "none"; };
+  goster("btnGecmisDuzenle", izinVar("faturaDuzenle"));
+  goster("btnGecmisSil", izinVar("faturaSil"));
+  goster("btnGecmisExcel", izinVar("raporGor"));
+  goster("btnGecmisPdf", izinVar("raporGor"));
+  goster("urunGelismis", admin);
+  goster("btnTabUrunler", admin || urunYetkisi());
+}
+
+function subeFiltreDegisti() {
+  subeFiltre = $("subeFiltre") ? $("subeFiltre").value : "";
+  faturaListesiGuncelle();
+  portalOzetCiz();
+  copKutusuCiz();
+  islemGecmisiCiz();
+  karsFaturaListesiDoldur();
+}
+
+// Şube alanı olmayan eski faturalara bir kez "osmangazi" yazılır; böylece şube kurallarıyla eski kayıtlar da okunabilir kalır.
+let subeAtamaDenendi = false;
+async function eskiFaturalaraSubeAta() {
+  if (subeAtamaDenendi || !tumSube() || aktifKullanici.rol !== "admin") return;
+  const eksik = Object.values(tumFaturalar).concat(Object.values(copFaturalar)).filter(f => !f.subeId);
+  if (!eksik.length) return;
+  subeAtamaDenendi = true;
+  try {
+    let b = db.batch(), n = 0;
+    for (const f of eksik) {
+      b.update(db.collection("invoices").doc(f.id), { subeId: faturaSubeId(f) });   // sahibinin şubesi, bilinmiyorsa Osmangazi
+      if (++n >= 400) { await b.commit(); b = db.batch(); n = 0; }
+    }
+    if (n) await b.commit();
+    islemKaydet("sube_atama", eksik.length + " eski faturaya şube atandı (sahibinin şubesi, bilinmiyorsa Osmangazi)", "", "osmangazi");
+    uyari("🏬 " + eksik.length + " eski faturaya şube atandı");
+  } catch (e) {
+    subeAtamaDenendi = false;
+    console.error("Eski faturalara şube atanamadı", e);
+  }
+}
+
+async function subeAdlariKaydet() {
+  if (!tumSube() || aktifKullanici.rol !== "admin") return;
+  const o = $("subeAdOsmangazi").value.trim(), h = $("subeAdHatip").value.trim();
+  if (!o || !h) { alert("İki şube adı da dolu olmalı."); return; }
+  try {
+    await db.collection("meta").doc("subeler").set({ osmangazi: o, hatip: h });
+    subeler.osmangazi = o; subeler.hatip = h;
+    arayuzuSubeVeYetkiyeGoreKur();
+    adminKullaniciTablosuCiz();
+    islemKaydet("sube_adlari", "Şube adları: " + o + " / " + h, "");
+    uyari("✅ Şube adları kaydedildi");
+  } catch (e) { alert("Şube adları kaydedilemedi: " + hataMetni(e)); }
+}
+
+/* PERSONEL ŞUBE VE YETKİLERİ */
+let yetkiHedefId = "";
+function personelYetkiAc(id) {
+  const u = kullanicilar.find(x => x.id === id);
+  if (!u || aktifKullanici.rol !== "admin") return;
+  yetkiHedefId = id;
+  const admin = u.role === "admin";
+  $("yetkiBaslik").innerText = u.ad + " — Şube ve Yetkiler";
+  $("yetkiSube").value = profilSubeId(u);
+  Object.keys(IZIN_ETIKETLERI).forEach(k => {
+    const el = $("izin_" + k);
+    const v = (u.izinler || {})[k];
+    el.checked = admin ? true : (v === undefined ? !!VARSAYILAN_IZIN[k] : !!v);
+    el.disabled = admin;
+  });
+  $("yetkiNot").innerText = admin ? "Yönetici rolünde tüm yetkiler açıktır; yalnızca şube seçilebilir." : "İşaretli olmayan yetkiler hem ekranda hem veritabanı kurallarında kapalıdır.";
+  $("yetkiModal").style.display = "flex";
+}
+function personelYetkiKapat() { $("yetkiModal").style.display = "none"; yetkiHedefId = ""; }
+async function personelYetkiKaydet() {
+  const u = kullanicilar.find(x => x.id === yetkiHedefId);
+  if (!u || aktifKullanici.rol !== "admin") return;
+  const subeId = $("yetkiSube").value;
+  if (u.id === aktifKullanici.id && subeId !== "tum" && !confirm("Kendi hesabınızı tek bir şubeye bağlıyorsunuz; diğer şubenin kayıtlarını artık göremezsiniz. Devam edilsin mi?")) return;
+  const izinler = {};
+  Object.keys(IZIN_ETIKETLERI).forEach(k => { izinler[k] = !!$("izin_" + k).checked; });
+  try {
+    await db.collection("profiles").doc(u.id).update({ subeId, izinler });
+    islemKaydet("personel_yetki", u.ad + ": şube=" + subeAdi(subeId) + ", yetkiler: " +
+      Object.keys(izinler).filter(k => izinler[k]).map(k => IZIN_ETIKETLERI[k]).join(", "), u.id);
+    personelYetkiKapat();
+    await adminKullaniciTablosuCiz();
+    uyari("✅ " + u.ad + " için şube ve yetkiler kaydedildi");
+  } catch (e) { alert("Kaydedilemedi: " + hataMetni(e)); }
+}
+
+/* ÇÖP KUTUSU */
+function copKutusuCiz() {
+  const el = $("copListesi");
+  if (!el || !aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const tarih = f => f.silinmeTarihi && typeof f.silinmeTarihi.toDate === "function" ? f.silinmeTarihi.toDate() : new Date(0);
+  const rows = Object.values(copFaturalar).filter(subeUygun).sort((a, b) => tarih(b) - tarih(a));
+  if ($("copSayac")) $("copSayac").innerText = Object.keys(copFaturalar).length;
+  if (!rows.length) { el.innerHTML = '<div class="not" style="padding:12px;">Çöp kutusu boş.</div>'; return; }
+  el.innerHTML = rows.map(f => {
+    const adet = (f.kalemler || []).reduce((a, k) => a + (+k.adet || 0), 0);
+    const t = tarih(f);
+    return '<div class="kayitsiz-item"><div style="flex:1">' +
+      '<b>' + esc(f.baslik || "(Başlıksız)") + '</b> — ' + esc(f.personel || "-") + ' · 🏬 ' + esc(subeAdi(faturaSubeId(f))) +
+      '<div class="not">' + (f.kalemler || []).length + ' kalem / ' + adet + ' adet · Silen: ' + esc(f.silenKullanici || "-") +
+      ' · ' + (t.getTime() > 0 ? esc(t.toLocaleString("tr-TR")) : "-") + '</div>' +
+      '<div class="action-group">' +
+        '<button class="btn-del" style="background:#178968" data-id="' + esc(f.id) + '" onclick="copGeriYukle(this.dataset.id)">♻️ Geri Yükle</button>' +
+        '<button class="btn-del" style="background:#7f1d1d" data-id="' + esc(f.id) + '" onclick="copKaliciSil(this.dataset.id)">Kalıcı Sil</button>' +
+      '</div></div></div>';
+  }).join("");
+}
+
+async function copGeriYukle(id) {
+  const f = copFaturalar[id];
+  if (!f || aktifKullanici.rol !== "admin" || !confirm("'" + f.baslik + "' faturası geri yüklensin mi?")) return;
+  const FV = firebase.firestore.FieldValue;
+  try {
+    await db.collection("invoices").doc(id).update({ silindi: FV.delete(), silinmeTarihi: FV.delete(), silenKullanici: FV.delete(), silenUid: FV.delete() });
+    islemKaydet("fatura_geri_yukle", "'" + f.baslik + "' çöp kutusundan geri yüklendi (" + (f.personel || "") + ")", id, faturaSubeId(f));
+    uyari("♻️ Fatura geri yüklendi");
+  } catch (e) { alert("Geri yüklenemedi: " + hataMetni(e)); }
+}
+
+async function copKaliciSil(id) {
+  const f = copFaturalar[id];
+  if (!f || aktifKullanici.rol !== "admin") return;
+  if (!confirm("'" + f.baslik + "' faturası KALICI olarak silinecek. Bu işlem geri alınamaz. Devam edilsin mi?")) return;
+  try {
+    await db.collection("invoices").doc(id).delete();
+    islemKaydet("fatura_kalici_sil", "'" + f.baslik + "' kalıcı olarak silindi (" + (f.personel || "") + ")", id, faturaSubeId(f));
+    delete copFaturalar[id];
+    copKutusuCiz();
+    uyari("🗑️ Fatura kalıcı olarak silindi");
+  } catch (e) { alert("Silinemedi: " + hataMetni(e)); }
+}
+
+/* İŞLEM GEÇMİŞİ */
+let islemKayitlari = [];
+const ISLEM_ADLARI = {
+  fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)",
+  fatura_geri_yukle: "Fatura geri yükleme", fatura_kalici_sil: "Fatura kalıcı silme",
+  urun_ekle: "Ürün ekleme", urun_duzenle: "Ürün düzenleme", urun_sil: "Ürün silme", urun_excel: "Ürün Excel yükleme",
+  urun_listesi: "Ürün listesi güncelleme", urun_liste_degistir: "Ürün listesi toplu değiştirme",
+  personel_ekle: "Personel ekleme", personel_yetki: "Şube / yetki değişikliği", sube_atama: "Eski faturalara şube atama", sube_adlari: "Şube adları"
+};
+async function islemGecmisiYukle() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const bas = $("islemTarihBas").value, bit = $("islemTarihBit").value;
+  $("islemDurum").innerText = "Yükleniyor…";
+  try {
+    let q = db.collection("auditLog");
+    if (tumSube()) {
+      q = q.orderBy("ts", "desc");
+      if (bas) q = q.where("ts", ">=", firebase.firestore.Timestamp.fromDate(new Date(bas + "T00:00:00")));
+      if (bit) q = q.where("ts", "<=", firebase.firestore.Timestamp.fromDate(new Date(bit + "T23:59:59.999")));
+    } else {
+      q = q.where("subeId", "==", aktifKullanici.subeId);   // bileşik indeks gerekmesin: tarih süzmesi tarayıcıda
+    }
+    const s = await q.limit(300).get();
+    islemKayitlari = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    if (!tumSube()) {
+      islemKayitlari = islemKayitlari.filter(r => {
+        const t = r.ts && r.ts.toDate ? tarihYmd(r.ts.toDate()) : "";
+        return (!bas || t >= bas) && (!bit || t <= bit);
+      }).sort((a, b) => ((b.ts && b.ts.seconds) || 0) - ((a.ts && a.ts.seconds) || 0));
+    }
+    const sel = $("islemPersonel"), onceki = sel.value;
+    const adlar = Array.from(new Set(islemKayitlari.map(r => r.ad).filter(Boolean))).sort((a, b) => a.localeCompare(b, "tr"));
+    sel.innerHTML = '<option value="">Tüm Personeller</option>' + adlar.map(a => '<option value="' + esc(a) + '">' + esc(a) + '</option>').join("");
+    if (adlar.includes(onceki)) sel.value = onceki;
+    islemGecmisiCiz();
+  } catch (e) {
+    $("islemDurum").innerText = "Yüklenemedi: " + hataMetni(e);
+  }
+}
+function islemGecmisiCiz() {
+  const tb = $("islemTablosu");
+  if (!tb) return;
+  const p = $("islemPersonel").value;
+  // Şube süzgecinde ortak ("tum") kayıtlar da görünür: ürün listesi gibi iki şubeyi birden ilgilendirir.
+  const rows = islemKayitlari.filter(r => (!p || r.ad === p) && (!subeFiltre || r.subeId === "tum" || (r.subeId || "osmangazi") === subeFiltre));
+  $("islemDurum").innerText = rows.length + " kayıt gösteriliyor" + (islemKayitlari.length >= 300 ? " (en yeni 300 kayıt yüklendi; tarih aralığını daraltın)" : "") + ".";
+  tb.innerHTML = rows.map(r => {
+    const t = r.ts && r.ts.toDate ? r.ts.toDate().toLocaleString("tr-TR") : "-";
+    return '<tr><td>' + esc(t) + '</td><td>' + esc(r.ad || "-") + '</td><td>' + esc(subeAdi(r.subeId || "osmangazi")) + '</td>' +
+      '<td><span class="badge">' + esc(ISLEM_ADLARI[r.islem] || r.islem || "") + '</span></td><td>' + esc(r.ozet || "") + '</td></tr>';
+  }).join("");
+}
+function islemFiltreTemizle() {
+  $("islemTarihBas").value = ""; $("islemTarihBit").value = ""; $("islemPersonel").value = "";
+  islemGecmisiYukle();
+}
+
+/* TEDARİKÇİ FATURASI İLE SAYIM KARŞILAŞTIRMA */
+let karsSonuc = null;
+function barkodAnahtari(b) {
+  b = String(b == null ? "" : b).trim().replace(/\s/g, "");
+  return /^\d+$/.test(b) ? (b.replace(/^0+/, "") || "0") : b.toLocaleLowerCase("tr-TR");
+}
+function karsFaturaListesiDoldur() {
+  const sel = $("karsFaturalar");
+  if (!sel) return;
+  const secili = new Set(Array.from(sel.selectedOptions).map(o => o.value));
+  const rows = Object.entries(tumFaturalar).filter(x => subeUygun(x[1])).sort((a, b) => faturaTarihi(b[1]) - faturaTarihi(a[1]));
+  sel.innerHTML = rows.map(x => '<option value="' + esc(x[0]) + '"' + (secili.has(x[0]) ? " selected" : "") + '>' +
+    esc(x[1].baslik) + ' — ' + esc(x[1].personel || "") + ' [' + esc(subeAdi(faturaSubeId(x[1]))) + '] (' + (x[1].kalemler || []).length + ' kalem)</option>').join("");
+}
+function csvSatirlari(metin) {
+  const ilk = metin.split(/\r?\n/).find(s => s.trim()) || "";
+  const say = c => ilk.split(c).length - 1;
+  const ayrac = say(";") >= say("\t") && say(";") >= say(",") ? ";" : (say("\t") >= say(",") ? "\t" : ",");
+  const satirlar = [];
+  let satir = [], hucre = "", tirnak = false;
+  for (let i = 0; i < metin.length; i++) {
+    const c = metin[i];
+    if (tirnak) {
+      if (c === '"' && metin[i + 1] === '"') { hucre += '"'; i++; }
+      else if (c === '"') tirnak = false;
+      else hucre += c;
+    } else if (c === '"') tirnak = true;
+    else if (c === ayrac) { satir.push(hucre); hucre = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && metin[i + 1] === "\n") i++;
+      satir.push(hucre); hucre = "";
+      if (satir.some(x => String(x).trim())) satirlar.push(satir);
+      satir = [];
+    } else hucre += c;
+  }
+  satir.push(hucre);
+  if (satir.some(x => String(x).trim())) satirlar.push(satir);
+  return satirlar;
+}
+// Tedarikçi dosyasını { anahtar → { barkod, adet } } olarak okur. Başlık varsa "barkod" ve "adet/miktar" sütunlarını bulur; yoksa 1. sütun barkod, 2. sütun adet.
+async function tedarikciDosyasiOku(dosya) {
+  let satirlar;
+  if (/\.(xlsx|xlsm|xls)$/i.test(dosya.name)) {
+    if (!window.XLSX) throw new Error("Excel kütüphanesi yüklenemedi; dosyayı CSV olarak kaydedip deneyin.");
+    const wb = XLSX.read(await dosya.arrayBuffer(), { type: "array" });
+    satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+  } else {
+    satirlar = csvSatirlari((await dosya.text()).replace(/^\uFEFF/, ""));
+  }
+  let bi = 0, ai = 1, baslangic = 0;
+  const ilk = satirlar[0] || [];
+  if (ilk.some(h => /[a-zA-ZğüşıöçĞÜŞİÖÇ]/.test(String(h)))) {
+    baslangic = 1;
+    const idx = re => ilk.findIndex(h => re.test(String(h).toLocaleLowerCase("tr-TR")));
+    const b = idx(/barkod|ean|gtin/), a = idx(/adet|miktar|qty|quantity/);
+    if (b >= 0) bi = b;
+    if (a >= 0) ai = a; else if (bi === 0) ai = 1; else ai = 0;
+  }
+  const harita = new Map();
+  let atlanan = 0;
+  for (let r = baslangic; r < satirlar.length; r++) {
+    const barkod = String(satirlar[r][bi] == null ? "" : satirlar[r][bi]).trim().replace(/\s/g, "");
+    const adetHam = satirlar[r][ai];
+    const adet = typeof adetHam === "number" ? adetHam : parseFloat(String(adetHam == null ? "" : adetHam).replace(",", "."));
+    if (!barkod || !isFinite(adet)) { if (barkod || String(adetHam).trim()) atlanan++; continue; }
+    const k = barkodAnahtari(barkod);
+    const m = harita.get(k) || { barkod, adet: 0 };
+    m.adet += adet;
+    harita.set(k, m);
+  }
+  return { harita, atlanan };
+}
+
+async function faturalariKarsilastir() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const idler = Array.from($("karsFaturalar").selectedOptions).map(o => o.value);
+  const dosya = $("karsDosya").files[0];
+  if (!idler.length) { alert("Karşılaştırmak için en az bir kayıtlı sayım/fatura seçin."); return; }
+  if (!dosya) { alert("Tedarikçi faturasının Excel veya CSV dosyasını seçin."); return; }
+  try {
+    const ted = await tedarikciDosyasiOku(dosya);
+    const sayim = new Map();
+    idler.forEach(id => (tumFaturalar[id].kalemler || []).forEach(k => {
+      const key = barkodAnahtari(k.barkod);
+      const m = sayim.get(key) || { barkod: k.barkod, adet: 0, urun: k.urun || "" };
+      m.adet += +k.adet || 0;
+      if (!m.urun && k.urun) m.urun = k.urun;
+      sayim.set(key, m);
+    }));
+    const ad = (key, b, urun) => urun || urunler[barkodCoz(b)] || urunler[b] || "";
+    const sonuc = { tam: [], eksik: [], fazla: [], faturadaSayimdaYok: [], sayimdaFaturadaYok: [], atlanan: ted.atlanan, dosya: dosya.name, faturalar: idler.map(id => tumFaturalar[id].baslik) };
+    ted.harita.forEach((t, key) => {
+      const s = sayim.get(key);
+      const satir = { barkod: t.barkod, urun: ad(key, t.barkod, s && s.urun), fatura: t.adet, sayim: s ? s.adet : 0 };
+      satir.fark = Math.round((satir.sayim - satir.fatura) * 1000) / 1000;
+      if (!s) sonuc.faturadaSayimdaYok.push(satir);
+      else if (satir.fark === 0) sonuc.tam.push(satir);
+      else if (satir.fark < 0) sonuc.eksik.push(satir);
+      else sonuc.fazla.push(satir);
+    });
+    sayim.forEach((s, key) => {
+      if (!ted.harita.has(key)) sonuc.sayimdaFaturadaYok.push({ barkod: s.barkod, urun: ad(key, s.barkod, s.urun), fatura: 0, sayim: s.adet, fark: s.adet });
+    });
+    karsSonuc = sonuc;
+    karsSonucCiz();
+  } catch (e) {
+    alert("Karşılaştırma yapılamadı: " + (e && e.message || e));
+  }
+}
+function karsTablo(baslik, renk, satirlar, aciklama) {
+  const MAX = 500;
+  return '<div class="card" style="border-left:5px solid ' + renk + ';"><h3><span>' + baslik + ' (' + satirlar.length + ')</span></h3>' +
+    '<div class="not" style="margin-top:0;">' + aciklama + '</div>' +
+    (satirlar.length ? '<div class="table-wrap"><table><thead><tr><th>Barkod / Ürün</th><th>Fatura</th><th>Sayım</th><th>Fark</th></tr></thead><tbody>' +
+      satirlar.slice(0, MAX).map(r => '<tr><td><b>' + esc(r.barkod) + '</b>' + (r.urun ? '<span class="urun-ad">' + esc(r.urun) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+        '<td>' + esc(r.fatura) + '</td><td>' + esc(r.sayim) + '</td><td><b style="color:' + (r.fark < 0 ? "#b91c1c" : r.fark > 0 ? "#b45309" : "#137a5e") + '">' + (r.fark > 0 ? "+" : "") + esc(r.fark) + '</b></td></tr>').join("") +
+      '</tbody></table></div>' + (satirlar.length > MAX ? '<div class="not">İlk ' + MAX + ' satır gösteriliyor; tamamı Excel raporunda.</div>' : "") : '<div class="not">Kayıt yok.</div>') +
+    '</div>';
+}
+function karsSonucCiz() {
+  const s = karsSonuc;
+  if (!s) { $("karsSonuc").innerHTML = ""; return; }
+  $("btnKarsExcel").style.display = "inline-flex";
+  $("karsSonuc").innerHTML =
+    '<div class="not"><b>Dosya:</b> ' + esc(s.dosya) + ' · <b>Sayım:</b> ' + esc(s.faturalar.join(", ")) + (s.atlanan ? ' · ' + s.atlanan + ' satır okunamadı (barkod veya adet boş/geçersiz)' : '') + '</div>' +
+    karsTablo("✅ Tam Eşleşenler", "#178968", s.tam, "Fatura ve sayım adedi aynı.") +
+    karsTablo("⬇️ Eksik Gelenler", "#b91c1c", s.eksik, "Faturada yazandan az sayılan ürünler (sayım &lt; fatura).") +
+    karsTablo("⬆️ Fazla Gelenler", "#b45309", s.fazla, "Faturada yazandan fazla sayılan ürünler (sayım &gt; fatura).") +
+    karsTablo("❓ Tedarikçi faturasında olup sayımda çıkmayanlar", "#7f1d1d", s.faturadaSayimdaYok, "Faturada var, hiç sayılmamış.") +
+    karsTablo("❔ Sayımda olup faturada olmayanlar", "#6d28d9", s.sayimdaFaturadaYok, "Sayılmış ama tedarikçi faturasında yok.");
+}
+function karsExcelIndir() {
+  const s = karsSonuc;
+  if (!s) { alert("Önce karşılaştırma yapın."); return; }
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
+  const bas = ["Barkod", "Ürün Adı", "Fatura Adedi", "Sayım Adedi", "Fark"];
+  const sat = r => [r.barkod, r.urun || "Kayıtsız barkod", r.fatura, r.sayim, r.fark];
+  const sayfa = (wb, ad, rows, ek) => {
+    const ws = XLSX.utils.aoa_to_sheet([bas.concat(ek ? ["Durum"] : [])].concat(rows.map(r => sat(r).concat(ek ? [ek(r)] : []))));
+    ws["!cols"] = [{ wch: 18 }, { wch: 34 }, { wch: 13 }, { wch: 13 }, { wch: 9 }, { wch: 28 }];
+    XLSX.utils.book_append_sheet(wb, ws, ad);
+  };
+  const wb = XLSX.utils.book_new();
+  const ozet = XLSX.utils.aoa_to_sheet([
+    ["Tedarikçi dosyası", s.dosya], ["Karşılaştırılan sayımlar", s.faturalar.join(", ")], [],
+    ["Kategori", "Kalem sayısı"],
+    ["Tam eşleşen", s.tam.length], ["Eksik gelen", s.eksik.length], ["Fazla gelen", s.fazla.length],
+    ["Faturada olup sayımda çıkmayan", s.faturadaSayimdaYok.length], ["Sayımda olup faturada olmayan", s.sayimdaFaturadaYok.length]
+  ]);
+  ozet["!cols"] = [{ wch: 34 }, { wch: 40 }];
+  XLSX.utils.book_append_sheet(wb, ozet, "Özet");
+  sayfa(wb, "Tam Eşleşen", s.tam);
+  sayfa(wb, "Eksik Gelen", s.eksik);
+  sayfa(wb, "Fazla Gelen", s.fazla);
+  sayfa(wb, "Eşleşmeyenler", s.faturadaSayimdaYok.concat(s.sayimdaFaturadaYok), r => r.sayim === 0 && r.fatura > 0 ? "Faturada var, sayımda yok" : "Sayımda var, faturada yok");
+  XLSX.writeFile(wb, "Fatura_Karsilastirma_" + tarihYmd(new Date()) + ".xlsx");
+}
+
+/* PDF RAPOR (pdfmake + Roboto: Türkçe karakterleri destekler; yalnızca ilk kullanımda yüklenir) */
+let pdfYuklemeSozu = null;
+function pdfKutuphanesiYukle() {
+  if (window.pdfMake && window.pdfMake.vfs && Object.keys(window.pdfMake.vfs).length) return Promise.resolve();
+  if (!pdfYuklemeSozu) {
+    const yukle = src => new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = src; s.crossOrigin = "anonymous"; s.referrerPolicy = "no-referrer";
+      s.onload = res; s.onerror = () => rej(new Error("PDF kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin."));
+      document.head.appendChild(s);
+    });
+    pdfYuklemeSozu = yukle("https://cdn.jsdelivr.net/npm/pdfmake@0.2.20/build/pdfmake.min.js")
+      .then(() => yukle("https://cdn.jsdelivr.net/npm/pdfmake@0.2.20/build/vfs_fonts.js"))
+      .catch(e => { pdfYuklemeSozu = null; throw e; });
+  }
+  return pdfYuklemeSozu;
+}
+function pdfDosyaAdi(ad) { return String(ad || "rapor").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, "_"); }
+async function pdfOlustur(icerik, dosyaAdi) {
+  await pdfKutuphanesiYukle();
+  const baslik = s => ({ text: s, fontSize: 9, bold: true, fillColor: "#e2e8f0", margin: [0, 2, 0, 2] });
+  pdfMake.createPdf({
+    pageSize: "A4",
+    pageMargins: [30, 40, 30, 40],
+    defaultStyle: { font: "Roboto", fontSize: 9 },
+    content: icerik(baslik),
+    footer: (sayfa, toplam) => ({ text: "Zümrüt Gross · " + new Date().toLocaleDateString("tr-TR") + " · Sayfa " + sayfa + "/" + toplam, alignment: "center", fontSize: 8, color: "#64748b", margin: [0, 12, 0, 0] })
+  }).download(pdfDosyaAdi(dosyaAdi) + ".pdf");
+}
+
+async function pdfFaturaIndir(ozelId) {
+  const id = ozelId || ($("faturaSecici") && $("faturaSecici").value);
+  const f = tumFaturalar[id];
+  if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
+  if (!izinVar("raporGor")) { alert("Rapor alma yetkiniz yok."); return; }
+  try {
+    const kalemler = f.kalemler || [];
+    const toplam = kalemler.reduce((a, k) => a + (+k.adet || 0), 0);
+    await pdfOlustur(baslik => [
+      { text: "ZÜMRÜT GROSS — Fatura / İrsaliye Raporu", fontSize: 14, bold: true, margin: [0, 0, 0, 6] },
+      { text: [{ text: "Fatura: ", bold: true }, f.baslik || "-", "\n", { text: "Personel: ", bold: true }, f.personel || "-", "   ", { text: "Şube: ", bold: true }, subeAdi(faturaSubeId(f)), "\n", { text: "Tarih: ", bold: true }, f.tarih || "-", "   ", { text: "Kalem / Adet: ", bold: true }, kalemler.length + " kalem / " + toplam + " adet"], margin: [0, 0, 0, 8] },
+      { table: { headerRows: 1, widths: [26, 95, "*", 38, 48], body: [[baslik("Sıra"), baslik("Barkod"), baslik("Ürün"), baslik("Adet"), baslik("Saat")]].concat(
+        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(k.barkod || ""), String(k.urun || urunAdi(k.barkod) || "Kayıtsız barkod"), { text: String(k.adet), alignment: "right" }, String(k.saat || "")])) },
+        layout: "lightHorizontalLines" },
+      { text: "Toplam: " + kalemler.length + " kalem / " + toplam + " adet", bold: true, alignment: "right", margin: [0, 8, 0, 0] }
+    ], f.baslik || "fatura");
+  } catch (e) { alert(e.message || e); }
+}
+
+async function pdfGenelOzetIndir() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const rows = filtrelenmisFaturalar().map(x => x[1]);
+  if (!rows.length) { alert("Rapora eklenecek fatura bulunamadı."); return; }
+  try {
+    const toplamKalem = rows.reduce((n, f) => n + (f.kalemler || []).length, 0);
+    const toplamAdet = rows.reduce((n, f) => n + (f.kalemler || []).reduce((m, k) => m + (+k.adet || 0), 0), 0);
+    const filtre = [
+      "Şube: " + (subeFiltre ? subeAdi(subeFiltre) : "Tüm Şubeler"),
+      $("faturaPersonelFiltre").value ? "Personel: " + $("faturaPersonelFiltre").value : "",
+      $("faturaTarihBas").value || $("faturaTarihBit").value ? "Tarih: " + ($("faturaTarihBas").value || "…") + " – " + ($("faturaTarihBit").value || "…") : ""
+    ].filter(Boolean).join("   ·   ");
+    await pdfOlustur(baslik => [
+      { text: "ZÜMRÜT GROSS — Genel Fatura Özeti", fontSize: 14, bold: true, margin: [0, 0, 0, 4] },
+      { text: filtre, color: "#475569", margin: [0, 0, 0, 8] },
+      { table: { headerRows: 1, widths: ["*", 80, 60, 78, 32, 36], body: [[baslik("Fatura"), baslik("Personel"), baslik("Şube"), baslik("Tarih"), baslik("Kalem"), baslik("Adet")]].concat(
+        rows.map(f => [String(f.baslik || ""), String(f.personel || ""), subeAdi(faturaSubeId(f)), String(f.tarih || ""), { text: String((f.kalemler || []).length), alignment: "right" }, { text: String((f.kalemler || []).reduce((a, k) => a + (+k.adet || 0), 0)), alignment: "right" }])) },
+        layout: "lightHorizontalLines" },
+      { text: "Toplam: " + rows.length + " fatura, " + toplamKalem + " kalem, " + toplamAdet.toLocaleString("tr-TR") + " adet", bold: true, alignment: "right", margin: [0, 8, 0, 0] }
+    ], "Genel_Ozet_" + tarihYmd(new Date()));
+  } catch (e) { alert(e.message || e); }
+}
+
+$("loginEmail").addEventListener("keydown", e => { if (e.key === "Enter") girisYap(); });
+$("loginSifre").addEventListener("keydown", e => { if (e.key === "Enter") girisYap(); });

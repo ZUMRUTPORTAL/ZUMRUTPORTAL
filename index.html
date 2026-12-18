@@ -5,97 +5,1252 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Zümrüt Portal - Stok & Fatura Sayım</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/iife/reader/index.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <style>
-* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-body { margin: 0; background: #0f172a; color: #f8fafc; padding: 12px; }
-#loginOverlay { position: fixed; inset: 0; background: #0f172a; z-index: 999; display: flex; align-items: center; justify-content: center; padding: 20px; }
-.login-card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 24px; width: 100%; max-width: 380px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,.5); }
-.login-card h2 { color: #38bdf8; margin-top: 0; font-size: 20px; }
-.login-card p { font-size: 13px; color: #94a3b8; margin-bottom: 20px; }
-.header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0 14px; border-bottom: 1px solid #334155; margin-bottom: 14px; }
-.portal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:14px; }
-.portal-tile { min-height:150px; text-align:left; background:#1e293b; border:1px solid #334155; border-radius:14px; padding:20px; color:#f8fafc; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,.25); }
-.portal-tile:hover { border-color:#38bdf8; transform:translateY(-1px); }
-.portal-tile strong { display:block; color:#38bdf8; font-size:18px; margin-bottom:9px; }
-.portal-tile span { color:#cbd5e1; font-size:13px; line-height:1.5; }
-.screen-title { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 12px; }
-.card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
-h3 { margin-top: 0; font-size: 16px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-label { font-size: 12px; color: #94a3b8; font-weight: 600; display: block; margin-top: 10px; }
-input, select, textarea { width: 100%; padding: 12px; background: #0f172a; border: 1px solid #475569; border-radius: 8px; color: white; font-size: 15px; margin-top: 4px; }
-textarea { min-height: 110px; font-family: monospace; }
-input:disabled { background: #1e293b; color: #38bdf8; font-weight: bold; }
-.btn { width: 100%; padding: 13px; border-radius: 8px; border: none; font-weight: bold; font-size: 15px; cursor: pointer; margin-top: 12px; color: white; transition: 0.2s; }
-.btn-primary { background: #0284c7; } .btn-success { background: #16a34a; } .btn-purple { background: #7c3aed; }
-.btn-gray { background: #475569; } .btn-warn { background: #d97706; }
-.btn-danger { background: #ef4444; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer; }
-.btn-del { background: #dc2626; color: white; border: none; padding: 5px 9px; border-radius: 4px; font-size: 12px; cursor: pointer; }
-.btn-inline { margin-top: 4px; padding: 12px 14px; white-space: nowrap; font-weight: bold; font-size: 13px; border-radius: 8px; border: none; cursor: pointer; color: white; display: flex; align-items: center; gap: 6px; }
-.row { display: flex; gap: 10px; }
-.row > * { flex: 1; }
-#reader { width: 100%; border-radius: 8px; overflow: hidden; background: black; min-height: 200px; margin-top: 6px; }
-#kayitsizReader { width: 100%; border-radius: 8px; overflow: hidden; background: black; min-height: 180px; margin-top: 8px; display: none; }
-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
-th { background: #0f172a; color: #94a3b8; text-align: left; padding: 10px; border-bottom: 1px solid #334155; }
-td { padding: 10px; border-bottom: 1px solid #334155; word-break: break-all; }
-.badge { background: #0284c7; color: white; padding: 3px 8px; border-radius: 6px; font-weight: bold; }
-.badge-qty { background: #16a34a; color: white; padding: 3px 8px; border-radius: 6px; font-weight: bold; }
-.user-tag { background: #334155; padding: 4px 10px; border-radius: 20px; font-size: 13px; color: #38bdf8; font-weight: 600; }
-.tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.tabs button { flex: 1; min-width: 110px; padding: 10px 4px; background: #334155; color: #94a3b8; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 13px; }
-.tabs button.active { background: #0284c7; color: white; }
-.urun-ad { color: #fbbf24; font-size: 12px; display: block; }
-#okunduUyari { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #16a34a; color: white; padding: 14px 22px; border-radius: 12px; font-weight: bold; font-size: 15px; z-index: 1000; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.5); text-align: center; white-space: pre-line; max-width: 90%; }
-#okunduUyari.hata { background: #dc2626; }
-.not { font-size: 12px; color: #94a3b8; margin-top: 8px; line-height: 1.5; }
-#adetModal, #resimOnizlemeModal { position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 1100; display: none; align-items: center; justify-content: center; padding: 20px; }
-.modal-kutu { background: #1e293b; border: 2px solid #38bdf8; border-radius: 16px; padding: 22px; width: 100%; max-width: 400px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
-.modal-kutu h2 { margin: 0 0 6px; color: #16a34a; font-size: 18px; }
-.modal-barkod { font-size: 20px; font-weight: bold; color: #f8fafc; word-break: break-all; }
-.modal-urun { color: #fbbf24; font-size: 14px; margin-top: 4px; }
-.modal-mevcut { color: #94a3b8; font-size: 12px; margin-top: 6px; min-height: 16px; }
-#modalAdet { text-align: center; font-size: 32px; font-weight: bold; padding: 14px; margin-top: 12px; }
-.kayitsiz-item { display: flex; gap: 12px; background: #0f172a; padding: 12px; border-radius: 10px; margin-top: 10px; align-items: center; border: 1px solid #334155; }
-.kayitsiz-thumb { width: 70px; height: 70px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 1px solid #475569; }
+:root {
+  color-scheme: light;
+  --orbit-red: #b40810;
+  --orbit-red-dark: #8f0710;
+  --orbit-ink: #202c38;
+  --orbit-muted: #6e7b87;
+  --orbit-line: #e2e7eb;
+  --orbit-bg: #f4f6f8;
+  --orbit-surface: #ffffff;
+  --orbit-shadow: 0 10px 28px rgba(33, 44, 55, 0.06);
+}
 
+* {
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
 
-/* Zümrüt Portal modern açık teknoloji teması */
-:root{color-scheme:light;--ink:#17253b;--muted:#64748b;--line:#dce5f1;--blue:#1677ff;--cyan:#09a6c7;--surface:#fff;--soft:#f2f7fc;--shadow:0 16px 40px rgba(24,55,97,.09)}
-body{padding:clamp(12px,3vw,32px)!important;background:radial-gradient(ellipse at 10% 0%,#e3f3ff 0,transparent 42%),radial-gradient(ellipse at 95% 8%,#e8eaff 0,transparent 36%),#f4f7fb!important;color:var(--ink)!important;min-height:100vh}
-#anaUygulama{max-width:1120px!important}.header{position:sticky;top:8px;z-index:20;padding:12px 16px!important;border:1px solid rgba(220,229,241,.9)!important;border-radius:16px;background:rgba(255,255,255,.88);backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(30,55,90,.07);margin-bottom:22px!important}
-.user-tag{background:#eaf4ff!important;color:#1262bd!important;padding:9px 14px!important;border:1px solid #d5e9ff}.card,.login-card,.modal-kutu{background:var(--surface)!important;color:var(--ink)!important;border:1px solid var(--line)!important;border-radius:18px!important;box-shadow:var(--shadow)!important}.card{padding:clamp(16px,2.5vw,26px)!important;margin-bottom:18px!important}
-h3{color:#1768c4!important;font-size:17px!important}label{color:#475c76!important;font-size:13px!important}input,select,textarea{background:#fbfdff!important;color:#18283f!important;border:1px solid #cbd8e8!important;border-radius:10px!important;min-height:44px;outline:none;transition:border-color .18s,box-shadow .18s}input:focus,select:focus,textarea:focus{border-color:#4b9cff!important;box-shadow:0 0 0 4px rgba(22,119,255,.12)!important}input:disabled{background:#eff5fb!important;color:#45617e!important}
-.btn,.btn-danger,.btn-del,.btn-inline{border-radius:10px!important;transition:transform .18s,filter .18s,box-shadow .18s}.btn:hover,.btn-danger:hover,.btn-del:hover,.btn-inline:hover{filter:brightness(1.04);transform:translateY(-1px);box-shadow:0 7px 16px rgba(40,80,130,.15)}.btn-primary,.btn-success,.btn-purple,.btn-warn,.btn-gray{color:#fff!important}.btn-primary{background:linear-gradient(135deg,#1478ed,#12a7c7)!important}.btn-success{background:linear-gradient(135deg,#07966f,#15b891)!important}.btn-purple{background:linear-gradient(135deg,#6655db,#8b61ed)!important}.btn-warn{background:linear-gradient(135deg,#e68a19,#f3ad35)!important}.btn-gray{background:#64758b!important}.btn-danger{background:#e34b5f!important;padding:9px 13px!important;font-size:13px!important}#btnSes{background:#edf5ff!important;color:#2466ae!important;border:1px solid #d5e6f8!important}
-.portal-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))!important;gap:18px!important;margin:20px 0 24px!important}.portal-tile{position:relative;min-height:178px!important;padding:24px!important;border:1px solid #dbe6f3!important;border-radius:20px!important;background:linear-gradient(145deg,#fff,#f8fbff)!important;color:var(--ink)!important;box-shadow:0 12px 28px rgba(28,69,117,.08)!important;overflow:hidden;transition:transform .2s,border-color .2s,box-shadow .2s}.portal-tile:after{content:"";position:absolute;width:110px;height:110px;border-radius:50%;right:-36px;bottom:-48px;background:linear-gradient(135deg,rgba(33,145,255,.12),rgba(20,196,204,.08))}.portal-tile:hover{transform:translateY(-4px)!important;border-color:#9dcaff!important;box-shadow:0 18px 34px rgba(28,89,157,.13)!important}.portal-tile strong{color:#1269c3!important;font-size:19px!important;line-height:1.35}.portal-tile span{display:block;color:#64758b!important;font-size:14px!important;line-height:1.6}#portalMenu>h2{color:#183754!important;font-size:clamp(24px,4vw,34px)!important;letter-spacing:-.7px}
-.tabs{gap:9px!important}.tabs button{background:#edf3fa!important;color:#53677f!important;border:1px solid #dbe4ef!important;border-radius:10px!important;padding:12px 8px!important}.tabs button.active{background:linear-gradient(135deg,#1478ed,#12a7c7)!important;color:white!important;border-color:transparent!important}table{border-radius:12px;overflow:hidden}th{background:#edf4fb!important;color:#52677f!important;border-color:#dce5ef!important}td{color:#263950;border-color:#e6edf5!important}.badge{background:#e5f1ff!important;color:#1768c4!important}.badge-qty{background:#e4f7f0!important;color:#087a5b!important}.not{color:#718198!important}.urun-ad{color:#a66a00!important}
-#loginOverlay{background:radial-gradient(ellipse at 15% 15%,#d8efff,#f5f8fd 48%,#e9edff)!important}.login-card{max-width:430px!important;padding:34px!important;text-align:left!important}.login-card h2{color:#155fae!important;font-size:25px!important;letter-spacing:-.5px}.login-card p{color:#64758b!important;font-size:14px!important;line-height:1.6}#loginOverlay .btn{min-height:48px}
-#adetModal,#resimOnizlemeModal,#kayitsizModal,#sifreModal{background:rgba(20,36,58,.48)!important;backdrop-filter:blur(6px)}.modal-kutu{border-width:1px!important;border-color:#dce7f3!important;max-height:92vh;overflow:auto}.modal-barkod{color:#1b2f49!important}.modal-urun{color:#a66a00!important}.modal-mevcut{color:#687b91!important}.kayitsiz-item{background:#f6faff!important;border-color:#e0eaf4!important;color:#253b55!important}#faturaOzet{color:#1768c4!important}.screen-title{color:#1a3555;font-size:21px}
-@media(max-width:620px){.header{align-items:flex-start!important;flex-direction:column}.header>div{width:100%;flex-wrap:wrap}.header>div button{flex:1}.row{flex-direction:column}.row>*{width:100%}.portal-tile{min-height:145px!important}.tabs button{min-width:calc(50% - 8px)!important}.login-card{padding:25px!important}}
+body {
+  margin: 0;
+  padding: 18px clamp(12px, 3vw, 32px);
+  background: radial-gradient(ellipse at 90% 0%, #f9e6e6 0, transparent 36%), var(--orbit-bg);
+  color: var(--orbit-ink);
+  min-height: 100vh;
+}
 
+#anaUygulama {
+  max-width: 1320px;
+  margin: auto;
+}
 
-/* Orbit Desk — Zümrüt Gross kimliğiyle açık, modern yönetim arayüzü */
-:root{color-scheme:light;--orbit-red:#b40810;--orbit-red-dark:#8f0710;--orbit-ink:#202c38;--orbit-muted:#73808c;--orbit-line:#e5e8eb;--orbit-bg:#f5f6f7;--orbit-shadow:0 12px 30px rgba(36,41,48,.07)}
-body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:radial-gradient(ellipse at 90% 0%,#f9e6e6 0,transparent 36%),#f4f6f8!important;color:var(--orbit-ink)!important;min-height:100vh}
-#anaUygulama{max-width:1320px!important;margin:auto!important}
-.orbit-header{position:relative!important;top:auto!important;z-index:20;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:18px;padding:10px 16px!important;border:1px solid #e9dfe0!important;border-radius:16px!important;background:#fff!important;box-shadow:0 8px 25px rgba(35,42,49,.06)!important;margin:0 0 24px!important}
-.orbit-brand{display:flex;align-items:center;gap:11px;min-width:205px}.orbit-logo{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid #f0d6d7;box-shadow:0 4px 12px #9a0a101c}.orbit-brand b{display:block;color:#2a333c;font-size:12px;letter-spacing:.8px}.orbit-brand small{display:block;color:#8a949d;font-size:9px;letter-spacing:1.2px;margin-top:4px}
-.orbit-nav{display:flex;align-items:center;gap:5px}.orbit-nav button{background:transparent;border:0;color:#66727c;padding:10px 13px;border-radius:9px;font-size:12px;font-weight:650;cursor:pointer}.orbit-nav button:hover{background:#f7eeee;color:var(--orbit-red)}.orbit-nav .orbit-nav-active{background:#fff0f0;color:var(--orbit-red)}
-.orbit-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}.orbit-actions .user-tag{background:#f8eeee!important;color:#9d171d!important;border:1px solid #f1dddd!important;padding:8px 11px!important;font-size:11px!important}.orbit-icon,.orbit-pass,.orbit-exit{border:1px solid #e6e8ea;border-radius:9px;background:#fff;color:#5e6b76;padding:9px 11px;font-size:11px;font-weight:650;cursor:pointer}.orbit-icon:hover,.orbit-pass:hover{background:#fff3f3;border-color:#ebc7c9;color:#9e1118}.orbit-exit{border-color:#b40810;background:#b40810;color:#fff}.orbit-exit:hover{background:#92080f;color:#fff}
-#portalMenu{padding:3px 2px 25px}.orbit-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin:4px 1px 22px}.orbit-kicker{font-size:10px;color:var(--orbit-red);font-weight:800;letter-spacing:1.45px;margin-bottom:8px}.orbit-kicker span{color:#9ba2a9}.orbit-heading h1{font-size:clamp(28px,3.2vw,39px);line-height:1.08;letter-spacing:-1.25px;color:#202a34;margin:0;font-weight:760}.orbit-heading p{font-size:12px;color:#79848e;margin:9px 0 0;line-height:1.6}.orbit-session{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #e5e8eb;border-radius:10px;padding:9px 12px;color:#63727e;font-size:10px;white-space:nowrap}.session-dot{width:7px;height:7px;border-radius:50%;background:#24a77d;box-shadow:0 0 0 4px #e1f4ed}
-.orbit-hero{position:relative;min-height:172px;border-radius:18px;overflow:hidden;background:linear-gradient(108deg,#910810 0%,#b40810 55%,#d52a33 100%);padding:26px 30px;margin-bottom:25px;display:flex;align-items:center;color:#fff;box-shadow:0 14px 30px #a40a121d}.orbit-hero:before{content:"";position:absolute;width:245px;height:245px;border:1px solid #ffffff48;border-radius:50%;right:12%;top:-95px;box-shadow:0 0 0 22px #fff1,0 0 0 47px #fff0}.orbit-hero:after{content:"";position:absolute;width:135px;height:135px;border-radius:50%;background:#ffe1dd21;right:25%;bottom:-89px}.orbit-hero-copy{position:relative;z-index:1;max-width:500px}.orbit-hero-copy>span{font-size:9px;font-weight:800;letter-spacing:1.7px;color:#ffd7d8}.orbit-hero-copy h2{font-size:20px;letter-spacing:-.35px;color:#fff;margin:8px 0 5px}.orbit-hero-copy p{font-size:11px;color:#ffe9e9;line-height:1.6;margin:0;max-width:420px}.orbit-hero-art{position:absolute;z-index:1;right:12%;top:50%;transform:translateY(-50%) rotate(-7deg);height:82px;width:172px;border-radius:13px;border:1px solid #ffffff55;background:#ffffff15;display:flex;align-items:center;justify-content:center;gap:4px;box-shadow:0 15px 36px #65040c48}.orbit-hero-art i{height:41px;width:3px;background:#fff;border-radius:1px;opacity:.9}.orbit-hero-art i:nth-child(2n){height:56px;width:6px}.orbit-hero-art i:nth-child(3n){height:32px;width:2px}.orbit-hero-art i:nth-child(5n){height:50px;width:8px}
-.orbit-section-title{display:flex;align-items:center;justify-content:space-between;margin:0 2px 13px}.orbit-section-title h2{font-size:14px;color:#2a3640;margin:0;letter-spacing:-.15px}.orbit-section-title span{font-size:10px;color:#89939b}
-.portal-grid{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))!important;gap:14px!important;margin:0!important}.portal-tile{position:relative!important;min-height:215px!important;padding:22px!important;text-align:left!important;background:#fff!important;border:1px solid #e5e8eb!important;border-radius:16px!important;color:#25313b!important;box-shadow:0 8px 22px rgba(30,42,54,.045)!important;overflow:hidden!important;transition:transform .2s,border-color .2s,box-shadow .2s!important}.portal-tile:after{content:"";position:absolute;width:128px;height:128px;border-radius:50%;right:-42px;bottom:-62px;background:radial-gradient(circle,#f7e2e3,#fff4f4 65%,transparent 66%);pointer-events:none}.portal-tile:before{content:"↗";position:absolute;right:19px;top:20px;width:29px;height:29px;display:grid;place-items:center;border:1px solid #ece7e8;border-radius:9px;color:var(--orbit-red);font-size:15px;font-weight:700;z-index:2}.portal-tile:hover{transform:translateY(-3px)!important;border-color:#d8a8aa!important;box-shadow:0 14px 28px #56232912!important}.portal-tile strong{display:block;position:relative;z-index:1;color:#27333d!important;font-size:16px!important;letter-spacing:-.2px;margin:48px 0 8px!important}.portal-tile span{display:block;position:relative;z-index:1;max-width:285px;color:#75818b!important;font-size:11px!important;line-height:1.6!important}.portal-tile.tile-intake{background:linear-gradient(150deg,#fff,#fff9f9)!important;border-color:#eddddd!important}.portal-tile.tile-intake:before{background:#b40810;border-color:#b40810;color:#fff}.portal-tile.tile-report:after{background:radial-gradient(circle,#fff0df,#fff8ef 65%,transparent 66%)}.portal-tile.tile-admin:after{background:radial-gradient(circle,#eeeaff,#f8f6ff 65%,transparent 66%)}.portal-tile.tile-admin:before{color:#6957bc}
-#elemanEkrani,#adminPaneli{margin-top:4px}.screen-title{font-size:19px!important;color:#25323d!important;margin:0 0 15px!important}.card,.login-card,.modal-kutu{background:#fff!important;color:#26343f!important;border:1px solid #e2e7eb!important;border-radius:15px!important;box-shadow:0 10px 28px rgba(33,44,55,.055)!important}.card{padding:22px!important;margin-bottom:15px!important}h3{color:#9c121a!important}label{color:#64717c!important}input,select,textarea{background:#fff!important;color:#26343f!important;border:1px solid #d8e0e6!important;border-radius:9px!important}input:focus,select:focus,textarea:focus{border-color:#c54b50!important;box-shadow:0 0 0 3px #b4081016!important}input:disabled{background:#f3f5f6!important;color:#687580!important}
-.btn-primary{background:#b40810!important}.btn-success{background:#178968!important}.btn-purple{background:#6656b8!important}.btn-warn{background:#c7782c!important}.btn-gray{background:#687782!important}.btn-danger{background:#b40810!important}.btn-del{border-radius:7px!important}.tabs button{background:#f2f4f6!important;color:#65717b!important;border-radius:9px!important}.tabs button.active{background:#b40810!important;color:#fff!important}th{background:#f5f6f7!important;color:#66727d!important;border-color:#e5e8eb!important}td{color:#34414c!important;border-color:#e9ecef!important}.badge{background:#fae7e8!important;color:#a80b13!important}.badge-qty{background:#e5f5ef!important;color:#137a5e!important}.not{color:#7b8791!important}.urun-ad{color:#a97018!important}#faturaOzet{color:#9d141b!important}
-.login-card{max-width:430px!important;padding:30px!important;text-align:left!important}.login-brand{display:flex;align-items:center;gap:13px;margin-bottom:20px}.login-brand img{width:68px;height:68px;border-radius:12px;border:1px solid #f0d6d7}.login-brand b{display:block;color:#a70c14;font-size:13px;letter-spacing:.7px}.login-brand small{display:block;color:#89939b;font-size:9px;letter-spacing:1px;margin-top:5px}.login-card h2{color:#26343f!important;font-size:23px!important}.login-card p{color:#79858e!important}.login-card .btn-primary{background:#b40810!important}.login-card .btn-gray{background:#eef1f3!important;color:#596873!important}
-#adetModal,#resimOnizlemeModal,#kayitsizModal,#sifreModal{background:rgba(27,34,41,.48)!important;backdrop-filter:blur(5px)}.modal-kutu{border-color:#e2e7eb!important}.modal-kutu h2{color:#a90e16!important}.modal-barkod{color:#293640!important}.modal-urun{color:#a36b17!important}.modal-mevcut{color:#7c8790!important}.kayitsiz-item{background:#f8f9fa!important;border-color:#e6eaed!important;color:#34424d!important}.user-tag{background:#faeded!important;color:#9b151c!important}
-@media(max-width:1000px){.orbit-nav{display:none}.orbit-brand{min-width:unset}.orbit-actions{margin-left:auto}.orbit-hero-art{right:7%}}
-@media(max-width:680px){body{padding:10px!important}.orbit-header{align-items:flex-start!important;flex-wrap:wrap;padding:10px!important;margin-bottom:16px!important}.orbit-brand{width:100%}.orbit-logo{width:48px;height:48px}.orbit-actions{width:100%;margin:0;justify-content:space-between}.orbit-actions .user-tag{order:5;width:100%;text-align:center}.orbit-icon,.orbit-pass,.orbit-exit{font-size:10px;padding:8px}.orbit-heading{display:block}.orbit-heading h1{font-size:29px}.orbit-session{display:inline-flex;margin-top:13px}.orbit-hero{min-height:166px;padding:20px!important}.orbit-hero-copy{max-width:70%}.orbit-hero-copy h2{font-size:17px}.orbit-hero-art{width:88px;height:65px;right:4%;gap:2px}.orbit-hero-art i{height:34px;width:2px}.orbit-hero-art i:nth-child(2n){height:44px;width:4px}.orbit-hero-art i:nth-child(5n){height:38px;width:5px}.portal-grid{grid-template-columns:1fr!important}.portal-tile{min-height:176px!important}.row{flex-direction:column}.row>*{width:100%}.tabs button{min-width:calc(50% - 8px)!important}.login-card{padding:23px!important}}
+/* Header & Navigasyon */
+.orbit-header {
+  position: sticky;
+  top: 8px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border: 1px solid #e9dfe0;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 25px rgba(35, 42, 49, 0.06);
+  margin: 0 0 22px;
+}
 
+.orbit-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 195px;
+  cursor: pointer;
+}
+
+.orbit-logo {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid #f0d6d7;
+  box-shadow: 0 4px 12px rgba(154, 10, 16, 0.11);
+}
+
+.orbit-brand b {
+  display: block;
+  color: #2a333c;
+  font-size: 12px;
+  letter-spacing: 0.8px;
+}
+
+.orbit-brand small {
+  display: block;
+  color: #8a949d;
+  font-size: 9px;
+  letter-spacing: 1.2px;
+  margin-top: 3px;
+}
+
+.orbit-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.orbit-nav button {
+  background: transparent;
+  border: 0;
+  color: #5f6c77;
+  padding: 9px 13px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.orbit-nav button:hover {
+  background: #f7eeee;
+  color: var(--orbit-red);
+}
+
+.orbit-nav .orbit-nav-active {
+  background: #fff0f0;
+  color: var(--orbit-red);
+}
+
+.nav-pill {
+  background: var(--orbit-red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  line-height: 1.2;
+}
+
+.orbit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.user-tag {
+  background: #faeded;
+  color: #9b151c;
+  border: 1px solid #f1dddd;
+  padding: 8px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.orbit-icon,
+.orbit-pass,
+.orbit-exit {
+  border: 1px solid #e6e8ea;
+  border-radius: 9px;
+  background: #fff;
+  color: #5e6b76;
+  padding: 8px 11px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.orbit-icon:hover,
+.orbit-pass:hover {
+  background: #fff3f3;
+  border-color: #ebc7c9;
+  color: #9e1118;
+}
+
+.orbit-exit {
+  border-color: var(--orbit-red);
+  background: var(--orbit-red);
+  color: #fff;
+}
+
+.orbit-exit:hover {
+  background: var(--orbit-red-dark);
+}
+
+/* Ana Menü */
+#portalMenu {
+  padding: 2px 2px 24px;
+}
+
+.orbit-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 4px 1px 20px;
+}
+
+.orbit-kicker {
+  font-size: 10px;
+  color: var(--orbit-red);
+  font-weight: 800;
+  letter-spacing: 1.45px;
+  margin-bottom: 6px;
+}
+
+.orbit-kicker span {
+  color: #9ba2a9;
+}
+
+.orbit-heading h1 {
+  font-size: clamp(26px, 3.2vw, 38px);
+  line-height: 1.08;
+  letter-spacing: -1.1px;
+  color: #202a34;
+  margin: 0;
+  font-weight: 760;
+}
+
+.orbit-heading p {
+  font-size: 13px;
+  color: #74808b;
+  margin: 8px 0 0;
+  line-height: 1.55;
+}
+
+.orbit-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid #e5e8eb;
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: #63727e;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #24a77d;
+  box-shadow: 0 0 0 4px #e1f4ed;
+}
+
+.orbit-hero {
+  position: relative;
+  min-height: 162px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(108deg, #910810 0%, #b40810 55%, #d52a33 100%);
+  padding: 24px 28px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  color: #fff;
+  box-shadow: 0 14px 30px rgba(164, 10, 18, 0.12);
+}
+
+.orbit-hero:before {
+  content: "";
+  position: absolute;
+  width: 245px;
+  height: 245px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  right: 12%;
+  top: -95px;
+  box-shadow: 0 0 0 22px rgba(255, 255, 255, 0.06);
+}
+
+.orbit-hero:after {
+  content: "";
+  position: absolute;
+  width: 135px;
+  height: 135px;
+  border-radius: 50%;
+  background: rgba(255, 225, 221, 0.13);
+  right: 25%;
+  bottom: -89px;
+}
+
+.orbit-hero-copy {
+  position: relative;
+  z-index: 1;
+  max-width: 520px;
+}
+
+.orbit-hero-copy > span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.7px;
+  color: #ffd7d8;
+}
+
+.orbit-hero-copy h2 {
+  font-size: 20px;
+  letter-spacing: -0.35px;
+  color: #fff;
+  margin: 8px 0 5px;
+}
+
+.orbit-hero-copy p {
+  font-size: 12px;
+  color: #ffe9e9;
+  line-height: 1.6;
+  margin: 0;
+  max-width: 440px;
+}
+
+.orbit-hero-art {
+  position: absolute;
+  z-index: 1;
+  right: 11%;
+  top: 50%;
+  transform: translateY(-50%) rotate(-7deg);
+  height: 82px;
+  width: 172px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.09);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-shadow: 0 15px 36px rgba(101, 4, 12, 0.28);
+}
+
+.orbit-hero-art i {
+  height: 41px;
+  width: 3px;
+  background: #fff;
+  border-radius: 1px;
+  opacity: 0.9;
+}
+
+.orbit-hero-art i:nth-child(2n) { height: 56px; width: 6px; }
+.orbit-hero-art i:nth-child(3n) { height: 32px; width: 2px; }
+.orbit-hero-art i:nth-child(5n) { height: 50px; width: 8px; }
+
+/* Canlı Özet KPI Kartları */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.kpi-card {
+  background: var(--orbit-surface);
+  border: 1px solid var(--orbit-line);
+  border-radius: 14px;
+  padding: 15px 18px;
+  box-shadow: 0 6px 18px rgba(30, 42, 54, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.18s, transform 0.18s;
+}
+
+.kpi-card.clickable {
+  cursor: pointer;
+}
+
+.kpi-card.clickable:hover {
+  border-color: #d8a8aa;
+  transform: translateY(-2px);
+}
+
+.kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orbit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 780;
+  color: var(--orbit-ink);
+  letter-spacing: -0.6px;
+}
+
+.kpi-value.accent {
+  color: var(--orbit-red);
+}
+
+.kpi-sub {
+  font-size: 11px;
+  color: #84909b;
+}
+
+.orbit-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 12px;
+}
+
+.orbit-section-title h2 {
+  font-size: 14px;
+  color: #2a3640;
+  margin: 0;
+}
+
+.orbit-section-title span {
+  font-size: 11px;
+  color: #89939b;
+}
+
+.portal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+
+.portal-tile {
+  position: relative;
+  min-height: 196px;
+  padding: 22px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #e5e8eb;
+  border-radius: 16px;
+  color: #25313b;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(30, 42, 54, 0.045);
+  overflow: hidden;
+  transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+
+.portal-tile:after {
+  content: "";
+  position: absolute;
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  right: -42px;
+  bottom: -62px;
+  background: radial-gradient(circle, #f7e2e3, #fff4f4 65%, transparent 66%);
+  pointer-events: none;
+}
+
+.portal-tile:before {
+  content: "↗";
+  position: absolute;
+  right: 19px;
+  top: 20px;
+  width: 29px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ece7e8;
+  border-radius: 9px;
+  color: var(--orbit-red);
+  font-size: 15px;
+  font-weight: 700;
+  z-index: 2;
+}
+
+.portal-tile:hover {
+  transform: translateY(-3px);
+  border-color: #d8a8aa;
+  box-shadow: 0 14px 28px rgba(86, 35, 41, 0.08);
+}
+
+.portal-tile strong {
+  display: block;
+  position: relative;
+  z-index: 1;
+  color: #27333d;
+  font-size: 16px;
+  letter-spacing: -0.2px;
+  margin: 40px 0 8px;
+}
+
+.portal-tile span {
+  display: block;
+  position: relative;
+  z-index: 1;
+  max-width: 290px;
+  color: #75818b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.portal-tile.tile-intake {
+  background: linear-gradient(150deg, #fff, #fff9f9);
+  border-color: #eddddd;
+}
+
+.portal-tile.tile-intake:before {
+  background: var(--orbit-red);
+  border-color: var(--orbit-red);
+  color: #fff;
+}
+
+.portal-tile.tile-report:after {
+  background: radial-gradient(circle, #fff0df, #fff8ef 65%, transparent 66%);
+}
+
+.portal-tile.tile-admin:after {
+  background: radial-gradient(circle, #eeeaff, #f8f6ff 65%, transparent 66%);
+}
+
+.portal-tile.tile-admin:before {
+  color: #6957bc;
+}
+
+.tile-badge {
+  position: absolute;
+  top: 20px;
+  left: 22px;
+  background: var(--orbit-red);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  z-index: 2;
+  display: none;
+}
+
+/* Kartlar, Formlar, Butonlar */
+.screen-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 19px;
+  color: #25323d;
+  margin: 0 0 15px;
+}
+
+.card,
+.login-card,
+.modal-kutu {
+  background: var(--orbit-surface);
+  color: var(--orbit-ink);
+  border: 1px solid var(--orbit-line);
+  border-radius: 15px;
+  box-shadow: var(--orbit-shadow);
+}
+
+.card {
+  padding: 20px;
+  margin-bottom: 16px;
+}
+
+h3 {
+  margin-top: 0;
+  font-size: 16px;
+  color: #9c121a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+label {
+  font-size: 12px;
+  color: #5b6874;
+  font-weight: 600;
+  display: block;
+  margin-top: 10px;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 11px 12px;
+  background: #fff;
+  border: 1px solid #d5dde4;
+  border-radius: 9px;
+  color: var(--orbit-ink);
+  font-size: 14px;
+  margin-top: 4px;
+  min-height: 42px;
+  outline: none;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #c54b50;
+  box-shadow: 0 0 0 3px rgba(180, 8, 16, 0.1);
+}
+
+textarea {
+  min-height: 120px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+input:disabled {
+  background: #f3f5f6;
+  color: #687580;
+  font-weight: 600;
+}
+
+.btn,
+.btn-danger,
+.btn-del,
+.btn-inline {
+  border-radius: 9px;
+  border: none;
+  font-weight: 650;
+  cursor: pointer;
+  color: #fff;
+  transition: transform 0.15s, filter 0.15s, box-shadow 0.15s;
+}
+
+.btn {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 14px;
+  margin-top: 10px;
+}
+
+.btn:hover,
+.btn-danger:hover,
+.btn-del:hover,
+.btn-inline:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(40, 60, 80, 0.13);
+}
+
+.btn-primary { background: var(--orbit-red); }
+.btn-success { background: #178968; }
+.btn-purple { background: #6656b8; }
+.btn-warn { background: #c7782c; }
+.btn-gray { background: #647481; }
+.btn-info { background: #1d6fd6; }
+
+.btn-danger {
+  background: var(--orbit-red);
+  padding: 8px 13px;
+  font-size: 12px;
+}
+
+.btn-del {
+  background: #dc2626;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.btn-inline {
+  margin-top: 4px;
+  padding: 11px 14px;
+  white-space: nowrap;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+}
+
+.row > * {
+  flex: 1;
+}
+
+/* Hızlı Tarama Anahtarı & Uyarı Bandı */
+.toggle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-top: 12px;
+}
+
+.toggle-bar label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--orbit-ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.toggle-bar input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  accent-color: var(--orbit-red);
+  cursor: pointer;
+}
+
+.barkod-preview {
+  font-size: 12px;
+  margin-top: 6px;
+  min-height: 18px;
+  font-weight: 600;
+}
+
+.barkod-preview.found { color: #137a5e; }
+.barkod-preview.missing { color: #b45309; }
+.oneri-liste { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.oneri-liste .oneri { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; text-align: left; cursor: pointer; font: inherit; }
+.oneri-liste .oneri:hover, .oneri-liste .oneri:active { background: #f1f5f9; }
+.oneri-liste .oneri b { font-size: 14px; color: #0f172a; }
+.oneri-liste .oneri span { font-size: 12px; color: #64748b; }
+.oneri-liste .oneri-bos { font-size: 13px; color: #94a3b8; padding: 6px 2px; }
+
+.edit-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Sekmeler */
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.tabs button {
+  flex: 1;
+  min-width: 115px;
+  padding: 10px 8px;
+  background: #edf0f3;
+  color: #5b6772;
+  border: 1px solid #dfe4e8;
+  border-radius: 9px;
+  font-weight: 650;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.tabs button.active {
+  background: var(--orbit-red);
+  color: #fff;
+  border-color: var(--orbit-red);
+}
+
+/* Tablolar ve Adet Kontrolü */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+th {
+  background: #f5f6f7;
+  color: #5f6b76;
+  text-align: left;
+  padding: 10px;
+  border-bottom: 1px solid #e5e8eb;
+  font-weight: 700;
+}
+
+td {
+  padding: 10px;
+  border-bottom: 1px solid #edf0f2;
+  color: #313e49;
+  word-break: break-word;
+}
+
+.badge {
+  background: #fae7e8;
+  color: #a80b13;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  display: inline-block;
+}
+
+.badge-qty {
+  background: #e5f5ef;
+  color: #137a5e;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  display: inline-block;
+}
+
+.badge-status-ok {
+  background: #e5f5ef;
+  color: #137a5e;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.badge-status-off {
+  background: #fee2e2;
+  color: #b91c1c;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.qty-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qty-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid #d5dde4;
+  background: #f8fafc;
+  color: #202c38;
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.qty-btn:hover {
+  background: #fae7e8;
+  border-color: #d8a8aa;
+  color: var(--orbit-red);
+}
+
+.qty-val {
+  min-width: 34px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.urun-ad {
+  color: #a16207;
+  font-size: 12px;
+  display: block;
+  margin-top: 2px;
+}
+
+.not {
+  font-size: 12px;
+  color: #74808b;
+  margin-top: 8px;
+  line-height: 1.5;
+}
+
+/* Fatura Özet Şeridi */
+.fatura-ozet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e8eb;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.fatura-ozet-item span {
+  display: block;
+  font-size: 11px;
+  color: #74808b;
+}
+
+.fatura-ozet-item b {
+  font-size: 13px;
+  color: #202c38;
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: 2fr 1.4fr 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+
+/* Kamera & Bildirimler */
+#reader {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f172a;
+  min-height: 180px;
+  margin-top: 6px;
+}
+
+#kayitsizReader {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f172a;
+  min-height: 170px;
+  margin-top: 8px;
+  display: none;
+}
+
+#okunduUyari {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #178968;
+  color: #fff;
+  padding: 13px 20px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 14px;
+  z-index: 1500;
+  display: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  text-align: center;
+  white-space: pre-line;
+  max-width: 90%;
+}
+
+#okunduUyari.hata {
+  background: #dc2626;
+}
+
+/* Modallar & Giriş */
+#loginOverlay {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(ellipse at 15% 15%, #fae4e5, #f4f6f8 50%, #eef2f6);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 430px;
+  padding: 30px;
+  text-align: left;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin-bottom: 18px;
+}
+
+.login-brand img {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  border: 1px solid #f0d6d7;
+}
+
+.login-brand b {
+  display: block;
+  color: #a70c14;
+  font-size: 13px;
+  letter-spacing: 0.7px;
+}
+
+.login-brand small {
+  display: block;
+  color: #89939b;
+  font-size: 9px;
+  letter-spacing: 1px;
+  margin-top: 4px;
+}
+
+.login-card h2 {
+  color: #26343f;
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+.login-card p {
+  color: #74808b;
+  font-size: 13px;
+  margin: 0 0 16px;
+  line-height: 1.5;
+}
+
+.login-card .btn-gray {
+  background: #eef1f3;
+  color: #4f5d68;
+}
+
+#guncellemeCubugu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: #b45309;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+#guncellemeCubugu button {
+  background: #fff;
+  color: #92400e;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#surumRozet {
+  position: fixed;
+  right: 8px;
+  bottom: 4px;
+  font-size: 10px;
+  color: #94a3b8;
+  z-index: 50;
+  pointer-events: none;
+}
+.sube-filtre { display: none; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
+.sube-filtre select { width: auto; margin: 0; padding: 6px 8px; font-size: 12px; }
+.izin-satir { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; }
+.izin-satir input { width: auto; margin: 0; }
+
+#adetModal,
+#resimOnizlemeModal,
+#kayitsizModal,
+#yetkiModal,
+#sifreModal {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 32, 40, 0.56);
+  backdrop-filter: blur(5px);
+  z-index: 1150;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+#sifreModal { z-index: 1200; }
+
+.modal-kutu {
+  padding: 22px;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.modal-kutu h2 {
+  margin: 0 0 6px;
+  color: #a90e16;
+  font-size: 18px;
+}
+
+.modal-barkod {
+  font-size: 20px;
+  font-weight: 700;
+  color: #202c38;
+  word-break: break-all;
+}
+
+.modal-urun {
+  color: #a16207;
+  font-size: 14px;
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.modal-mevcut {
+  color: #6e7b87;
+  font-size: 12px;
+  margin-top: 6px;
+  min-height: 16px;
+}
+
+#modalAdet {
+  text-align: center;
+  font-size: 30px;
+  font-weight: 700;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.kayitsiz-item {
+  display: flex;
+  gap: 12px;
+  background: #f8fafc;
+  padding: 12px;
+  border-radius: 10px;
+  margin-top: 10px;
+  align-items: center;
+  border: 1px solid #e5e8eb;
+}
+
+.kayitsiz-thumb {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid #cbd5e1;
+  transition: transform 0.15s;
+}
+
+.kayitsiz-thumb:hover {
+  transform: scale(1.05);
+}
+
+.action-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.bulk-panel {
+  display: none;
+  margin-top: 14px;
+  padding: 14px;
+  background: #fff5f5;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+}
+
+.bulk-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.bulk-list {
+  max-height: 260px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #f1d5d5;
+  border-radius: 9px;
+}
+
+.bulk-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-top: 0;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.bulk-row:last-child {
+  border-bottom: none;
+}
+
+.bulk-row:hover {
+  background: #fff8f8;
+}
+
+.bulk-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+  margin: 0;
+  accent-color: var(--orbit-red);
+  cursor: pointer;
+  flex: none;
+}
+
+.bulk-meta {
+  font-size: 11px;
+  color: #6e7b87;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 1000px) {
+  .orbit-nav { display: none; }
+  .orbit-brand { min-width: unset; }
+  .orbit-actions { margin-left: auto; }
+  .orbit-hero-art { right: 6%; }
+  .filter-grid { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 680px) {
+  body { padding: 10px; }
+  .orbit-header {
+    position: relative;
+    top: auto;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 10px;
+    margin-bottom: 14px;
+  }
+  .orbit-brand { width: 100%; }
+  .orbit-logo { width: 46px; height: 46px; }
+  .orbit-actions { width: 100%; justify-content: space-between; }
+  .orbit-actions .user-tag { order: 5; width: 100%; text-align: center; }
+  .orbit-icon, .orbit-pass, .orbit-exit { font-size: 11px; padding: 8px; }
+  .orbit-heading { display: block; }
+  .orbit-heading h1 { font-size: 27px; }
+  .orbit-session { display: inline-flex; margin-top: 10px; }
+  .orbit-hero { min-height: 150px; padding: 18px; }
+  .orbit-hero-copy { max-width: 72%; }
+  .orbit-hero-copy h2 { font-size: 17px; }
+  .orbit-hero-art { width: 84px; height: 60px; right: 4%; gap: 2px; }
+  .orbit-hero-art i { height: 30px; width: 2px; }
+  .orbit-hero-art i:nth-child(2n) { height: 42px; width: 4px; }
+  .orbit-hero-art i:nth-child(5n) { height: 36px; width: 5px; }
+  .portal-grid { grid-template-columns: 1fr; }
+  .portal-tile { min-height: 165px; }
+  .row { flex-direction: column; }
+  .row > * { width: 100%; }
+  .filter-grid { grid-template-columns: 1fr; }
+  .tabs button { min-width: calc(50% - 8px); }
+  .login-card { padding: 22px; }
+}
 </style>
 </head>
 <body>
@@ -103,9 +1258,9 @@ body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:r
 
 <!-- BÜYÜK RESİM ÖNİZLEME MODAL -->
 <div id="resimOnizlemeModal" onclick="this.style.display='none'">
-  <div style="max-width:90%;max-height:90%;text-align:center;">
-    <img id="buyukResim" src="" style="max-width:100%;max-height:85vh;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.8);">
-    <div style="color:#94a3b8;margin-top:8px;font-size:13px;">Kapatmak için ekrana dokunun</div>
+  <div style="max-width:92%;max-height:92%;text-align:center;">
+    <img id="buyukResim" src="" alt="Büyük ürün fotoğrafı" style="max-width:100%;max-height:85vh;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.65);">
+    <div style="color:#e2e8f0;margin-top:8px;font-size:13px;">Kapatmak için ekrana dokunun</div>
   </div>
 </div>
 
@@ -126,26 +1281,33 @@ body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:r
 <!-- GİRİŞ -->
 <div id="loginOverlay">
   <div class="login-card">
-    <div class="login-brand"><img src="zumrut-logo.png" alt="Zümrüt Gross logosu"><span><b>ZÜMRÜT GROSS</b><small>STOK & FATURA PORTALI</small></span></div><h2>Portalınıza giriş yapın</h2>
+    <div class="login-brand">
+      <img src="zumrut-logo.png" alt="Zümrüt Gross logosu">
+      <span><b>ZÜMRÜT GROSS</b><small>STOK & FATURA PORTALI</small></span>
+    </div>
+    <h2>Portalınıza giriş yapın</h2>
     <p>Stok ve fatura işlemleriniz için güvenli çalışma alanı.</p>
-    <label style="text-align:left;">E-posta</label>
+    <label>E-posta</label>
     <input type="email" id="loginEmail" placeholder="ornek@firma.com" autocomplete="username">
-    <label style="text-align:left;">Şifre</label>
+    <label>Şifre</label>
     <input type="password" id="loginSifre" placeholder="Şifreniz" autocomplete="current-password">
     <button class="btn btn-primary" onclick="girisYap()">Sisteme Giriş Yap</button>
     <button class="btn btn-gray" onclick="sifreSifirlamaIste()">Şifremi e-posta ile sıfırla</button>
-    <div id="loginHata" style="color:#ef4444;font-size:13px;margin-top:10px;display:none;font-weight:bold;">Hatalı şifre girdiniz!</div>
+    <div id="loginHata" style="color:#dc2626;font-size:13px;margin-top:10px;display:none;font-weight:700;">Hatalı şifre girdiniz!</div>
   </div>
 </div>
 
-<!-- E-POSTASIZ ŞİFRE DEĞİŞTİRME -->
-<div id="sifreModal" style="position:fixed;inset:0;z-index:1200;display:none;align-items:center;justify-content:center;padding:18px;">
-  <div class="modal-kutu" style="max-width:440px;text-align:left;width:100%;">
-    <h2 style="color:#1768c4;margin:0 0 8px;">🔐 Şifre Değiştir</h2>
+<!-- ŞİFRE DEĞİŞTİRME -->
+<div id="sifreModal">
+  <div class="modal-kutu" style="max-width:440px;text-align:left;">
+    <h2 style="margin:0 0 8px;">🔐 Şifre Değiştir</h2>
     <p class="not">Güvenlik için mevcut şifrenizi doğrulayın. Yeni şifre e-posta bağlantısı olmadan hesabınıza kaydedilir.</p>
-    <label>Mevcut şifre</label><input type="password" id="mevcutSifre" autocomplete="current-password">
-    <label>Yeni şifre (en az 8 karakter)</label><input type="password" id="yeniSifre" autocomplete="new-password">
-    <label>Yeni şifreyi tekrar yazın</label><input type="password" id="yeniSifreTekrar" autocomplete="new-password" onkeydown="if(event.key==='Enter')sifreDegistir()">
+    <label>Mevcut şifre</label>
+    <input type="password" id="mevcutSifre" autocomplete="current-password">
+    <label>Yeni şifre (en az 8 karakter)</label>
+    <input type="password" id="yeniSifre" autocomplete="new-password">
+    <label>Yeni şifreyi tekrar yazın</label>
+    <input type="password" id="yeniSifreTekrar" autocomplete="new-password" onkeydown="if(event.key==='Enter')sifreDegistir()">
     <div id="sifreDegisimMesaj" class="not" role="status" aria-live="polite"></div>
     <button class="btn btn-primary" onclick="sifreDegistir()">Şifreyi Güncelle</button>
     <button class="btn btn-gray" onclick="sifreModalKapat()">Vazgeç</button>
@@ -153,155 +1315,427 @@ body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:r
 </div>
 
 <!-- ANA UYGULAMA -->
-<div id="anaUygulama" style="display:none;max-width:900px;margin:auto;">
-  <div class="header orbit-header">
-    <div class="orbit-brand"><img src="zumrut-logo.png" alt="Zümrüt Gross" class="orbit-logo"><div><b>ZÜMRÜT GROSS</b><small>STOK & FATURA PORTALI</small></div></div>
-    <nav class="orbit-nav" aria-label="Hızlı menü"><button class="orbit-nav-active" onclick="portalAnaMenu()">Ana Menü</button><button onclick="portalBolumAc('sayim')">Mal Alım</button><button onclick="kayitsizModalAc()">Ürün Bildir</button></nav>
-    <div class="orbit-actions"><span class="user-tag" id="aktifKullaniciTag">👤 Kullanıcı</span><button class="orbit-icon" id="btnSes" onclick="sesDegistir()">🔊 Ses: Açık</button><button class="orbit-pass" onclick="sifreModalAc()">Şifre Değiştir</button><button class="orbit-exit" onclick="cikisYap()">Güvenli Çıkış</button></div>
+<div id="anaUygulama" style="display:none;">
+  <div class="orbit-header">
+    <div class="orbit-brand" onclick="portalAnaMenu()">
+      <img src="zumrut-logo.png" alt="Zümrüt Gross" class="orbit-logo">
+      <div><b>ZÜMRÜT GROSS</b><small>STOK & FATURA PORTALI</small></div>
+    </div>
+    <nav class="orbit-nav" aria-label="Hızlı menü">
+      <button id="navAnaMenu" class="orbit-nav-active" onclick="portalAnaMenu()">Ana Menü</button>
+      <button id="navSayim" onclick="portalBolumAc('sayim')">Mal Alım</button>
+      <button id="navKayitsiz" onclick="kayitsizModalAc()">Ürün Bildir</button>
+      <button id="navYonetim" style="display:none;" onclick="portalBolumAc('yonetim')">
+        Yönetim <span id="navKayitsizBadge" class="nav-pill" style="display:none;">0</span>
+      </button>
+    </nav>
+    <div class="orbit-actions">
+      <span class="sube-filtre" id="subeFiltreAlani">🏬 <select id="subeFiltre" onchange="subeFiltreDegisti()" title="Raporları şubeye göre süz"></select></span>
+      <span class="user-tag" id="aktifKullaniciTag">👤 Kullanıcı</span>
+      <button class="orbit-icon" id="btnSes" onclick="sesDegistir()">🔊 Ses: Açık</button>
+      <button class="orbit-pass" onclick="sifreModalAc()">Şifre Değiştir</button>
+      <button class="orbit-exit" onclick="cikisYap()">Güvenli Çıkış</button>
+    </div>
   </div>
 
   <!-- BÖLÜM SEÇİMİ -->
   <div id="portalMenu">
-    <div class="orbit-heading"><div><div class="orbit-kicker">ZÜMRÜT GROSS <span>/ OPERASYON MERKEZİ</span></div><h1>Operasyon paneliniz.</h1><p>İşlem türünü seçin, çalışma alanınız sade ve odaklı şekilde açılsın.</p></div><div class="orbit-session"><span class="session-dot"></span> Güvenli oturum</div></div>
-    <section class="orbit-hero"><div class="orbit-hero-copy"><span>AKILLI STOK İŞ AKIŞI</span><h2>Depo işlerinize net bir başlangıç.</h2><p>Gelen ürünlerden ürün bildirimine kadar her adım düzenli ve elinizin altında.</p></div><div class="orbit-hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
-    <div class="orbit-section-title"><h2>Çalışma alanları</h2><span>Devam etmek için bir bölüm seçin</span></div>
+    <div class="orbit-heading">
+      <div>
+        <div class="orbit-kicker">ZÜMRÜT GROSS <span>/ OPERASYON MERKEZİ</span></div>
+        <h1>Operasyon paneliniz.</h1>
+        <p>İşlem türünü seçin, çalışma alanınız sade ve odaklı şekilde açılsın.</p>
+      </div>
+      <div class="orbit-session"><span class="session-dot"></span> Canlı senkron aktif</div>
+    </div>
+
+    <section class="orbit-hero">
+      <div class="orbit-hero-copy">
+        <span>AKILLI STOK İŞ AKIŞI</span>
+        <h2>Depo işlerinize net bir başlangıç.</h2>
+        <p>Gelen ürünlerden ürün bildirimine, hızlı barkod sayımından raporlamaya kadar her adım elinizin altında.</p>
+      </div>
+      <div class="orbit-hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    </section>
+
+    <div id="portalOzetKartlar" class="kpi-grid"></div>
+
+    <div class="orbit-section-title">
+      <h2>Çalışma alanları</h2>
+      <span>Devam etmek için bir bölüm seçin</span>
+    </div>
     <div class="portal-grid">
-      <button class="portal-tile tile-intake" onclick="portalBolumAc('sayim')"><strong>📥 Mal Alım / Fatura Sayımı</strong><span>Gelen ürünleri barkodla sayın, faturaya ekleyin ve tamamlayın.</span></button>
-      <button class="portal-tile tile-report" onclick="kayitsizModalAc()"><strong>📤 Ürün Bildir / Gönder</strong><span>Listede olmayan ürünü barkod ve fotoğrafla yönetime gönderin.</span></button>
-      <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')"><strong>🛠️ Yönetim Bölümü</strong><span>Faturalar, bildirilen ürünler, personel ve ürün listesi.</span></button>
+      <button class="portal-tile tile-intake" onclick="portalBolumAc('sayim')">
+        <strong>📥 Mal Alım / Fatura Sayımı</strong>
+        <span>Gelen ürünleri barkodla sayın, adetleri düzenleyin, geçmiş faturalarınızı görün ve tamamlayın.</span>
+      </button>
+      <button class="portal-tile tile-report" onclick="kayitsizModalAc()">
+        <strong>📤 Ürün Bildir / Gönder</strong>
+        <span>Listede olmayan ürünü barkod ve fotoğrafla doğrudan yönetime gönderin.</span>
+      </button>
+      <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')">
+        <span id="tileKayitsizBadge" class="tile-badge">0 yeni bildirim</span>
+        <strong>🛠️ Yönetim Bölümü</strong>
+        <span>Faturalar, filtreli Excel raporları, bildirilen ürünler, personel ve ürün listesi.</span>
+      </button>
     </div>
   </div>
 
   <!-- SAYIM EKRANI -->
   <div id="elemanEkrani" style="display:none;">
-    <h2 class="screen-title"><span>📥 Mal Alım / Fatura Sayımı</span><button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button></h2>
-    <div class="card">
-      <h3>👤 Personel & Fatura Başlığı</h3>
-      <label>Sayımı Yapan Personel</label>
-      <input type="text" id="personelAd" disabled>
-      <label>Fatura / İrsaliye Adı (zorunlu)</label>
-      <input type="text" id="faturaBaslik" placeholder="Örn: Hatip_Gelen_Fatura_01" oninput="taslakKaydet()">
+    <h2 class="screen-title">
+      <span>📥 Mal Alım / Fatura Sayımı</span>
+      <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
+    </h2>
+
+    <div class="tabs">
+      <button id="btnSayimTabAktif" class="active" onclick="sayimSekmeDegis('aktif')">📷 Aktif Sayım</button>
+      <button id="btnSayimTabGecmis" onclick="sayimSekmeDegis('gecmis')">🗂️ Kayıtlı Faturalarım (<span id="gecmisFaturaSayac">0</span>)</button>
     </div>
 
-    <div class="card">
-      <h3>📷 Barkod Tara & Ekle</h3>
-      <div id="reader"></div>
-      <div class="row">
-        <button class="btn btn-primary" id="btnKamera" onclick="kameraDegistir()">📷 Kamerayı Başlat</button>
-        <button class="btn btn-warn" id="btnFener" onclick="fenerDegistir()" style="display:none;">🔦 Fener</button>
+    <!-- AKTİF SAYIM -->
+    <div id="sayimSekmeAktif">
+      <div id="duzenlemeBilgi" class="edit-banner">
+        <span id="duzenlemeMetin">Kayıtlı fatura düzenleniyor.</span>
+        <button class="btn-del" style="background:#9a3412;" onclick="duzenlemeIptal()">Düzenlemeyi Bırak</button>
       </div>
 
-      <label>Barkod</label>
-      <input type="text" id="barkodGiris" placeholder="Kameradan okunur veya elle yazın" onkeydown="if(event.key==='Enter'){kalemEkle();}">
-      <div class="row">
-        <div><label>Fatura Sıra No</label><input type="number" id="siraNo" value="1" min="1"></div>
-        <div><label>Adet</label><input type="number" id="adet" value="1" min="1"></div>
+      <div class="card">
+        <h3>👤 Personel & Fatura Başlığı</h3>
+        <div class="row">
+          <div>
+            <label>Sayımı Yapan Personel</label>
+            <input type="text" id="personelAd" disabled>
+          </div>
+          <div>
+            <label>Fatura / İrsaliye Adı (zorunlu)</label>
+            <input type="text" id="faturaBaslik" placeholder="Örn: Hatip_Gelen_Fatura_01" oninput="taslakKaydet()">
+          </div>
+          <div id="sayimSubeAlani" style="display:none;">
+            <label>Şube (yeni kayıtlar bu şubeye yazılır)</label>
+            <select id="sayimSube" onchange="Depo.yaz('zumrut_sayim_sube', this.value); taslakKaydet()"></select>
+          </div>
+        </div>
       </div>
-      <button class="btn btn-success" onclick="kalemEkle()">➕ Kalemi Faturaya Ekle</button>
-      <button class="btn btn-purple" onclick="kayitsizModalAc()">📸 Kayıtsız Ürün Bildir (Fotoğraf + Barkod)</button>
+
+      <div class="card">
+        <h3>📷 Barkod Tara & Ekle</h3>
+        <div id="reader"></div>
+        <div class="row">
+          <button class="btn btn-primary" id="btnKamera" onclick="kameraDegistir()">📷 Kamerayı Başlat</button>
+          <button class="btn btn-warn" id="btnFener" onclick="fenerDegistir()" style="display:none;">🔦 Fener</button>
+        </div>
+
+        <div class="toggle-bar">
+          <label for="hizliTaramaModu">
+            <input type="checkbox" id="hizliTaramaModu" onchange="hizliTaramaDegistir()">
+            <span>⚡ Hızlı Tarama Modu (Adet sormadan direkt +1 ekle)</span>
+          </label>
+        </div>
+
+        <label>Barkod</label>
+        <input type="text" id="barkodGiris" placeholder="Barkod okutun, yazın veya ürün adı arayın" oninput="barkodOnizlemeGuncelle()" onkeydown="if(event.key==='Enter'){if(!urunOneriEnter())kalemEkle();}" autocomplete="off">
+        <div id="barkodOnizleme" class="barkod-preview"></div>
+        <div id="urunDurumSatiri" style="font-size:12px;margin-top:4px;line-height:1.4;">Yüklü ürün: 0 — Sebep: Henüz yüklenmedi</div>
+        <button type="button" class="btn-inline btn-gray" id="btnUrunYenidenIndir2" style="margin-top:6px;" onclick="urunListesiniYenidenIndir()" title="Ürün adları görünmüyorsa listeyi yeniden indirir">🔄 Ürün adları görünmüyor mu? Listeyi yenile</button>
+        <div id="urunOneriler" class="oneri-liste"></div>
+
+        <div class="row">
+          <div><label>Fatura Sıra No</label><input type="number" id="siraNo" value="1" min="1"></div>
+          <div><label>Adet</label><input type="number" id="adet" value="1" min="1"></div>
+        </div>
+        <div class="row">
+          <button class="btn btn-success" onclick="kalemEkle()">➕ Kalemi Faturaya Ekle</button>
+          <button class="btn btn-purple" onclick="kayitsizModalAc()">📸 Kayıtsız Ürün Bildir</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3><span>📋 Eklenen Kalemler (<span id="kalemSayac">0</span> kalem / <span id="toplamAdet">0</span> adet)</span></h3>
+        <div class="not" style="margin-top:0;">Satırlardaki <b>− / +</b> tuşlarıyla veya adedin üzerine tıklayarak miktarı hızlıca düzeltebilirsiniz.</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th></th></tr></thead>
+            <tbody id="kalemTablosu"></tbody>
+          </table>
+        </div>
+        <div class="row">
+          <button class="btn btn-purple" onclick="faturaKaydet()">💾 Faturayı Tamamla ve Kaydet</button>
+          <button class="btn btn-gray" onclick="taslakTemizle()">🧹 Listeyi Temizle</button>
+        </div>
+      </div>
     </div>
 
-    <div class="card">
-      <h3><span>📋 Eklenen Kalemler (<span id="kalemSayac">0</span> kalem / <span id="toplamAdet">0</span> adet)</span></h3>
-      <table>
-        <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th></th></tr></thead>
-        <tbody id="kalemTablosu"></tbody>
-      </table>
-      <button class="btn btn-purple" onclick="faturaKaydet()">💾 Faturayı Tamamla ve Kaydet</button>
-      <button class="btn btn-gray" onclick="taslakTemizle()">🧹 Listeyi Temizle</button>
+    <!-- PERSONEL GEÇMİŞ FATURALARI -->
+    <div id="sayimSekmeGecmis" class="card" style="display:none;">
+      <h3><span>🗂️ Kaydettiğim Faturalar</span></h3>
+      <label>Ara (fatura adı)</label>
+      <input type="text" id="gecmisFaturaAra" placeholder="Fatura adı ile ara..." oninput="personelGecmisFaturalariGuncelle()">
+      <label>Fatura Seçin:</label>
+      <select id="gecmisFaturaSecici" onchange="personelGecmisDetayGoster()"></select>
+      <div id="gecmisFaturaOzet"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th>Saat</th></tr></thead>
+          <tbody id="gecmisDetayTablosu"></tbody>
+        </table>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" id="btnGecmisDuzenle" onclick="seciliGecmisFaturayiDuzenle()">✏️ Sayım Ekranında Düzenle</button>
+        <button class="btn btn-success" id="btnGecmisExcel" onclick="excelIndir($('gecmisFaturaSecici').value)">📊 Excel (.xlsx) İndir</button>
+        <button class="btn btn-info" id="btnGecmisPdf" onclick="pdfFaturaIndir($('gecmisFaturaSecici').value)">📄 PDF İndir</button>
+        <button class="btn btn-gray" id="btnGecmisSil" style="display:none;" onclick="personelFaturaSil()">🗑️ Çöp Kutusuna Taşı</button>
+      </div>
     </div>
   </div>
 
   <!-- YÖNETİCİ PANELİ -->
   <div id="adminPaneli" style="display:none;">
-    <h2 class="screen-title"><span>🛠️ Yönetim Bölümü</span><button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button></h2>
+    <h2 class="screen-title">
+      <span>🛠️ Yönetim Bölümü</span>
+      <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
+    </h2>
     <div class="tabs">
       <button id="btnTabFaturalar" class="active" onclick="adminSekmeDegis('faturalar')">📂 Faturalar</button>
       <button id="btnTabKayitsiz" onclick="adminSekmeDegis('kayitsiz')">📸 Kayıtsız Ürünler (<span id="kayitsizSayacBadge">0</span>)</button>
       <button id="btnTabKullanicilar" onclick="adminSekmeDegis('kullanicilar')">👥 Personel</button>
       <button id="btnTabUrunler" onclick="adminSekmeDegis('urunler')">🏷️ Ürün Listesi</button>
-      <button id="btnTabBulut" onclick="adminSekmeDegis('bulut')">☁️ Uzaktan Canlı Senkron</button>
+      <button id="btnTabKarsilastir" onclick="adminSekmeDegis('karsilastir')">🔍 Fatura Karşılaştır</button>
+      <button id="btnTabCop" onclick="adminSekmeDegis('cop')">🗑️ Çöp Kutusu (<span id="copSayac">0</span>)</button>
+      <button id="btnTabGecmis" onclick="adminSekmeDegis('gecmis')">📜 İşlem Geçmişi</button>
+      <button id="btnTabBulut" onclick="adminSekmeDegis('bulut')">☁️ Canlı Senkron</button>
     </div>
 
     <!-- FATURALAR -->
     <div id="adminSekmeFaturalar" class="card">
-      <h3><span>📂 Kayıtlı Faturalar</span><button class="btn-del" onclick="faturaSil()">🗑️ Seçiliyi Sil</button></h3>
-      <label>Ara (fatura adı veya personel)</label>
-      <input type="text" id="faturaAra" placeholder="Ara..." oninput="faturaListesiGuncelle()">
-      <label>Faturayı Seçin:</label>
+      <h3>
+        <span>📂 Kayıtlı Faturalar</span>
+        <span class="action-group" style="margin-top:0;">
+          <button class="btn-del" style="background:#1d6fd6;" onclick="adminFaturaDuzenle()">✏️ Düzenle</button>
+          <button class="btn-del" onclick="faturaSil()">🗑️ Seçiliyi Çöpe At</button>
+          <button class="btn-del" style="background:#7f1d1d;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Toplu Çöpe At</button>
+        </span>
+      </h3>
+
+      <div class="filter-grid">
+        <div>
+          <label>Ara (fatura adı veya personel)</label>
+          <input type="text" id="faturaAra" placeholder="Ara..." oninput="faturaListesiGuncelle()">
+        </div>
+        <div>
+          <label>Personel Filtresi</label>
+          <select id="faturaPersonelFiltre" onchange="faturaListesiGuncelle()">
+            <option value="">Tüm Personeller</option>
+          </select>
+        </div>
+        <div>
+          <label>Başlangıç Tarihi</label>
+          <input type="date" id="faturaTarihBas" onchange="faturaListesiGuncelle()">
+        </div>
+        <div>
+          <label>Bitiş Tarihi</label>
+          <input type="date" id="faturaTarihBit" onchange="faturaListesiGuncelle()">
+        </div>
+        <div>
+          <button class="btn-inline btn-gray" onclick="faturaFiltreTemizle()" title="Filtreleri sıfırla">↺ Temizle</button>
+        </div>
+      </div>
+
+      <div id="topluSilPanel" class="bulk-panel">
+        <div class="bulk-toolbar">
+          <div style="font-size:13px;font-weight:700;color:#991b1b;">☑️ Toplu Fatura Silme (filtrelenen listeden seçin)</div>
+          <div class="action-group" style="margin-top:0;">
+            <button type="button" class="btn-del" style="background:#475569;" onclick="topluSilTumunuSec(true)">Tümünü Seç</button>
+            <button type="button" class="btn-del" style="background:#64748b;" onclick="topluSilTumunuSec(false)">Seçimi Temizle</button>
+            <button type="button" class="btn-del" style="background:#b91c1c;" id="btnTopluFaturaSil" onclick="topluFaturaSil()">🗑️ Seçilenleri Sil (<span id="topluSeciliSayac">0</span>)</button>
+            <button type="button" class="btn-del" style="background:#94a3b8;" onclick="topluSilPanelDegistir(false)">Kapat</button>
+          </div>
+        </div>
+        <div id="topluSilListesi" class="bulk-list"></div>
+      </div>
+
+      <label>Faturayı Seçin (en yeniden eskiye):</label>
       <select id="faturaSecici" onchange="faturaDetayGoster()"></select>
-      <div id="faturaOzet" style="margin-top:14px;font-size:14px;color:#38bdf8;line-height:1.6;"></div>
-      <table>
-        <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th>Saat</th></tr></thead>
-        <tbody id="detayTablosu"></tbody>
-      </table>
+
+      <div id="faturaOzet"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th>Saat</th></tr></thead>
+          <tbody id="detayTablosu"></tbody>
+        </table>
+      </div>
+
       <div class="row">
-        <button class="btn btn-success" onclick="excelIndir()">📊 Excel (.xlsx) İndir</button>
-        <button class="btn btn-gray" onclick="csvIndir()">📄 CSV İndir</button>
+        <button class="btn btn-success" onclick="excelIndir()">📊 Seçiliyi Excel (.xlsx) İndir</button>
+        <button class="btn btn-gray" onclick="csvIndir()">📄 Seçiliyi CSV İndir</button>
+        <button class="btn btn-info" onclick="topluExcelIndir()">📦 Filtrelenen Tümünü Excel İndir</button>
+      </div>
+      <div class="row">
+        <button class="btn btn-purple" onclick="pdfFaturaIndir()">📄 Seçiliyi PDF İndir</button>
+        <button class="btn btn-purple" onclick="pdfGenelOzetIndir()">📄 Genel Özet PDF (filtrelenen)</button>
       </div>
       <div id="genelRapor" class="not"></div>
     </div>
 
-    <!-- KAYITSIZ ÜRÜNLER (PATRON KONTROLÜ) -->
+    <!-- KAYITSIZ ÜRÜNLER -->
     <div id="adminSekmeKayitsiz" class="card" style="display:none;">
       <h3><span>📸 Personelin Bildirdiği Kayıtsız Ürünler</span><button class="btn-del" onclick="tumKayitsizlariTemizle()">🧹 Tümünü Temizle</button></h3>
-      <div class="not">Personelin sahada bulamadığı, fotoğrafını ve barkodunu çekip bildirdiği ürünler burada toplanır.</div>
+      <div class="not">Personelin sahada bulamadığı, fotoğrafını ve barkodunu çekip bildirdiği ürünler burada toplanır. Fotoğraflara tıklayarak büyütebilirsiniz.</div>
       <div id="kayitsizUrunListesi" style="margin-top:12px;"></div>
     </div>
 
     <!-- PERSONEL -->
     <div id="adminSekmeKullanicilar" class="card" style="display:none;">
       <h3>👥 Personel Ekle / Düzenle / Sil</h3>
-      <div class="not">Yetkiyi buradan yönetebilirsiniz. Erişimi kapatma kayıtları korur. Profili silmek portal erişimini kapatır; Firebase Authentication hesabı ayrıca Firebase Console’dan silinmelidir.</div>
+      <div class="not">Yetki ve erişim durumunu buradan yönetebilirsiniz. Erişimi kapatılan personeli dilediğiniz zaman tekrar aktif edebilirsiniz.</div>
       <div class="row" style="align-items:end;">
         <div><label>Ad Soyad</label><input type="text" id="yeniPersonelAd" placeholder="Yeni Personel Ad Soyad"></div>
         <div><label>E-posta</label><input type="email" id="yeniPersonelEmail" placeholder="personel@firma.com"></div>
         <div><label>Yetki</label><select id="yeniPersonelRol"><option value="personel">Personel</option><option value="admin">Yönetici</option></select></div>
+        <div><label>Şube</label><select id="yeniPersonelSube"></select></div>
         <div><label>Başlangıç şifresi (en az 6 karakter)</label><input type="password" id="yeniPersonelSifre" placeholder="Şifre"></div>
       </div>
       <button class="btn btn-success" onclick="personelEkle()">➕ Eleman Ekle</button>
-      <table>
-        <thead><tr><th>Personel</th><th>E-posta</th><th>Yetki</th><th>İşlem</th></tr></thead>
-        <tbody id="kullaniciTablosu"></tbody>
-      </table>
+      <div class="not">Her personelin şubesini ve yetkilerini (rapor alma, fatura düzenleme/silme, ürün listesi düzenleme) satırdaki <b>Şube / Yetkiler</b> düğmesinden değiştirebilirsiniz. "Tüm Şubeler" seçilen kullanıcı iki şubeyi de görür.</div>
+      <div id="subeAdlariKart" class="card" style="display:none;margin-top:12px;">
+        <h3>🏬 Şube Adları</h3>
+        <div class="row" style="align-items:end;">
+          <div><label>Şube 1 (kod: osmangazi)</label><input type="text" id="subeAdOsmangazi"></div>
+          <div><label>Şube 2 (kod: hatip)</label><input type="text" id="subeAdHatip"></div>
+        </div>
+        <button class="btn btn-primary" onclick="subeAdlariKaydet()">💾 Şube Adlarını Kaydet</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Personel</th><th>E-posta</th><th>Yetki & Durum</th><th>İşlem</th></tr></thead>
+          <tbody id="kullaniciTablosu"></tbody>
+        </table>
+      </div>
     </div>
 
     <!-- ÜRÜNLER -->
     <div id="adminSekmeUrunler" class="card" style="display:none;">
       <h3><span>🏷️ Ürün Listesi (<span id="urunSayac">0</span> ürün)</span></h3>
-      <label>Her satıra bir ürün: <code>barkod;ürün adı</code></label>
-      <textarea id="urunMetin" placeholder="8690000000011;Çay 500 gr&#10;8690000000028;Şeker 1 kg"></textarea>
-      <button class="btn btn-success" onclick="urunleriKaydet()">💾 Listeyi Kaydet</button>
-      <label>veya CSV / TXT dosyası yükle</label>
-      <input type="file" id="urunDosya" accept=".csv,.txt" onchange="urunDosyaYukle(this)">
+      <div class="row" style="align-items:end;">
+        <div><label>Barkod</label><input type="text" id="yeniUrunBarkod" inputmode="numeric" placeholder="8690000000011" onkeydown="if(event.key==='Enter')document.getElementById('yeniUrunAd').focus()"></div>
+        <div><label>Ürün adı</label><input type="text" id="yeniUrunAd" placeholder="Çay 500 gr" onkeydown="if(event.key==='Enter')urunTekEkle()"></div>
+      </div>
+      <div class="row">
+        <button class="btn btn-success" onclick="urunTekEkle()">➕ Ürünü Ekle / Güncelle</button>
+        <button class="btn btn-purple" onclick="document.getElementById('urunDosya').click()">📊 Excel'den Toplu Ekle</button>
+        <button class="btn btn-gray" id="btnUrunYenidenIndir" onclick="urunListesiniYenidenIndir()">🔄 Ürün Listesini Yeniden İndir (Önbelleği Temizle)</button>
+      </div>
+      <div class="not">Excel / CSV: 1. sütun barkod, 2. sütun ürün adı. Mevcut ürünler silinmez; aynı barkod varsa adı güncellenir.</div>
+      <input type="file" id="urunDosya" accept=".csv,.txt,.xlsx,.xls" style="display:none" onchange="urunDosyaYukle(this)">
+
+      <label>Ürün ara / sil</label>
+      <input type="text" id="urunAra" placeholder="Barkod veya ürün adı yazın..." oninput="urunListesiCizGecikmeli()">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Barkod</th><th>Ürün</th><th></th></tr></thead>
+          <tbody id="urunTablosu"></tbody>
+        </table>
+      </div>
+      <div id="urunTabloNot" class="not"></div>
+
+      <details id="urunGelismis" style="margin-top:14px;">
+        <summary class="not" style="cursor:pointer;">Gelişmiş: listeyi metin olarak düzenle (kaydedince listenin tamamı bu metinle değiştirilir)</summary>
+        <label>Her satıra bir ürün: <code>barkod;ürün adı</code></label>
+        <textarea id="urunMetin" placeholder="8690000000011;Çay 500 gr&#10;8690000000028;Şeker 1 kg"></textarea>
+        <button class="btn btn-gray" onclick="if(confirm('Ürün listesinin tamamı bu metinle değiştirilecek, metinde olmayan ürünler silinecek. Emin misiniz?'))urunleriKaydet()">💾 Listeyi Bu Metinle Değiştir</button>
+      </details>
+    </div>
+
+    <!-- FATURA KARŞILAŞTIR -->
+    <div id="adminSekmeKarsilastir" class="card" style="display:none;">
+      <h3><span>🔍 Tedarikçi Faturası ile Sayım Karşılaştırma</span></h3>
+      <div class="not">Kayıtlı bir veya birkaç sayımı seçin, tedarikçinin Excel/CSV faturasını yükleyin (1. sütun barkod, 2. sütun adet; "barkod" ve "adet/miktar" başlıkları varsa otomatik bulunur). Şube süzgeci üstteki şube seçiminden gelir.</div>
+      <label>Sayım / fatura kaydı (birden fazla seçmek için Ctrl veya dokunup basılı tutun)</label>
+      <select id="karsFaturalar" multiple size="7" style="height:auto;"></select>
+      <label>Tedarikçi faturası (.xlsx, .xls, .csv)</label>
+      <input type="file" id="karsDosya" accept=".csv,.txt,.xlsx,.xls">
+      <div class="row">
+        <button class="btn btn-primary" onclick="faturalariKarsilastir()">🔍 Karşılaştır</button>
+        <button class="btn btn-success" id="btnKarsExcel" style="display:none;" onclick="karsExcelIndir()">📊 Raporu Excel (.xlsx) İndir</button>
+      </div>
+      <div id="karsSonuc" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- ÇÖP KUTUSU -->
+    <div id="adminSekmeCop" class="card" style="display:none;">
+      <h3><span>🗑️ Çöp Kutusu</span></h3>
+      <div class="not">Silinen faturalar burada durur. Geri yükleyebilir veya kalıcı olarak silebilirsiniz. Şube seçimi üstteki şube süzgecine uyar.</div>
+      <div id="copListesi" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- İŞLEM GEÇMİŞİ -->
+    <div id="adminSekmeGecmis" class="card" style="display:none;">
+      <h3><span>📜 İşlem Geçmişi</span></h3>
+      <div class="filter-grid">
+        <div><label>Başlangıç Tarihi</label><input type="date" id="islemTarihBas" onchange="islemGecmisiYukle()"></div>
+        <div><label>Bitiş Tarihi</label><input type="date" id="islemTarihBit" onchange="islemGecmisiYukle()"></div>
+        <div><label>Personel</label><select id="islemPersonel" onchange="islemGecmisiCiz()"><option value="">Tüm Personeller</option></select></div>
+        <div><button class="btn-inline btn-gray" onclick="islemFiltreTemizle()">↺ Temizle</button></div>
+        <div><button class="btn-inline btn-primary" onclick="islemGecmisiYukle()">🔄 Yenile</button></div>
+      </div>
+      <div id="islemDurum" class="not"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Zaman</th><th>Personel</th><th>Şube</th><th>İşlem</th><th>Özet</th></tr></thead>
+          <tbody id="islemTablosu"></tbody>
+        </table>
+      </div>
     </div>
 
     <!-- UZAKTAN ERİŞİM / SENKRON AYARI -->
     <div id="adminSekmeBulut" class="card" style="display:none;">
-      <h3>☁️ Firebase canlı eşitleme</h3>
+      <h3>☁️ Firebase Canlı Eşitleme</h3>
       <div id="bulutDurum" class="not">Giriş yapınca Firestore bağlantı durumu burada görünür.</div>
       <button class="btn btn-primary" onclick="eskiVerileriAktar()">Bu cihazdaki eski verileri Firebase’e aktar</button>
     </div>
   </div>
 </div>
 
-<!-- KAYITSIZ ÜRÜN BİLDİRİM MODALI (KAMERA TUŞLARI İLE GÜNCELLENDİ) -->
-<div id="kayitsizModal" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:1150;display:none;align-items:center;justify-content:center;padding:16px;">
-  <div class="modal-kutu" style="max-width:440px;text-align:left;max-height:92vh;overflow-y:auto;">
-    <h2 style="color:#38bdf8;margin:0 0 10px 0;">📸 Kayıtsız Ürün Bildir</h2>
-    
-    <!-- BARKOD ALANI + KAMERA FONKSİYON TUŞU -->
+<!-- ŞUBE / YETKİ MODALI -->
+<div id="yetkiModal">
+  <div class="modal-kutu" style="max-width:440px;text-align:left;">
+    <h2 id="yetkiBaslik" style="margin:0 0 10px;">Şube ve Yetkiler</h2>
+    <label>Şube</label>
+    <select id="yetkiSube"></select>
+    <label style="margin-top:12px;">Yetkiler</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_raporGor"> Excel / PDF rapor alma</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_faturaDuzenle"> Geçmiş faturayı düzenleme</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_faturaSil"> Fatura silme (çöp kutusuna)</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_urunDuzenle"> Ürün listesi düzenleme</label>
+    <div id="yetkiNot" class="not"></div>
+    <button class="btn btn-primary" onclick="personelYetkiKaydet()">💾 Kaydet</button>
+    <button class="btn btn-gray" onclick="personelYetkiKapat()">Vazgeç</button>
+  </div>
+</div>
+
+<div id="surumRozet" aria-hidden="true"></div>
+
+<div id="guncellemeCubugu" role="alert">
+  <span>🔄 Yeni sürüm yayınlandı, lütfen sayfayı yenileyin.</span>
+  <button type="button" onclick="yeniSurumeGec()">Yenile</button>
+</div>
+
+<!-- KAYITSIZ ÜRÜN BİLDİRİM MODALI -->
+<div id="kayitsizModal">
+  <div class="modal-kutu" style="max-width:440px;text-align:left;">
+    <h2 style="margin:0 0 10px 0;">📸 Kayıtsız Ürün Bildir</h2>
+
     <label>Barkod</label>
     <div style="display:flex;gap:8px;align-items:center;">
       <input type="text" id="kayitsizBarkod" placeholder="Barkod numarası" style="margin-top:0;">
-      <button class="btn-inline btn-primary" id="btnKayitsizBarkodKamera" onclick="kayitsizBarkodKameraBaslat()">📷 Barkod Tara</button>
+      <button class="btn-inline btn-primary" id="btnKayitsizBarkodKamera" onclick="kayitsizBarkodKameraBaslat()" style="margin-top:0;">📷 Barkod Tara</button>
     </div>
     <div id="kayitsizReader"></div>
 
     <label>Açıklama / Tahmini Ürün Adı</label>
     <input type="text" id="kayitsizNot" placeholder="Örn: Ülker Bisküvi 150g">
 
-    <!-- ÜRÜN RESMİ + KAMERA FONKSİYON TUŞU -->
     <label>Ürün Resmi</label>
     <div style="display:flex;gap:8px;align-items:center;">
       <input type="file" id="kayitsizFoto" accept="image/*" capture="environment" onchange="fotoSecildi(this)" style="display:none;">
@@ -311,7 +1745,7 @@ body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:r
     </div>
 
     <div id="fotoOnizlemeAlani" style="display:none;margin-top:10px;text-align:center;">
-      <img id="kayitsizFotoOnizleme" style="max-height:120px;border-radius:8px;border:1px solid #475569;box-shadow:0 4px 10px rgba(0,0,0,0.5);">
+      <img id="kayitsizFotoOnizleme" alt="Seçilen ürün fotoğrafı" style="max-height:130px;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;" onclick="resimOnizle(this.src)">
     </div>
 
     <button class="btn btn-success" onclick="kayitsizUrunGonder()">📤 Patron Paneline Gönder</button>
@@ -320,53 +1754,108 @@ body{margin:0!important;padding:18px clamp(12px,3vw,32px)!important;background:r
 </div>
 
 <script>
-function sifreModalAc(){
-  if(!auth.currentUser){alert('Önce hesabınıza giriş yapın.');return;}
-  document.getElementById('sifreDegisimMesaj').textContent='';
-  document.getElementById('mevcutSifre').value='';document.getElementById('yeniSifre').value='';document.getElementById('yeniSifreTekrar').value='';
-  document.getElementById('sifreModal').style.display='flex';document.getElementById('mevcutSifre').focus();
+function resimOnizle(src) {
+  if (!src) return;
+  document.getElementById('buyukResim').src = src;
+  document.getElementById('resimOnizlemeModal').style.display = 'flex';
 }
-function sifreModalKapat(){document.getElementById('sifreModal').style.display='none';}
-async function sifreDegistir(){
-  const user=auth.currentUser,mevcut=document.getElementById('mevcutSifre').value,yeni=document.getElementById('yeniSifre').value,tekrar=document.getElementById('yeniSifreTekrar').value,mesaj=document.getElementById('sifreDegisimMesaj');
-  if(!user||!user.email){mesaj.textContent='Oturum bilgisi bulunamadı. Tekrar giriş yapın.';return;}
-  if(!mevcut){mesaj.textContent='Mevcut şifrenizi girin.';return;}
-  if(yeni.length<8){mesaj.textContent='Yeni şifre en az 8 karakter olmalı.';return;}
-  if(yeni!==tekrar){mesaj.textContent='Yeni şifreler eşleşmiyor.';return;}
-  if(yeni===mevcut){mesaj.textContent='Yeni şifreniz mevcut şifreden farklı olmalı.';return;}
-  try{
-    mesaj.textContent='Şifre güvenli şekilde doğrulanıyor…';
-    const credential=firebase.auth.EmailAuthProvider.credential(user.email,mevcut);
+
+function sifreModalAc() {
+  if (!auth.currentUser) { alert('Önce hesabınıza giriş yapın.'); return; }
+  document.getElementById('sifreDegisimMesaj').textContent = '';
+  document.getElementById('mevcutSifre').value = '';
+  document.getElementById('yeniSifre').value = '';
+  document.getElementById('yeniSifreTekrar').value = '';
+  document.getElementById('sifreModal').style.display = 'flex';
+  document.getElementById('mevcutSifre').focus();
+}
+
+function sifreModalKapat() {
+  document.getElementById('sifreModal').style.display = 'none';
+}
+
+async function sifreDegistir() {
+  const user = auth.currentUser;
+  const mevcut = document.getElementById('mevcutSifre').value;
+  const yeni = document.getElementById('yeniSifre').value;
+  const tekrar = document.getElementById('yeniSifreTekrar').value;
+  const mesaj = document.getElementById('sifreDegisimMesaj');
+  if (!user || !user.email) { mesaj.textContent = 'Oturum bilgisi bulunamadı. Tekrar giriş yapın.'; return; }
+  if (!mevcut) { mesaj.textContent = 'Mevcut şifrenizi girin.'; return; }
+  if (yeni.length < 8) { mesaj.textContent = 'Yeni şifre en az 8 karakter olmalı.'; return; }
+  if (yeni !== tekrar) { mesaj.textContent = 'Yeni şifreler eşleşmiyor.'; return; }
+  if (yeni === mevcut) { mesaj.textContent = 'Yeni şifreniz mevcut şifreden farklı olmalı.'; return; }
+  try {
+    mesaj.textContent = 'Şifre güvenli şekilde doğrulanıyor…';
+    const credential = firebase.auth.EmailAuthProvider.credential(user.email, mevcut);
     await user.reauthenticateWithCredential(credential);
     await user.updatePassword(yeni);
-    mesaj.textContent='Şifreniz güncellendi.';
-    document.getElementById('mevcutSifre').value='';document.getElementById('yeniSifre').value='';document.getElementById('yeniSifreTekrar').value='';
-    setTimeout(sifreModalKapat,1200);
-  }catch(e){
-    const m={'auth/wrong-password':'Mevcut şifre hatalı.','auth/invalid-credential':'Mevcut şifre hatalı.','auth/weak-password':'Firebase şifreyi zayıf buldu; daha güçlü bir şifre deneyin.','auth/too-many-requests':'Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.','auth/network-request-failed':'İnternet bağlantısını kontrol edin.'};
-    mesaj.textContent=m[e.code]||('Şifre değiştirilemedi: '+(e.message||'Bilinmeyen hata'));
+    mesaj.textContent = 'Şifreniz güncellendi.';
+    document.getElementById('mevcutSifre').value = '';
+    document.getElementById('yeniSifre').value = '';
+    document.getElementById('yeniSifreTekrar').value = '';
+    setTimeout(sifreModalKapat, 1200);
+  } catch (e) {
+    const m = {
+      'auth/wrong-password': 'Mevcut şifre hatalı.',
+      'auth/invalid-credential': 'Mevcut şifre hatalı.',
+      'auth/weak-password': 'Firebase şifreyi zayıf buldu; daha güçlü bir şifre deneyin.',
+      'auth/too-many-requests': 'Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.',
+      'auth/network-request-failed': 'İnternet bağlantısını kontrol edin.'
+    };
+    mesaj.textContent = m[e.code] || ('Şifre değiştirilemedi: ' + (e.message || 'Bilinmeyen hata'));
   }
 }
 
-function portalYetkiAyarla(rol){document.getElementById('portalAdminTile').style.display=rol==='admin'?'block':'none';}
-// Bölüm menüsü: girişten sonra kullanıcı seçtiği işi ayrı ekranda açar.
-function portalAnaMenu(){
-  document.getElementById('portalMenu').style.display='block';
-  document.getElementById('elemanEkrani').style.display='none';
-  document.getElementById('adminPaneli').style.display='none';
-  window.scrollTo(0,0);
+function portalYetkiAyarla(rol) {
+  // Yönetim bölümü: yöneticiye tam, "ürün listesi düzenleme" yetkili personele yalnızca Ürün Listesi sekmesi açılır.
+  const isAdmin = rol === 'admin';
+  const acik = isAdmin || (typeof urunYetkisi === 'function' && urunYetkisi());
+  document.getElementById('portalAdminTile').style.display = acik ? 'block' : 'none';
+  const navYonetim = document.getElementById('navYonetim');
+  if (navYonetim) navYonetim.style.display = acik ? 'inline-flex' : 'none';
+  ['btnTabFaturalar', 'btnTabKayitsiz', 'btnTabKullanicilar', 'btnTabKarsilastir', 'btnTabCop', 'btnTabGecmis', 'btnTabBulut'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = isAdmin ? '' : 'none';
+  });
 }
-function portalBolumAc(bolum){
-  if(bolum==='yonetim' && (typeof aktifKullanici==='undefined' || aktifKullanici?.rol!=='admin')){alert('Bu bölüm yalnızca yöneticilere açıktır.');return;}
-  document.getElementById('portalMenu').style.display='none';
-  document.getElementById('elemanEkrani').style.display=bolum==='sayim'?'block':'none';
-  document.getElementById('adminPaneli').style.display=bolum==='yonetim'?'block':'none';
-  if(bolum==='yonetim' && typeof adminSekmeDegis==='function') adminSekmeDegis('faturalar');
-  window.scrollTo(0,0);
+
+function navAktifAyarla(id) {
+  ['navAnaMenu', 'navSayim', 'navKayitsiz', 'navYonetim'].forEach(btnId => {
+    const el = document.getElementById(btnId);
+    if (el) el.classList.toggle('orbit-nav-active', btnId === id);
+  });
+}
+
+function portalAnaMenu() {
+  if (typeof kameraKapat === 'function') kameraKapat();
+  document.getElementById('portalMenu').style.display = 'block';
+  document.getElementById('elemanEkrani').style.display = 'none';
+  document.getElementById('adminPaneli').style.display = 'none';
+  navAktifAyarla('navAnaMenu');
+  if (typeof portalOzetCiz === 'function') portalOzetCiz();
+  window.scrollTo(0, 0);
+}
+
+function portalBolumAc(bolum, altSekme) {
+  if (bolum === 'yonetim' && (typeof aktifKullanici === 'undefined' || !aktifKullanici || (aktifKullanici.rol !== 'admin' && !urunYetkisi()))) {
+    alert('Bu bölüm yalnızca yöneticilere açıktır.');
+    return;
+  }
+  if (bolum !== 'sayim' && typeof kameraKapat === 'function') kameraKapat();
+  document.getElementById('portalMenu').style.display = 'none';
+  document.getElementById('elemanEkrani').style.display = bolum === 'sayim' ? 'block' : 'none';
+  document.getElementById('adminPaneli').style.display = bolum === 'yonetim' ? 'block' : 'none';
+  navAktifAyarla(bolum === 'sayim' ? 'navSayim' : 'navYonetim');
+  if (bolum === 'yonetim' && typeof adminSekmeDegis === 'function') {
+    adminSekmeDegis(altSekme || 'faturalar');
+  }
+  if (bolum === 'sayim' && typeof sayimSekmeDegis === 'function') {
+    sayimSekmeDegis(altSekme || 'aktif');
+  }
+  window.scrollTo(0, 0);
 }
 </script>
-<script src="firebase-cloud.js"></script>
+<script src="firebase-cloud.js?v=20261219-5"></script>
 </body>
 </html>
-
-
