@@ -896,6 +896,7 @@ function urunDurumuGuncelle() {
   if (sonOkunanDurum && !sonOkunanDurum.bulundu) {
     html += '<br><span style="color:#b45309;">Okunan: ' + esc(sonOkunanDurum.ham) + ' (Listede bulunamadı)</span>';
   }
+  html += '<br><span style="color:#64748b;">Sürüm: ' + esc(SURUM || "?") + ' · Ürün haritası: ' + sayi + '</span>';
   el.innerHTML = html;
 }
 // 64 kovayı sunucudan indirip belleğe ve IndexedDB'ye yazar. { ok, sayi, hata } döndürür.
