@@ -1054,6 +1054,8 @@ td {
 .sube-filtre select { width: auto; margin: 0; padding: 6px 8px; font-size: 12px; }
 .izin-satir { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; }
 .izin-satir input { width: auto; margin: 0; }
+.manav-liste th, .manav-liste td { padding-left: 4px; padding-right: 4px; }
+.manav-liste td:first-child { min-width: 96px; }
 
 #adetModal,
 #resimOnizlemeModal,
@@ -1375,6 +1377,10 @@ td {
         <strong>📤 Ürün Bildir / Gönder</strong>
         <span>Listede olmayan ürünü barkod ve fotoğrafla doğrudan yönetime gönderin.</span>
       </button>
+      <button id="portalManavTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('yonetim','manav')">
+        <strong>🥬 Manav Mal Alım</strong>
+        <span>Halden dönünce şube seçip miktar, alış ve satış fiyatı girin.</span>
+      </button>
       <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')">
         <span id="tileKayitsizBadge" class="tile-badge">0 yeni bildirim</span>
         <strong>🛠️ Yönetim Bölümü</strong>
@@ -1692,6 +1698,17 @@ td {
       </div>
     </div>
 
+    <!-- MANAV -->
+    <div id="adminSekmeManav" class="card" style="display:none;">
+      <h3><span>🥬 Manav Ürünleri (<span id="manavSayac">0</span> ürün)</span></h3>
+      <label>Şube</label>
+      <select id="manavSube"></select>
+      <div class="not">Aldığınız ürünlerin miktarını, değişen fiyatları yazın. Boş fiyat kutusunda eski fiyat kalır (soluk rakam).</div>
+      <input type="text" id="manavAra" placeholder="Ürün ara..." oninput="manavAra()">
+      <div id="manavListe" class="manav-liste"></div>
+      <button class="btn btn-success" id="btnManavKaydet" onclick="manavKaydet()">💾 Manav Alımını Kaydet</button>
+    </div>
+
     <!-- UZAKTAN ERİŞİM / SENKRON AYARI -->
     <div id="adminSekmeBulut" class="card" style="display:none;">
       <h3>☁️ Firebase Canlı Eşitleme</h3>
@@ -1827,6 +1844,7 @@ function portalYetkiAyarla(rol) {
   document.getElementById('portalAdminTile').style.display = acik ? 'block' : 'none';
   const navYonetim = document.getElementById('navYonetim');
   if (navYonetim) navYonetim.style.display = acik ? 'inline-flex' : 'none';
+  document.getElementById('portalManavTile').style.display = isAdmin ? 'block' : 'none';
   ['btnTabFaturalar', 'btnTabKayitsiz', 'btnTabKullanicilar', 'btnTabKarsilastir', 'btnTabCop', 'btnTabGecmis', 'btnTabBulut'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = isAdmin ? '' : 'none';
@@ -1870,6 +1888,6 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="firebase-cloud.js?v=20261221-5"></script>
+<script src="firebase-cloud.js?v=20261221-6"></script>
 </body>
 </html>
