@@ -1511,8 +1511,29 @@ function surekliOdakDene(sel) {
       const v = document.querySelector(sel + " video");
       const t = v && v.srcObject && v.srcObject.getVideoTracks()[0];
       if (t) t.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+      // 2x düğmesi yalnızca kamera yakınlaştırmayı destekliyorsa çıkar; son seçim hatırlanır.
+      const z = sel === "#reader" && t && t.getCapabilities && t.getCapabilities().zoom;
+      if (z && z.max >= 2) {
+        $("btnZoom").style.display = "block";
+        zoomUygula(Depo.oku("zumrut_zoom", false));
+      }
     } catch (e) {}
   }, 800);
+}
+
+// Yakından netlenemeyen kameralarda telefonu uzakta tutup barkodu büyük görmek için.
+async function zoomUygula(acik) {
+  try {
+    const t = document.querySelector("#reader video").srcObject.getVideoTracks()[0];
+    await t.applyConstraints({ advanced: [{ zoom: acik ? 2 : Math.max(1, t.getCapabilities().zoom.min) }] });
+    $("btnZoom").dataset.acik = acik ? "1" : "";
+    $("btnZoom").innerText = acik ? "🔍 2x: Açık" : "🔍 2x Yakınlaştır";
+  } catch (e) {}
+}
+function zoomDegistir() {
+  const acik = !$("btnZoom").dataset.acik;
+  Depo.yaz("zumrut_zoom", acik);
+  zoomUygula(acik);
 }
 
 function barkodOnizlemeGuncelle() {
@@ -1725,6 +1746,7 @@ async function kameraKapat() {
     $("btnKamera").className = "btn btn-primary";
   }
   if ($("btnFener")) $("btnFener").style.display = "none";
+  if ($("btnZoom")) $("btnZoom").style.display = "none";
 }
 
 async function fenerDegistir() {
