@@ -1236,7 +1236,7 @@ function stokSatirlariniCoz(satirlar) {
     const bul = f => h.findIndex((x, n) => n !== b && !x.includes("tarih") && f(x));
     const ad = bul(x => /(urun|stok|mal).*(ad|isim)|^adi?$|aciklama/.test(x));
     bas = i;
-    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x) && !x.includes("kdv")), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x) && !x.includes("kdv")), k: bul(x => /^kdv(\s*oran.*)?$|^(alis|satis)\s*kdv/.test(x)), g: bul(x => /grup/.test(x)) };
+    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x) && !x.includes("kdv")), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x) && !x.includes("kdv")), k: bul(x => /^kdv(\s*oran.*)?$|^(alis|satis)\s*kdv/.test(x)), g: bul(x => /grup.*1$|^grup( adi)?$/.test(x)) };
   }
   const urunListesi = {}, fiyatlar = {};
   let atlanan = 0;
@@ -1284,28 +1284,94 @@ async function faturaFiyatlari() {
 }
 
 /* MANAV: halden dönünce fiyat girme ekranı (yalnızca yönetici). Ürünler, stok dosyasında grup adı MANAV olanlardır. */
+let manavFiyat = {}, manavGirilen = {};   // seçilen ürünler: { barkod: { q, a, s } } (yazılan metin) — bölüme her girişte boş başlar
 async function manavCiz() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
-  const liste = $("manavListe");
-  liste.innerHTML = '<div class="not">Yükleniyor…</div>';
-  let fiyat;
-  try { fiyat = await fiyatlariOku(); }
-  catch (e) { liste.innerHTML = '<div class="not">Fiyatlar okunamadı: ' + esc(hataMetni(e)) + '</div>'; return; }
-  const manav = Object.keys(fiyat).filter(b => fiyat[b].m === 1 && urunler[b] !== undefined)
-    .sort((x, y) => urunler[x].localeCompare(urunler[y], "tr"));
-  $("manavSayac").innerText = manav.length;
-  const kutu = (b, alan, eski, ad) => '<input type="text" inputmode="decimal" style="width:64px;padding-left:6px;padding-right:2px;" data-b="' + esc(b) + '" data-alan="' + alan +
-    '" aria-label="' + esc(ad) + '" placeholder="' + (eski === undefined ? "—" : String(eski).replace(".", ",")) + '">';
+  const not = $("manavNot");
+  not.textContent = "Yükleniyor…";
+  try { manavFiyat = await fiyatlariOku(); }
+  catch (e) { not.textContent = "Fiyatlar okunamadı: " + hataMetni(e); return; }
+  manavGirilen = {};
+  $("manavAra").value = "";
   $("manavSube").innerHTML = '<option value="">Şube seçin</option>' + SUBE_IDLERI.map(id => '<option value="' + id + '">' + esc(subeler[id]) + '</option>').join("");
-  liste.innerHTML = manav.length
-    ? '<div class="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>Alış</th><th>Satış</th></tr></thead><tbody>' + manav.map(b =>
-        '<tr><td>' + esc(urunler[b]) + '</td><td>' + kutu(b, "q", "KG", urunler[b] + " miktar") + '</td><td>' + kutu(b, "a", fiyat[b].a, urunler[b] + " alış") + '</td><td>' + kutu(b, "s", fiyat[b].s, urunler[b] + " satış") + '</td></tr>').join("") + '</tbody></table></div>'
-    : '<div class="not">Manav ürünü yok. Ürün Listesi bölümünden stok dosyasını bir kez yükleyin (grup adı MANAV olanlar burada görünür).</div>';
-  manavAra();
+  const sayi = manavUrunleri().length;
+  $("manavSayac").innerText = sayi;
+  not.textContent = sayi ? "" : "Manav ürünü yok: stok dosyasını Yönetim → Ürün Listesi → Excel'den Toplu Ekle ile bir kez daha yükleyin.";
+  manavGruplariCiz();
+  manavAdim(false);
 }
-function manavAra() {
-  const q = $("manavAra").value.trim().toLocaleLowerCase("tr-TR");
-  document.querySelectorAll("#manavListe tbody tr").forEach(tr => { tr.style.display = kucukHarf(tr.cells[0].textContent).includes(q) ? "" : "none"; });
+function manavUrunleri() {
+  return Object.keys(manavFiyat).filter(b => manavFiyat[b].m === 1 && urunler[b] !== undefined)
+    .sort((x, y) => urunler[x].localeCompare(urunler[y], "tr"));
+}
+// Grup, ürün adındaki anahtar kelimeden bulunur; eşleşmeyen "Diğer"e düşer.
+const MANAV_GRUPLARI = [
+  ["🍅 Domates", /domate/], ["🌶️ Biber", /biber/], ["🥔 Patates", /patates/], ["🧅 Soğan & sarımsak", /sogan|sarimsak/],
+  ["🥒 Salatalık, patlıcan, kabak", /salatalik|patlican|kabak/], ["🥬 Yeşillik & sebze", /marul|maydano|maydono|ispanak|lahana|pirasa|brokoli|karnibahar|havuc|turp|pancar|fasulye|mantar/],
+  ["🍎 Elma & armut", /elma|armut|ayva/], ["🍋 Limon, portakal, mandalina", /limon|portakal|mandalina|greyfurt/], ["🍇 Üzüm", /uzum/],
+  ["🍉 Karpuz & kavun", /karpuz|kavun/], ["🍑 Yaz meyveleri", /kiraz|erik|kayisi|seftali|nektarin|cilek/], ["🍌 Muz & diğer meyve", /muz|kivi|incir|hurma|nar |ananas|avakado|ejder/]
+];
+function manavSade(v) { return baslikSade(v).replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ö/g, "o"); }
+function manavGrubu(ad) {
+  const n = manavSade(ad) + " ", g = MANAV_GRUPLARI.find(x => x[1].test(n));
+  return g ? g[0] : "🛒 Diğer";
+}
+function manavGruplariCiz() {
+  const gruplar = {};
+  manavUrunleri().forEach(b => { const g = manavGrubu(urunler[b]); (gruplar[g] = gruplar[g] || []).push(b); });
+  const sira = MANAV_GRUPLARI.map(x => x[0]).concat("🛒 Diğer").filter(g => gruplar[g]);
+  $("manavGruplar").innerHTML = sira.map(g =>
+    '<details class="manav-grup"><summary>' + g + ' <span></span></summary>' +
+    '<label class="manav-satir tumu"><input type="checkbox" onchange="manavGrupSec(this)"> Grubun tümünü seç</label>' +
+    gruplar[g].map(b => '<label class="manav-satir urun"><input type="checkbox" data-b="' + esc(b) + '"' + (manavGirilen[b] ? " checked" : "") + ' onchange="manavSec(this.dataset.b, this.checked)"> ' + esc(urunler[b]) + '</label>').join("") +
+    '</details>').join("");
+  manavSayilar();
+  manavAraCiz();
+}
+function manavAraCiz() {
+  const q = manavSade($("manavAra").value);
+  document.querySelectorAll("#manavGruplar .manav-grup").forEach(d => {
+    let uyan = 0;
+    d.querySelectorAll(".urun").forEach(l => { const gor = manavSade(l.textContent).includes(q); l.style.display = gor ? "" : "none"; if (gor) uyan++; });
+    d.style.display = uyan ? "" : "none";
+    d.querySelector(".tumu").style.display = q ? "none" : "";
+    if (q) d.open = true;
+  });
+}
+function manavSec(b, secili) {
+  if (secili) manavGirilen[b] = manavGirilen[b] || {}; else delete manavGirilen[b];
+  manavSayilar();
+}
+function manavGrupSec(kutu) {
+  const secili = kutu.checked;   // manavSayilar kutuyu yeniden hesapladiğı için önce alınır
+  kutu.closest("details").querySelectorAll(".urun input").forEach(i => { i.checked = secili; manavSec(i.dataset.b, secili); });
+}
+function manavSayilar() {
+  document.querySelectorAll("#manavGruplar .manav-grup").forEach(d => {
+    const tum = d.querySelectorAll(".urun input").length, sec = d.querySelectorAll(".urun input:checked").length;
+    d.querySelector("summary span").textContent = "(" + (sec ? sec + " / " : "") + tum + ")";
+    d.querySelector(".tumu input").checked = sec === tum;
+  });
+  const n = Object.keys(manavGirilen).length;
+  $("btnManavFiyat").textContent = "➡️ Fiyat gir (" + n + " ürün seçili)";
+  $("btnManavFiyat").disabled = !n;
+}
+// 1. adım: ürün seçimi. 2. adım: yalnızca seçilenlere fiyat.
+function manavAdim(fiyat) {
+  $("manavSecim").style.display = fiyat ? "none" : "";
+  $("manavFiyatlar").style.display = fiyat ? "" : "none";
+  if (!fiyat) return;
+  const kutu = (b, alan, etiket, soluk) => '<div><label>' + etiket + '</label><input type="text" inputmode="decimal" data-b="' + esc(b) + '" data-alan="' + alan +
+    '" value="' + esc(manavGirilen[b][alan] || "") + '" placeholder="' + (soluk === undefined ? "—" : String(soluk).replace(".", ",")) + '" oninput="manavYaz(this)"></div>';
+  $("manavListe").innerHTML = manavUrunleri().filter(b => manavGirilen[b]).map(b => {
+    const f = manavFiyat[b];
+    return '<div class="manav-urun"><b>' + esc(urunler[b]) + '</b><div class="manav-kutular">' +
+      kutu(b, "a", "Alış", f.a) + kutu(b, "s", "Satış", f.s) + kutu(b, "q", "KG/adet") + '</div></div>';
+  }).join("");
+  $("manavFiyatlar").scrollIntoView();
+}
+function manavYaz(i) {
+  manavGirilen[i.dataset.b][i.dataset.alan] = i.value;
 }
 // Girilen fiyatlar listeye yazılır; miktar girilen satırlar seçilen şubeye "Manav" faturası olarak kaydedilir.
 async function manavKaydet() {
@@ -1314,11 +1380,15 @@ async function manavKaydet() {
   for (const i of document.querySelectorAll("#manavListe input")) {
     if (!i.value.trim()) continue;            // boş kutu: eski fiyat kalır
     const n = fiyatCoz(i.value), b = i.dataset.b, alan = i.dataset.alan;
-    if (!n) { alert("Geçersiz sayı: " + i.getAttribute("aria-label") + " = " + i.value); i.focus(); return; }
+    if (!n) { alert("Geçersiz sayı: " + urunler[b] + " = " + i.value); i.focus(); return; }
     if (alan === "q") miktar[b] = n; else (fiyatlar[b] = fiyatlar[b] || {})[alan] = n;
   }
-  const kalemSayisi = Object.keys(miktar).length, fiyatSayisi = Object.keys(fiyatlar).length;
-  if (!kalemSayisi && !fiyatSayisi) { alert("Miktar ya da fiyat girilmedi."); return; }
+  // Satış fiyatı gerçekten değişen ürün etiketlenir; miktar yazılmasa da faturaya 0 miktarla girer.
+  for (const b in fiyatlar) if (fiyatlar[b].s && fiyatlar[b].s !== (manavFiyat[b] || {}).s) fiyatlar[b].e = tarihYmd(new Date());
+  const degisen = Object.keys(fiyatlar).filter(b => fiyatlar[b].e);
+  const kalemler = Array.from(new Set(Object.keys(miktar).concat(degisen)));
+  const kalemSayisi = kalemler.length, fiyatSayisi = Object.keys(fiyatlar).length;
+  if (!kalemSayisi && !fiyatSayisi) { alert("Fiyat ya da miktar girilmedi."); return; }
   const sube = $("manavSube").value;
   if (kalemSayisi && !SUBE_IDLERI.includes(sube)) { alert("Önce şube seçin."); $("manavSube").focus(); return; }
   const now = new Date(), baslik = "Manav " + now.toLocaleDateString("tr-TR") + " " + now.toLocaleTimeString("tr-TR").slice(0, 5);
@@ -1333,7 +1403,7 @@ async function manavKaydet() {
       await db.collection("invoices").add({
         baslik, tur: "manav", ownerUid: aktifKullanici.id, personel: aktifKullanici.ad, subeId: sube,
         tarih: now.toLocaleDateString("tr-TR") + " " + saat,
-        kalemler: Object.keys(miktar).map((b, i) => ({ sira: i + 1, barkod: b, adet: miktar[b], saat, urun: urunler[b] })),
+        kalemler: kalemler.map((b, i) => ({ sira: i + 1, barkod: b, adet: miktar[b] || 0, saat, urun: urunler[b], etiket: degisen.includes(b) })),
         createdAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
     }
@@ -1341,9 +1411,12 @@ async function manavKaydet() {
   finally { dugme.disabled = false; }
   islemKaydet("manav_alim", (kalemSayisi ? baslik + " — " + kalemSayisi + " ürün; " : "") + fiyatSayisi + " fiyat güncellendi", "", kalemSayisi ? sube : undefined);
   alert("✅ Kaydedildi." + (kalemSayisi ? "\n'" + baslik + "' faturasını Yönetim → Faturalar'dan Excel indirebilirsiniz." : ""));
-  $("manavSube").value = "";
   manavCiz();
 }
+
+// Etiket programı için: satış fiyatı değişen ürün, indirilen Excel'de "Grup Adı -2" = ETİKET ile gelir.
+const ETIKET_ISARETI = "ETİKET";
+function etiketMi(f) { return !!f && f.e === tarihYmd(new Date()); }   // stok listesinde: fiyatı bugün değişen
 
 async function stokListesiIndir() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
@@ -1355,9 +1428,9 @@ async function stokListesiIndir() {
   } catch (e) { alert("Fiyatlar okunamadı: " + hataMetni(e)); return; }
   const satirlar = Object.keys(urunler).map(b => {
     const f = fiyat[b] || {};
-    return [b.startsWith("BZ-") ? "" : b, urunler[b], f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, f.k === undefined ? "" : f.k, f.k === undefined ? "" : f.k];
+    return [b.startsWith("BZ-") ? "" : b, urunler[b], f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, f.k === undefined ? "" : f.k, f.k === undefined ? "" : f.k, etiketMi(f) ? ETIKET_ISARETI : ""];
   });
-  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv"]].concat(satirlar));
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2"]].concat(satirlar));
   ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
@@ -2466,7 +2539,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube"];
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2"];
 
 function satirlariHazirla(f, fiyatlar) {
   return (f.kalemler || []).map(k => {
@@ -2484,7 +2557,8 @@ function satirlariHazirla(f, fiyatlar) {
     f.personel,
     f.baslik,
     f.tarih,
-    subeAdi(faturaSubeId(f))
+    subeAdi(faturaSubeId(f)),
+    k.etiket ? ETIKET_ISARETI : ""
     ];
   });
 }
