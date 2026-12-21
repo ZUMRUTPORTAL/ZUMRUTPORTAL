@@ -1059,6 +1059,7 @@ td {
 #resimOnizlemeModal,
 #kayitsizModal,
 #yetkiModal,
+#subeSorModal,
 #sifreModal {
   position: fixed;
   inset: 0;
@@ -1627,7 +1628,8 @@ td {
         <button class="btn btn-purple" onclick="document.getElementById('urunDosya').click()">📊 Excel'den Toplu Ekle</button>
         <button class="btn btn-gray" id="btnUrunYenidenIndir" onclick="urunListesiniYenidenIndir()">🔄 Ürün Listesini Yeniden İndir (Önbelleği Temizle)</button>
       </div>
-      <div class="not">Excel / CSV: 1. sütun barkod, 2. sütun ürün adı. Mevcut ürünler silinmez; aynı barkod varsa adı güncellenir.</div>
+      <button class="btn btn-info" id="btnStokIndir" onclick="stokListesiIndir()">📥 Stok Listesini Fiyatlı İndir (Excel)</button>
+      <div class="not">Excel / CSV: Barkod, Ürün Adı, Alış Fiyatı, Satış Fiyatı. "Barkod" başlığı varsa sütun sırası serbesttir; başlık yoksa bu sırayla okunur. Mevcut ürünler silinmez; aynı barkod varsa adı ve fiyatı güncellenir.</div>
       <input type="file" id="urunDosya" accept=".csv,.txt,.xlsx,.xls" style="display:none" onchange="urunDosyaYukle(this)">
 
       <label>Ürün ara / sil</label>
@@ -1705,13 +1707,22 @@ td {
     <label>Şube</label>
     <select id="yetkiSube"></select>
     <label style="margin-top:12px;">Yetkiler</label>
-    <label class="izin-satir"><input type="checkbox" id="izin_raporGor"> Excel / PDF rapor alma</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_raporGor"> PDF rapor alma</label>
     <label class="izin-satir"><input type="checkbox" id="izin_faturaDuzenle"> Geçmiş faturayı düzenleme</label>
     <label class="izin-satir"><input type="checkbox" id="izin_faturaSil"> Fatura silme (çöp kutusuna)</label>
     <label class="izin-satir"><input type="checkbox" id="izin_urunDuzenle"> Ürün listesi düzenleme</label>
     <div id="yetkiNot" class="not"></div>
     <button class="btn btn-primary" onclick="personelYetkiKaydet()">💾 Kaydet</button>
     <button class="btn btn-gray" onclick="personelYetkiKapat()">Vazgeç</button>
+  </div>
+</div>
+
+<div id="subeSorModal" role="dialog" aria-modal="true">
+  <div class="modal-kutu" style="max-width:440px;">
+    <h2>🏬 Hangi şube için mal alımı?</h2>
+    <div id="subeSorNot" class="not"></div>
+    <div id="subeSorDugmeler"></div>
+    <button class="btn btn-gray" onclick="subeSorKapat(); portalAnaMenu()">Vazgeç</button>
   </div>
 </div>
 
@@ -1853,10 +1864,11 @@ function portalBolumAc(bolum, altSekme) {
   }
   if (bolum === 'sayim' && typeof sayimSekmeDegis === 'function') {
     sayimSekmeDegis(altSekme || 'aktif');
+    if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') subeSor();
   }
   window.scrollTo(0, 0);
 }
 </script>
-<script src="firebase-cloud.js?v=20261219-7"></script>
+<script src="firebase-cloud.js?v=20261221-1"></script>
 </body>
 </html>

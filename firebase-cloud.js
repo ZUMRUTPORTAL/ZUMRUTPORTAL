@@ -60,7 +60,7 @@ let subeler = { osmangazi: "Osmangazi", hatip: "Hatıp" };   // meta/subeler bel
 let subeFiltre = "";                                          // yalnızca "Tüm Şubeler" yetkilisi için: "" = tümü
 const VARSAYILAN_IZIN = { raporGor: true, faturaDuzenle: true, faturaSil: false, urunDuzenle: false };
 const IZIN_ETIKETLERI = {
-  raporGor: "Excel / PDF rapor alma",
+  raporGor: "PDF rapor alma",
   faturaDuzenle: "Geçmiş faturayı düzenleme",
   faturaSil: "Fatura silme (çöp kutusuna)",
   urunDuzenle: "Ürün listesi düzenleme"
@@ -102,6 +102,24 @@ function aktifSayimSubesi() {
   const s = $("sayimSube") && $("sayimSube").value;
   return SUBE_IDLERI.includes(s) ? s : (Depo.oku("zumrut_sayim_sube", "osmangazi"));
 }
+// "Tüm Şubeler" yetkilisine Mal Alım'a her girişte şube sorulur (şubeye bağlı kullanıcının şubesi sabittir).
+// Kayıtlı fatura düzenlenirken sorulmaz: faturanın kendi şubesi korunur.
+function subeSor() {
+  if (!tumSube() || duzenlenenFaturaId) return;
+  $("subeSorDugmeler").innerHTML = SUBE_IDLERI.map(id =>
+    '<button type="button" class="btn btn-primary" onclick="subeSecildi(\'' + id + '\')">' + esc(subeler[id]) + '</button>').join("");
+  $("subeSorNot").innerText = aktifKalemler.length ? "Listedeki " + aktifKalemler.length + " kalem seçtiğiniz şubeye kaydedilecek." : "";
+  $("subeSorModal").style.display = "flex";
+}
+function subeSorKapat() { $("subeSorModal").style.display = "none"; }
+function subeSecildi(id) {
+  $("sayimSube").value = id;
+  Depo.yaz("zumrut_sayim_sube", id);
+  taslakKaydet();
+  subeSorKapat();
+  uyari("🏬 " + subeAdi(id) + " şubesi seçildi");
+}
+
 function faturaSorgusu() {
   // Personel yalnızca kendi kayıtlarını okur (tek koşul, indeks gerekmez; eski şubesiz faturalar da gelir).
   // Şubeye bağlı yönetici yalnızca kendi şubesini, "Tüm Şubeler" yöneticisi hepsini okur.
@@ -1183,18 +1201,90 @@ async function urunleriKaydet() {
   }
 }
 
-// Excel/CSV sat\u0131rlar\u0131n\u0131 "barkod;\u00FCr\u00FCn ad\u0131" metnine \u00E7evirir: 1. s\u00FCtun barkod, 2. s\u00FCtun \u00FCr\u00FCn ad\u0131.
-// Ba\u015Fl\u0131k sat\u0131r\u0131 (ilk s\u00FCtunu rakam olmayan ilk sat\u0131r) otomatik atlan\u0131r.
-function urunSatirlariniMetneCevir(satirlar) {
-  const cikti = [];
-  satirlar.forEach((s, idx) => {
-    const b = String(s[0] == null ? "" : s[0]).trim();
-    const a = String(s[1] == null ? "" : s[1]).trim();
-    if (!b || !a) return;
-    if (idx === 0 && !/^\d+$/.test(b.replace(/\s/g, ""))) return;
-    cikti.push(b.replace(/\s/g, "") + ";" + a);
+// Excel/CSV stok listesini okur. İlk 10 satırda "Barkod" başlığı varsa sütunlar başlıktan bulunur (sıra serbest);
+// yoksa 1. barkod, 2. ürün adı, 3. alış fiyatı, 4. satış fiyatı kabul edilir.
+function baslikSade(v) {
+  return String(v == null ? "" : v).toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/ş/g, "s").replace(/ü/g, "u").trim();
+}
+// "1.234,50", "12,50 TL", "12.50" ve sayı hücreleri → sayı; boş ya da okunamayan → null.
+function fiyatCoz(v) {
+  if (typeof v === "number") return isFinite(v) && v >= 0 ? v : null;
+  let t = String(v == null ? "" : v).replace(/[^\d.,-]/g, "");
+  if (!t) return null;
+  if (t.includes(",") && t.lastIndexOf(",") > t.lastIndexOf(".")) t = t.replace(/\./g, "").replace(",", ".");
+  else t = t.replace(/,/g, "");
+  const n = Number(t);
+  return isFinite(n) && n >= 0 ? n : null;
+}
+function stokSatirlariniCoz(satirlar) {
+  let k = { b: 0, ad: 1, a: 2, s: 3 }, bas = -1;
+  for (let i = 0; i < Math.min(satirlar.length, 10) && bas < 0; i++) {
+    const h = Array.from(satirlar[i] || [], baslikSade);
+    const b = h.findIndex(x => x.includes("barkod"));
+    if (b < 0) continue;
+    const bul = f => h.findIndex((x, n) => n !== b && !x.includes("tarih") && f(x));
+    const ad = bul(x => /(urun|stok|mal).*(ad|isim)|^adi?$|aciklama/.test(x));
+    bas = i;
+    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => x.includes("alis")), s: bul(x => x.includes("satis")) };
+  }
+  const urunListesi = {}, fiyatlar = {};
+  let atlanan = 0;
+  satirlar.forEach((s, i) => {
+    if (i <= bas) return;
+    const barkod = String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "");
+    const ad = String(s[k.ad] == null ? "" : s[k.ad]).trim();
+    if (!barkod || !ad) return;
+    if (i === 0 && !/^\d+$/.test(barkod)) return;       // tanınmayan başlık satırı
+    if (!gecerliBarkod(barkod)) { atlanan++; return; }
+    urunListesi[barkod] = ad;
+    const f = {}, alis = k.a >= 0 ? fiyatCoz(s[k.a]) : null, satis = k.s >= 0 ? fiyatCoz(s[k.s]) : null;
+    if (alis !== null) f.a = alis;
+    if (satis !== null) f.s = satis;
+    if (alis !== null || satis !== null) fiyatlar[barkod] = f;
   });
-  return cikti.join("\n");
+  return { urunler: urunListesi, fiyatlar, atlanan };
+}
+
+// Fiyatlar ürün listesinden ayrı tutulur: fiyatKovalari koleksiyonunu yalnızca yönetici okuyup yazabilir (firestore.rules).
+// Dosyada olmayan ürünün ya da boş hücrenin eski fiyatı korunur.
+async function fiyatlariKaydet(fiyatlar) {
+  const kovalar = urunleriKovala(fiyatlar);
+  const batch = db.batch();
+  Object.keys(kovalar).forEach(id => {
+    batch.set(db.collection("fiyatKovalari").doc(id), { fiyat: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  });
+  await batch.commit();
+}
+
+// İndirme anındaki güncel fiyatlar (yalnızca yönetici okuyabilir).
+async function fiyatlariOku() {
+  const fiyat = {};
+  (await db.collection("fiyatKovalari").get()).forEach(d => Object.assign(fiyat, d.data().fiyat));
+  return fiyat;
+}
+// Fatura dışa aktarımında fiyatlar okunamazsa dosya yine iner, fiyat sütunları boş kalır ve neden söylenir.
+async function faturaFiyatlari() {
+  try { return await fiyatlariOku(); }
+  catch (e) { alert("Fiyatlar okunamadı, dosya fiyatsız indirilecek: " + hataMetni(e)); return {}; }
+}
+
+async function stokListesiIndir() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
+  if (!Object.keys(urunler).length) { alert("Ürün listesi henüz yüklenmedi."); return; }
+  let fiyat;
+  try {
+    fiyat = await fiyatlariOku();
+  } catch (e) { alert("Fiyatlar okunamadı: " + hataMetni(e)); return; }
+  const satirlar = Object.keys(urunler).map(b => {
+    const f = fiyat[b] || {};
+    return [b, urunler[b], f.a === undefined ? "" : f.a, f.s === undefined ? "" : f.s];
+  });
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "Alış Fiyatı", "Satış Fiyatı"]].concat(satirlar));
+  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 14 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
+  XLSX.writeFile(wb, "Stok_Listesi_" + tarihYmd(new Date()) + ".xlsx");
 }
 
 function urunDosyaYukle(i) {
@@ -1206,32 +1296,34 @@ function urunDosyaYukle(i) {
   r.onerror = () => { alert("Dosya okunamadı."); i.value = ""; };
   r.onload = async () => {
     try {
-      let metin;
-      if (excelMi) {
-        if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin veya CSV yükleyin."); return; }
-        const wb = XLSX.read(r.result, { type: "array" });
-        // raw:true → sayı olarak kayıtlı uzun barkodlar hücrenin görünen "8.69E+12" biçimine değil, gerçek değerine (8690000000011) çevrilir
-        const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
-        metin = urunSatirlariniMetneCevir(satirlar);
-      } else {
-        metin = String(r.result || "").replace(/^﻿/, "");
-      }
-      const okunan = urunMetniniCoz(metin), yeni = {};
-      let atlanan = 0;
-      Object.keys(okunan).forEach(b => { if (gecerliBarkod(b)) yeni[b] = okunan[b]; else atlanan++; });
-      const toplam = Object.keys(yeni).length;
-      if (!toplam) { alert("Dosyada barkod (1. sütun) ve ürün adı (2. sütun) bulunamadı."); return; }
+      if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin."); return; }
+      // raw:true → uzun barkodlar "8.69E+12" değil gerçek değeriyle, CSV'deki "12,50" ise metin olarak okunur
+      const wb = excelMi ? XLSX.read(r.result, { type: "array" }) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
+      const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+      const okunan = stokSatirlariniCoz(satirlar), yeni = okunan.urunler, atlanan = okunan.atlanan;
+      const toplam = Object.keys(yeni).length, fiyatli = Object.keys(okunan.fiyatlar).length;
+      const admin = aktifKullanici.rol === "admin";
+      if (!toplam) { alert("Dosyada barkod ve ürün adı bulunamadı."); return; }
       const guncel = Object.keys(yeni).filter(b => urunler[b] !== undefined && urunler[b] !== yeni[b]).length;
       const yeniSayi = Object.keys(yeni).filter(b => urunler[b] === undefined).length;
-      if (!confirm(toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek" + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
+      if (!confirm(toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
       await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi): " + f.name);
+      let fiyatSonuc = "";
+      if (fiyatli && admin) {
+        try {
+          await fiyatlariKaydet(okunan.fiyatlar);
+          fiyatSonuc = " (" + fiyatli + " fiyat)";
+        } catch (e) {
+          alert("Ürünler yüklendi ama fiyatlar kaydedilemedi: " + hataMetni(e) + "\nFirebase Console'da güncel firestore.rules yayınlanmış olmalı.");
+        }
+      }
       // Liste yüklendiyse, listedeki ürünler okutulunca otomatik eklensin
       if (!hizliTarama) {
         hizliTarama = true;
         Depo.yaz("zumrut_hizli_tarama", true);
         if ($("hizliTaramaModu")) $("hizliTaramaModu").checked = true;
       }
-      uyari("💾 " + toplam + " ürün eklendi/güncellendi.\n⚡ Hızlı tarama açıldı");
+      uyari("💾 " + toplam + " ürün eklendi/güncellendi" + fiyatSonuc + ".\n⚡ Hızlı tarama açıldı");
     } catch (e) {
       alert("Dosya işlenemedi: " + hataMetni(e));
     } finally {
@@ -2272,42 +2364,47 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube"];
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "Alış Fiyatı", "Satış Fiyatı", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube"];
 
-function satirlariHazirla(f) {
-  return (f.kalemler || []).map(k => [
+function satirlariHazirla(f, fiyatlar) {
+  return (f.kalemler || []).map(k => {
+    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {};
+    return [
     k.sira,
     k.barkod,
     k.urun || urunAdi(k.barkod),
     k.adet,
+    fy.a === undefined ? "" : fy.a,
+    fy.s === undefined ? "" : fy.s,
     k.saat,
     f.personel,
     f.baslik,
     f.tarih,
     subeAdi(faturaSubeId(f))
-  ]);
+    ];
+  });
 }
 
-function excelIndir(ozelId) {
-  if (!izinVar("raporGor")) { alert("Rapor alma yetkiniz yok."); return; }
+async function excelIndir(ozelId) {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("Excel indirme yalnızca yöneticiye açıktır."); return; }
   const id = ozelId || $("faturaSecici").value;
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
-  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f)));
-  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
+  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari())));
+  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Fatura");
   XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
 }
 
-function csvIndir(ozelId) {
-  if (!izinVar("raporGor")) { alert("Rapor alma yetkiniz yok."); return; }
+async function csvIndir(ozelId) {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("Excel indirme yalnızca yöneticiye açıktır."); return; }
   const id = ozelId || $("faturaSecici").value;
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f).map(a => a.map(q).join(";")).join("\n") + "\n";
+  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f, await faturaFiyatlari()).map(a => a.map(q).join(";")).join("\n") + "\n";
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   link.download = (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".csv";
@@ -2315,7 +2412,7 @@ function csvIndir(ozelId) {
   URL.revokeObjectURL(link.href);
 }
 
-function topluExcelIndir() {
+async function topluExcelIndir() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
   const rows = filtrelenmisFaturalar().map(x => x[1]);
   if (!rows.length) { alert("Dışa aktarılacak fatura bulunamadı."); return; }
@@ -2329,8 +2426,9 @@ function topluExcelIndir() {
   });
 
   const tumKalemSatirlar = [];
+  const fiyatlar = await faturaFiyatlari();
   rows.forEach(f => {
-    satirlariHazirla(f).forEach(s => tumKalemSatirlar.push(s));
+    satirlariHazirla(f, fiyatlar).forEach(s => tumKalemSatirlar.push(s));
   });
 
   const wb = XLSX.utils.book_new();
@@ -2339,7 +2437,7 @@ function topluExcelIndir() {
   XLSX.utils.book_append_sheet(wb, wsOzet, "Fatura Özeti");
 
   const wsKalem = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(tumKalemSatirlar));
-  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
+  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, wsKalem, "Tüm Kalemler");
 
   const dosyaAdi = "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xlsx";
@@ -2401,9 +2499,10 @@ function arayuzuSubeVeYetkiyeGoreKur() {
   const goster = (id, acik) => { if ($(id)) $(id).style.display = acik ? "" : "none"; };
   goster("btnGecmisDuzenle", izinVar("faturaDuzenle"));
   goster("btnGecmisSil", izinVar("faturaSil"));
-  goster("btnGecmisExcel", izinVar("raporGor"));
+  goster("btnGecmisExcel", admin);
   goster("btnGecmisPdf", izinVar("raporGor"));
   goster("urunGelismis", admin);
+  goster("btnStokIndir", admin);
   goster("btnTabUrunler", admin || urunYetkisi());
 }
 
