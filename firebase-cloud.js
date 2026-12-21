@@ -1162,7 +1162,7 @@ function urunListesiCiz() {
   const q = ($("urunAra").value || "").trim().toLocaleLowerCase("tr-TR");
   const hepsi = Object.entries(urunler).filter(([b, a]) => !q || b.includes(q) || kucukHarf(a).includes(q));
   const goster = hepsi.slice(0, 50);
-  tb.innerHTML = goster.map(([b, a]) => '<tr><td>' + esc(b) + '</td><td>' + esc(a) + '</td><td><div class="action-group" style="margin-top:0;"><button class="btn-del" style="background:#1d6fd6" data-b="' + esc(b) + '" onclick="urunDuzenle(this.dataset.b)">✏️ Düzenle</button><button class="btn-del" data-b="' + esc(b) + '" onclick="urunSil(this.dataset.b)">Sil</button></div></td></tr>').join("");
+  tb.innerHTML = goster.map(([b, a]) => '<tr><td>' + esc(barkodGoster(b)) + '</td><td>' + esc(a) + '</td><td><div class="action-group" style="margin-top:0;"><button class="btn-del" style="background:#1d6fd6" data-b="' + esc(b) + '" onclick="urunDuzenle(this.dataset.b)">✏️ Düzenle</button><button class="btn-del" data-b="' + esc(b) + '" onclick="urunSil(this.dataset.b)">Sil</button></div></td></tr>').join("");
   $("urunTabloNot").innerText = hepsi.length ? (hepsi.length > 50 ? "İlk 50 / " + hepsi.length + " ürün gösteriliyor. Aramayı daraltın." : hepsi.length + " ürün") : (q ? "Aramaya uyan ürün yok." : "Henüz ürün eklenmedi.");
 }
 
@@ -1216,6 +1216,12 @@ function fiyatCoz(v) {
   const n = Number(t);
   return isFinite(n) && n >= 0 ? n : null;
 }
+// Barkodu olmayan ürün de listeye girer (personel adıyla arayıp elle ekler). Anahtar addan üretilir, böylece her gece aynı kalır.
+function barkodsuzAnahtar(ad) {
+  const h = tohum => { let x = tohum; for (const c of ad.toLocaleLowerCase("tr-TR")) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return (x >>> 0).toString(36); };
+  return "BZ-" + h(2166136261) + h(5381);
+}
+function barkodGoster(b) { return String(b == null ? "" : b).startsWith("BZ-") ? "Barkodsuz" : b; }
 function stokSatirlariniCoz(satirlar) {
   let k = { b: 0, ad: 1, a: 2, s: 3 }, bas = -1;
   for (let i = 0; i < Math.min(satirlar.length, 10) && bas < 0; i++) {
@@ -1225,22 +1231,23 @@ function stokSatirlariniCoz(satirlar) {
     const bul = f => h.findIndex((x, n) => n !== b && !x.includes("tarih") && f(x));
     const ad = bul(x => /(urun|stok|mal).*(ad|isim)|^adi?$|aciklama/.test(x));
     bas = i;
-    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => x.includes("alis")), s: bul(x => x.includes("satis")) };
+    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x)), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x)) };
   }
   const urunListesi = {}, fiyatlar = {};
   let atlanan = 0;
   satirlar.forEach((s, i) => {
     if (i <= bas) return;
-    const barkod = String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "");
+    let barkod = String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "");
     const ad = String(s[k.ad] == null ? "" : s[k.ad]).trim();
-    if (!barkod || !ad) return;
-    if (i === 0 && !/^\d+$/.test(barkod)) return;       // tanınmayan başlık satırı
+    if (!ad) return;
+    if (i === 0 && bas < 0 && !/^\d+$/.test(barkod)) return;   // tanınmayan başlık satırı
+    if (!barkod) barkod = barkodsuzAnahtar(ad);
     if (!gecerliBarkod(barkod)) { atlanan++; return; }
     urunListesi[barkod] = ad;
     const f = {}, alis = k.a >= 0 ? fiyatCoz(s[k.a]) : null, satis = k.s >= 0 ? fiyatCoz(s[k.s]) : null;
-    if (alis !== null) f.a = alis;
-    if (satis !== null) f.s = satis;
-    if (alis !== null || satis !== null) fiyatlar[barkod] = f;
+    if (alis) f.a = alis;                  // 0 = fiyat girilmemiş
+    if (satis) f.s = satis;
+    if (alis || satis) fiyatlar[barkod] = f;
   });
   return { urunler: urunListesi, fiyatlar, atlanan };
 }
@@ -1278,7 +1285,7 @@ async function stokListesiIndir() {
   } catch (e) { alert("Fiyatlar okunamadı: " + hataMetni(e)); return; }
   const satirlar = Object.keys(urunler).map(b => {
     const f = fiyat[b] || {};
-    return [b, urunler[b], f.a === undefined ? "" : f.a, f.s === undefined ? "" : f.s];
+    return [b.startsWith("BZ-") ? "" : b, urunler[b], f.a === undefined ? "" : f.a, f.s === undefined ? "" : f.s];
   });
   const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "Alış Fiyatı", "Satış Fiyatı"]].concat(satirlar));
   ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 14 }, { wch: 14 }];
@@ -1455,7 +1462,7 @@ function urunOnerileriCiz(q) {
   if (q.length < 2) { el.innerHTML = ""; return; }
   const r = urunBulListe(q, 8);
   el.innerHTML = r.length
-    ? r.map(([b, a]) => '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="urunOneriSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(b) + '</span></button>').join("")
+    ? r.map(([b, a]) => '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="urunOneriSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(barkodGoster(b)) + '</span></button>').join("")
     : '<div class="oneri-bos">Eşleşen ürün yok</div>';
 }
 
@@ -1782,7 +1789,7 @@ function kalemAdetDegistir(i, delta) {
 function kalemAdetSor(i) {
   const k = aktifKalemler[i];
   if (!k) return;
-  const v = prompt(k.barkod + " için yeni adet:", String(k.adet));
+  const v = prompt((urunAdi(k.barkod) || k.barkod) + " için yeni adet:", String(k.adet));
   if (v === null) return;
   const n = parseInt(v, 10);
   if (!n || n < 1) { alert("Lütfen 1 veya daha büyük bir sayı girin."); return; }
@@ -1822,7 +1829,7 @@ function kalemBarkodDuzenle(i) {
 
 function kalemSil(i) {
   const k = aktifKalemler[i];
-  if (!k || !confirm(k.barkod + " satırı silinsin mi?")) return;
+  if (!k || !confirm((urunAdi(k.barkod) || k.barkod) + " satırı silinsin mi?")) return;
   aktifKalemler.splice(i, 1);
   tabloCiz();
   taslakKaydet();
@@ -1833,7 +1840,7 @@ function tabloCiz() {
   $("kalemTablosu").innerHTML = aktifKalemler.map((k, i) => ({ k, i })).reverse().map(x =>
     '<tr>' +
       '<td><span class="badge">#' + esc(x.k.sira) + '</span></td>' +
-      '<td><b>' + esc(x.k.barkod) + '</b> <button type="button" class="qty-btn" style="width:auto;padding:0 8px;" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt">✏️</button>' + (urunAdi(x.k.barkod) ? '<span class="urun-ad">' + esc(urunAdi(x.k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      '<td><b>' + esc(barkodGoster(x.k.barkod)) + '</b> <button type="button" class="qty-btn" style="width:auto;padding:0 8px;" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt">✏️</button>' + (urunAdi(x.k.barkod) ? '<span class="urun-ad">' + esc(urunAdi(x.k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
       '<td>' +
         '<div class="qty-control">' +
           '<button type="button" class="qty-btn" onclick="kalemAdetDegistir(' + x.i + ',-1)" title="1 azalt">−</button>' +
@@ -2054,7 +2061,7 @@ function faturaSatirlariHtml(f) {
   return (f.kalemler || []).map(k =>
     '<tr>' +
       '<td><span class="badge">#' + esc(k.sira) + '</span></td>' +
-      '<td><b>' + esc(k.barkod) + '</b>' + ((k.urun || urunAdi(k.barkod)) ? '<span class="urun-ad">' + esc(k.urun || urunAdi(k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      '<td><b>' + esc(barkodGoster(k.barkod)) + '</b>' + ((k.urun || urunAdi(k.barkod)) ? '<span class="urun-ad">' + esc(k.urun || urunAdi(k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
       '<td><span class="badge-qty">' + esc(k.adet) + '</span></td>' +
       '<td>' + esc(k.saat || "-") + '</td>' +
     '</tr>'
@@ -2371,7 +2378,7 @@ function satirlariHazirla(f, fiyatlar) {
     const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {};
     return [
     k.sira,
-    k.barkod,
+    barkodGoster(k.barkod),
     k.urun || urunAdi(k.barkod),
     k.adet,
     fy.a === undefined ? "" : fy.a,
@@ -2804,7 +2811,7 @@ function karsTablo(baslik, renk, satirlar, aciklama) {
   return '<div class="card" style="border-left:5px solid ' + renk + ';"><h3><span>' + baslik + ' (' + satirlar.length + ')</span></h3>' +
     '<div class="not" style="margin-top:0;">' + aciklama + '</div>' +
     (satirlar.length ? '<div class="table-wrap"><table><thead><tr><th>Barkod / Ürün</th><th>Fatura</th><th>Sayım</th><th>Fark</th></tr></thead><tbody>' +
-      satirlar.slice(0, MAX).map(r => '<tr><td><b>' + esc(r.barkod) + '</b>' + (r.urun ? '<span class="urun-ad">' + esc(r.urun) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      satirlar.slice(0, MAX).map(r => '<tr><td><b>' + esc(barkodGoster(r.barkod)) + '</b>' + (r.urun ? '<span class="urun-ad">' + esc(r.urun) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
         '<td>' + esc(r.fatura) + '</td><td>' + esc(r.sayim) + '</td><td><b style="color:' + (r.fark < 0 ? "#b91c1c" : r.fark > 0 ? "#b45309" : "#137a5e") + '">' + (r.fark > 0 ? "+" : "") + esc(r.fark) + '</b></td></tr>').join("") +
       '</tbody></table></div>' + (satirlar.length > MAX ? '<div class="not">İlk ' + MAX + ' satır gösteriliyor; tamamı Excel raporunda.</div>' : "") : '<div class="not">Kayıt yok.</div>') +
     '</div>';
@@ -2826,7 +2833,7 @@ function karsExcelIndir() {
   if (!s) { alert("Önce karşılaştırma yapın."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
   const bas = ["Barkod", "Ürün Adı", "Fatura Adedi", "Sayım Adedi", "Fark"];
-  const sat = r => [r.barkod, r.urun || "Kayıtsız barkod", r.fatura, r.sayim, r.fark];
+  const sat = r => [barkodGoster(r.barkod), r.urun || "Kayıtsız barkod", r.fatura, r.sayim, r.fark];
   const sayfa = (wb, ad, rows, ek) => {
     const ws = XLSX.utils.aoa_to_sheet([bas.concat(ek ? ["Durum"] : [])].concat(rows.map(r => sat(r).concat(ek ? [ek(r)] : []))));
     ws["!cols"] = [{ wch: 18 }, { wch: 34 }, { wch: 13 }, { wch: 13 }, { wch: 9 }, { wch: 28 }];
@@ -2890,7 +2897,7 @@ async function pdfFaturaIndir(ozelId) {
       { text: "ZÜMRÜT GROSS — Fatura / İrsaliye Raporu", fontSize: 14, bold: true, margin: [0, 0, 0, 6] },
       { text: [{ text: "Fatura: ", bold: true }, f.baslik || "-", "\n", { text: "Personel: ", bold: true }, f.personel || "-", "   ", { text: "Şube: ", bold: true }, subeAdi(faturaSubeId(f)), "\n", { text: "Tarih: ", bold: true }, f.tarih || "-", "   ", { text: "Kalem / Adet: ", bold: true }, kalemler.length + " kalem / " + toplam + " adet"], margin: [0, 0, 0, 8] },
       { table: { headerRows: 1, widths: [26, 95, "*", 38, 48], body: [[baslik("Sıra"), baslik("Barkod"), baslik("Ürün"), baslik("Adet"), baslik("Saat")]].concat(
-        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(k.barkod || ""), String(k.urun || urunAdi(k.barkod) || "Kayıtsız barkod"), { text: String(k.adet), alignment: "right" }, String(k.saat || "")])) },
+        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(barkodGoster(k.barkod || "")), String(k.urun || urunAdi(k.barkod) || "Kayıtsız barkod"), { text: String(k.adet), alignment: "right" }, String(k.saat || "")])) },
         layout: "lightHorizontalLines" },
       { text: "Toplam: " + kalemler.length + " kalem / " + toplam + " adet", bold: true, alignment: "right", margin: [0, 8, 0, 0] }
     ], f.baslik || "fatura");
