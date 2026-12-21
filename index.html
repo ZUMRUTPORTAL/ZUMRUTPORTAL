@@ -1630,7 +1630,7 @@ td {
         <button class="btn btn-gray" id="btnUrunYenidenIndir" onclick="urunListesiniYenidenIndir()">🔄 Ürün Listesini Yeniden İndir (Önbelleği Temizle)</button>
       </div>
       <button class="btn btn-info" id="btnStokIndir" onclick="stokListesiIndir()">📥 Stok Listesini Fiyatlı İndir (Excel)</button>
-      <div class="not">Excel / CSV: Barkod, Ürün Adı, Alış Fiyatı, Satış Fiyatı. "Barkod" başlığı varsa sütun sırası serbesttir; başlık yoksa bu sırayla okunur. Mevcut ürünler silinmez; aynı barkod varsa adı ve fiyatı güncellenir.</div>
+      <div class="not">Excel / CSV: Barkod, Stok Adı, S.Birim Fiyat-1, A.Birim Fiyat-1, Kdv Oranı. "Barkod" başlığı varsa sütun sırası serbesttir; başlık yoksa barkod, ad, alış, satış sırasıyla okunur. Mevcut ürünler silinmez; aynı barkod varsa adı ve fiyatı güncellenir.</div>
       <input type="file" id="urunDosya" accept=".csv,.txt,.xlsx,.xls" style="display:none" onchange="urunDosyaYukle(this)">
 
       <label>Ürün ara / sil</label>
@@ -1870,6 +1870,6 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="firebase-cloud.js?v=20261221-3"></script>
+<script src="firebase-cloud.js?v=20261221-5"></script>
 </body>
 </html>
