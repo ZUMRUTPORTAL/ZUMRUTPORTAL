@@ -4,8 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Zümrüt Portal - Stok & Fatura Sayım</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/iife/reader/index.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
@@ -922,6 +920,21 @@ td {
   min-height: 170px;
   margin-top: 8px;
   display: none;
+}
+
+#reader, #kayitsizReader { position: relative; }
+#reader video, #kayitsizReader video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+.barkod-nisan {
+  position: absolute;
+  inset: 22% 8%;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  border-radius: 12px;
+  pointer-events: none;
 }
 
 #okunduUyari {
@@ -1900,6 +1913,7 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="firebase-cloud.js?v=20261221-8"></script>
+<script src="barkod-okuyucu.js?v=20261226-1"></script>
+<script src="firebase-cloud.js?v=20261226-1"></script>
 </body>
 </html>

@@ -36,7 +36,7 @@ let tumFaturalar = {};
 let urunler = {};
 let sesAcik = Depo.oku("zumrut_ses", true);
 let hizliTarama = Depo.oku("zumrut_hizli_tarama", false);
-let html5QrCode = null;
+let kameraOkuyucu = null;
 let kameraAcik = false;
 let fenerAcik = false;
 let kilit = false;
@@ -569,8 +569,8 @@ async function kayitsizBarkodKameraBaslat() {
   try {
     $("kayitsizReader").style.display = "block";
     if (kayitsizQr) { await kayitsizQr.stop(); kayitsizQr.clear(); }
-    kayitsizQr = tarayiciOlustur("kayitsizReader");
-    await kayitsizQr.start({ facingMode: "environment" }, tarayiciAyari(), async text => {
+    kayitsizQr = new BarkodOkuyucu("kayitsizReader");
+    await kayitsizQr.start(async text => {
       $("kayitsizBarkod").value = text;
       if (kayitsizQr) {
         try { await kayitsizQr.stop(); kayitsizQr.clear(); } catch (e) {}
@@ -578,7 +578,10 @@ async function kayitsizBarkodKameraBaslat() {
       }
       $("kayitsizReader").style.display = "none";
     });
+    surekliOdakDene("#kayitsizReader");
   } catch (e) {
+    kayitsizQr = null;
+    $("kayitsizReader").style.display = "none";
     alert("Barkod kamerası açılamadı: " + e);
   }
 }
@@ -1638,18 +1641,6 @@ function urunListesiCizGecikmeli() {
   urunAraZamanlayici = setTimeout(urunListesiCiz, 150);
 }
 
-function tarayiciOlustur(id) {
-  // Orijinal, denenmiş ayar: biçim kısıtı ve yerel dedektör bayrağı yok.
-  return new Html5Qrcode(id);
-}
-
-function tarayiciAyari() {
-  return {
-    fps: 10,
-    qrbox: { width: 250, height: 150 }
-  };
-}
-
 function surekliOdakDene(sel) {
   setTimeout(() => {
     try {
@@ -1705,15 +1696,12 @@ async function kameraDegistir() {
 }
 
 function kameraAc() {
-  if (kameraAcik) return;
-  html5QrCode = tarayiciOlustur("reader");
-  taramaGeriCagri = (text, donuk) => {
+  if (kameraOkuyucu) return;
+  const okuyucu = kameraOkuyucu = new BarkodOkuyucu("reader");
+  const okundu = text => {
     const ham = String(text == null ? "" : text);
     text = barkodCoz(ham);   // boşluk/görünmez karakter temizlenir, sıfır ve UPC farkları listeye göre giderilir
     if (!text) return;
-    // Döndürülmüş karelerden (donuk === true) gelen okuma yanlış rakam üretebilir: listede yoksa sağlama hanesi tutmalı.
-    // html5-qrcode geri çağrısı ikinci parametre olarak bir sonuç nesnesi verir; yalnızca açık true değeri döndürülmüş kare sayılır.
-    if (donuk === true && urunAdi(text) === "" && !barkodSagMi(text)) return;
     const n = Date.now();
     const bekleme = hizliTarama ? 1800 : 3000;
     if (kilit || (text === sonOkunan && n - sonOkunanZaman < bekleme)) return;
@@ -1748,15 +1736,15 @@ function kameraAc() {
 
     adetSor(text);
   };
-  html5QrCode.start({ facingMode: "environment" }, tarayiciAyari(), taramaGeriCagri).then(() => {
+  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit }).then(acildi => {
+    if (!acildi) return;
     kameraAcik = true;
-    donukTaramaBaslat();
     $("btnKamera").innerText = "⏹️ Kamerayı Durdur";
     $("btnKamera").className = "btn btn-gray";
     $("btnFener").style.display = "block";
     surekliOdakDene("#reader");
   }).catch(e => {
-    html5QrCode = null;
+    if (kameraOkuyucu === okuyucu) kameraOkuyucu = null;
     alert("Kamera açılamadı: " + e);
   });
 }
@@ -1802,88 +1790,11 @@ function adetIptal() {
   uyari("İptal edildi. Sıradaki barkodu okutun");
 }
 
-/* Her yönden okuma: tüm kareyi ayrıca tarar. Destekleyen cihazda yerel BarcodeDetector (her açıda okur),
-   desteklemeyenlerde kareyi 90° çevirip okur (dikey barkodlar). Ters (180°) barkod yatay okumayla zaten çözülür. */
-let taramaGeriCagri = null, donTimer = null, donMesgul = false, donOkuyucu = null, donSira = 0;
-const DONUK_ACILAR = [90, 45, 135];
-function donukTaramaDurdur() {
-  clearInterval(donTimer);
-  donTimer = null;
-  donMesgul = false;
-}
-function donukTaramaBaslat() {
-  donukTaramaDurdur();
-  let det = null;
-  if ("BarcodeDetector" in window) {
-    try { det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] }); } catch (e) { det = null; }
-  }
-  if (!det && !donOkuyucu) {
-    let el = $("donukOkuyucu");
-    if (!el) { el = document.createElement("div"); el.id = "donukOkuyucu"; el.style.display = "none"; document.body.appendChild(el); }
-    donOkuyucu = new Html5Qrcode("donukOkuyucu", { verbose: false });
-  }
-  const c = document.createElement("canvas");
-  donTimer = setInterval(async () => {
-    if (donMesgul || !kameraAcik || kilit) return;
-    const v = document.querySelector("#reader video");
-    if (!v || !v.videoWidth) return;
-    donMesgul = true;
-    try {
-      let text = "";
-      if (det) {
-        const r = await det.detect(v);
-        if (r.length) text = r[0].rawValue;
-      } else if (window.ZXingWASM) {
-        // ZXing-C++ (wasm): 0°/90°/180°/270° ve yaklaşık ±20° eğimi kendisi okur; çapraz (45°) için kareyi ayrıca döndürür.
-        const cap = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
-        const w = Math.round(v.videoWidth * cap), h = Math.round(v.videoHeight * cap);
-        const capraz = donSira++ % 2 === 1;
-        const yan = capraz ? Math.ceil(Math.hypot(w, h)) : 0;
-        c.width = capraz ? yan : w;
-        c.height = capraz ? yan : h;
-        const g = c.getContext("2d", { willReadFrequently: true });
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.fillStyle = "#fff";
-        g.fillRect(0, 0, c.width, c.height);
-        if (capraz) {
-          g.translate(yan / 2, yan / 2);
-          g.rotate(Math.PI / 4);
-          g.drawImage(v, -w / 2, -h / 2, w, h);
-        } else {
-          g.drawImage(v, 0, 0, w, h);
-        }
-        const sonuc = await ZXingWASM.readBarcodes(g.getImageData(0, 0, c.width, c.height), {
-          formats: ["EAN-13", "EAN-8", "UPC-A", "UPC-E", "Code128"],
-          maxNumberOfSymbols: 1
-        });
-        if (sonuc.length) text = sonuc[0].text;
-      } else {
-        // wasm yüklenemediyse eski yedek: sıradaki açıyı dene. Kare küçültülüp kare tuvale sığdırılır.
-        const aci = DONUK_ACILAR[donSira++ % DONUK_ACILAR.length] * Math.PI / 180;
-        const olcek = Math.min(1, 1100 / Math.hypot(v.videoWidth, v.videoHeight));
-        const yan = Math.ceil(Math.hypot(v.videoWidth, v.videoHeight) * olcek);
-        c.width = yan; c.height = yan;
-        const g = c.getContext("2d");
-        g.fillStyle = "#fff";
-        g.fillRect(0, 0, yan, yan);
-        g.setTransform(1, 0, 0, 1, yan / 2, yan / 2);
-        g.rotate(aci);
-        g.drawImage(v, -v.videoWidth * olcek / 2, -v.videoHeight * olcek / 2, v.videoWidth * olcek, v.videoHeight * olcek);
-        const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.8));
-        text = await donOkuyucu.scanFile(new File([blob], "kare.jpg", { type: "image/jpeg" }), false);
-      }
-      if (text && taramaGeriCagri) taramaGeriCagri(String(text), true);
-    } catch (e) { /* bu karede barkod yok */ }
-    finally { donMesgul = false; }
-  }, det || window.ZXingWASM ? 250 : 500);
-}
-
 async function kameraKapat() {
-  donukTaramaDurdur();
-  if (html5QrCode && kameraAcik) {
-    try { await html5QrCode.stop(); html5QrCode.clear(); } catch (e) {}
+  if (kameraOkuyucu) {
+    try { await kameraOkuyucu.stop(); kameraOkuyucu.clear(); } catch (e) {}
   }
-  html5QrCode = null;
+  kameraOkuyucu = null;
   kameraAcik = false;
   fenerAcik = false;
   if ($("btnKamera")) {
