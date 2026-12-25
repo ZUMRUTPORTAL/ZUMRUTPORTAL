@@ -1695,16 +1695,50 @@ async function kameraDegistir() {
   kameraAcik ? await kameraKapat() : kameraAc();
 }
 
+async function siradakiKamerayaGec() {
+  const o = kameraOkuyucu;
+  if (!o) return;
+  try { await o.siradakiKamera(); } catch (e) {}
+  await kameraKapat();
+  kameraAc();
+}
+
+let qrModu = false;
+async function qrModuDegistir() {
+  qrModu = !qrModu;
+  $("btnQr").innerText = qrModu ? "▥ Barkoda Dön" : "▦ QR Kod Oku";
+  await kameraKapat();
+  kameraAc();
+}
+
+// QR kodun içindeki ürün barkodu: yalnız rakam ya da GS1 (01) alanı. Ürün barkodu yoksa boş döner.
+function qrdanBarkod(m) {
+  m = String(m || "").trim();
+  if (/^\d{8,14}$/.test(m)) return m;
+  const g = m.match(/\/01\/(\d{14})(?!\d)/) || m.match(/^(?:\]Q3)?\u001d?\(?01\)?(\d{14})/);
+  return g ? g[1].replace(/^0(?=\d{13}$)/, "") : "";
+}
+
 function kameraAc() {
   if (kameraOkuyucu) return;
   const okuyucu = kameraOkuyucu = new BarkodOkuyucu("reader");
   const okundu = text => {
-    const ham = String(text == null ? "" : text);
+    const ham = qrModu ? qrdanBarkod(text) : String(text == null ? "" : text);
+    if (qrModu && !ham) {
+      if (Date.now() - sonOkunanZaman > 3000) {
+        sonOkunanZaman = Date.now();
+        bip(true);
+        uyari("Bu QR kodda ürün barkodu yok", true);
+      }
+      return;
+    }
     text = barkodCoz(ham);   // boşluk/görünmez karakter temizlenir, sıfır ve UPC farkları listeye göre giderilir
     if (!text) return;
     const n = Date.now();
     const bekleme = hizliTarama ? 1800 : 3000;
-    if (kilit || (text === sonOkunan && n - sonOkunanZaman < bekleme)) return;
+    if (kilit) return;
+    // Aynı ürün kameranın önünde durdukça süre yenilenir; tekrar saymak için ürünü çekip yeniden göstermek gerekir.
+    if (text === sonOkunan && n - sonOkunanZaman < bekleme) { sonOkunanZaman = n; return; }
     kilit = true;
     sonOkunan = text;
     sonOkunanZaman = n;
@@ -1736,13 +1770,14 @@ function kameraAc() {
 
     adetSor(text);
   };
-  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit }).then(acildi => {
+  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit, qr: qrModu }).then(acildi => {
     if (!acildi) return;
     kameraAcik = true;
     $("btnKamera").innerText = "⏹️ Kamerayı Durdur";
     $("btnKamera").className = "btn btn-gray";
     $("btnFener").style.display = "block";
     surekliOdakDene("#reader");
+    okuyucu.arkaKameralar().then(l => { if (kameraOkuyucu === okuyucu && l.length > 1) $("btnKameraSec").style.display = ""; }).catch(() => {});
   }).catch(e => {
     if (kameraOkuyucu === okuyucu) kameraOkuyucu = null;
     alert("Kamera açılamadı: " + e);
@@ -1803,6 +1838,7 @@ async function kameraKapat() {
   }
   if ($("btnFener")) $("btnFener").style.display = "none";
   if ($("btnZoom")) $("btnZoom").style.display = "none";
+  if ($("btnKameraSec")) $("btnKameraSec").style.display = "none";
 }
 
 async function fenerDegistir() {
