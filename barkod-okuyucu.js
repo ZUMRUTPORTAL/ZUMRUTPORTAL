@@ -92,14 +92,14 @@ class BarkodOkuyucu {
     }
   }
 
-  _isciyeSor(tuval, g, net) {
+  _isciyeSor(tuval, g, tur) {
     if (!this.isci) return null;
     const d = g.getImageData(0, 0, tuval.width, tuval.height).data, p = d.buffer;
-    if (!net) this._isikOlc(d);
+    if (tur === "tam") this._isikOlc(d);
     const no = this.no = (this.no || 0) + 1;
     return new Promise(coz => {
       this.bekleyen = { no, coz };
-      this.isci.postMessage({ no, piksel: p, w: tuval.width, h: tuval.height, net, qr: this.qr }, [p]);
+      this.isci.postMessage({ no, piksel: p, w: tuval.width, h: tuval.height, net: { netX: "x", netY: "y" }[tur], qr: this.qr }, [p]);
     });
   }
 
@@ -143,10 +143,10 @@ class BarkodOkuyucu {
       if (this.durdu) return;
       if (beklet() || !this.video.videoWidth || document.hidden) { sonOkuma = Date.now(); continue; }
       try {
-        const tur = turlar[i % turlar.length], net = { netX: "x", netY: "y" }[tur];
+        const tur = turlar[i % turlar.length];
         this._kareCiz(tuval, g, tur);
         let s = null;
-        if (this.yerel && !net) {
+        if (this.yerel && !tur.startsWith("net")) {
           const r = await this.yerel.detect(tuval).catch(() => []);
           const uzaklik = ({ boundingBox: b }) => Math.hypot(b.x + b.width / 2 - tuval.width / 2, b.y + b.height / 2 - tuval.height / 2);
           if (r.length) {
@@ -154,7 +154,7 @@ class BarkodOkuyucu {
             s = { text: k.rawValue, format: k.format };
           }
         }
-        if (!s) s = await this._isciyeSor(tuval, g, net);
+        if (!s) s = await this._isciyeSor(tuval, g, tur);
         const bos = Date.now() - sonOkuma;
         this._ipucuYaz(bos < 2500 ? "" : this.isik < 45 ? "🔦 Ortam karanlık, feneri açın"
           : bos < 6000 ? "" : "Barkodu çerçeveye alın, 10-20 cm uzakta sabit tutun");

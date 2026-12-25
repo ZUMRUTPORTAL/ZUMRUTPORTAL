@@ -952,6 +952,14 @@ td {
   pointer-events: none;
 }
 .barkod-ipucu:empty { display: none; }
+.kamera-dugmeler {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.kamera-dugmeler .btn { margin: 0; min-height: 46px; padding: 10px 8px; }
+.kamera-dugmeler #btnKamera { grid-column: 1 / -1; }
 
 #okunduUyari {
   position: fixed;
@@ -1463,12 +1471,12 @@ td {
       <div class="card">
         <h3>📷 Barkod Tara & Ekle</h3>
         <div id="reader"></div>
-        <div class="row">
+        <div class="kamera-dugmeler">
           <button class="btn btn-primary" id="btnKamera" onclick="kameraDegistir()">📷 Kamerayı Başlat</button>
           <button class="btn btn-warn" id="btnFener" onclick="fenerDegistir()" style="display:none;">🔦 Fener</button>
           <button class="btn btn-gray" id="btnZoom" onclick="zoomDegistir()" style="display:none;">🔍 2x Yakınlaştır</button>
           <button class="btn btn-gray" id="btnKameraSec" onclick="siradakiKamerayaGec()" style="display:none;" title="Görüntü netleşmiyorsa telefonun diğer kamerasını deneyin">🔄 Diğer Kamera</button>
-          <button class="btn btn-gray" id="btnQr" onclick="qrModuDegistir()">▦ QR Kod Oku</button>
+          <button class="btn btn-gray" id="btnQr" onclick="qrModuDegistir()">🔳 QR Kod Oku</button>
         </div>
 
         <div class="toggle-bar">

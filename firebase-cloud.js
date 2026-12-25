@@ -1706,7 +1706,7 @@ async function siradakiKamerayaGec() {
 let qrModu = false;
 async function qrModuDegistir() {
   qrModu = !qrModu;
-  $("btnQr").innerText = qrModu ? "▥ Barkoda Dön" : "▦ QR Kod Oku";
+  $("btnQr").innerText = qrModu ? "📊 Barkoda Dön" : "🔳 QR Kod Oku";
   await kameraKapat();
   kameraAc();
 }
