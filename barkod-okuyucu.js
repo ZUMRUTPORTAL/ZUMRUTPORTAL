@@ -8,6 +8,7 @@ class BarkodOkuyucu {
   }
 
   /* okundu(metin): kabul edilen her okuma. secenek.listede(metin): ürün listesinde var mı. secenek.beklet(): true iken okuma durur.
+     secenek.cekildi(): son okunan ürün kameranın önünden çekilince bir kez çağrılır (aynı ürün hemen yeniden okutulabilsin).
      secenek.qr: yalnızca QR kod okur.
      Kamera açıldıysa true, açılırken durdurulduysa false döner; açılamazsa hata fırlatır. */
   async start(okundu, secenek = {}) {
@@ -54,7 +55,9 @@ class BarkodOkuyucu {
   async arkaKameralar() {
     const l = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && d.deviceId);
     const arka = l.filter(d => !/front|ön |önde|user|selfie/i.test(d.label));
-    return arka.length ? arka : l;
+    // iPhone'da çoklu kamera yakına gelince kendiliğinden yakın odaklı merceğe geçer; "Diğer Kamera" önce onu dener.
+    const coklu = d => /triple|üçlü|dual wide|çift geniş/i.test(d.label) ? 0 : 1;
+    return arka.length ? arka.sort((a, b) => coklu(a) - coklu(b)) : l;
   }
 
   /* Sıradaki kamerayı seçip hatırlar; yeni kamera bir sonraki start() ile açılır. */
@@ -76,12 +79,12 @@ class BarkodOkuyucu {
     }
     try {
       await new Promise((tamam, hata) => {
-        const w = this.isci = new Worker("barkod-isci.js?v=20261226-2");
+        const w = this.isci = new Worker("barkod-isci.js?v=20261226-4");
         w.onerror = () => hata(new Error("Barkod okuyucu dosyaları yüklenemedi. İnterneti kontrol edip tekrar deneyin."));
         w.onmessage = ({ data }) => {
           if (data.hazir) tamam();
           else if (data.hata) hata(new Error(data.hata));
-          else if (this.bekleyen?.no === data.no) { this.bekleyen.coz(data.sonuc); this.bekleyen = null; }
+          else if (this.bekleyen?.no === data.no) { if (data.doku !== undefined) this.doku = data.doku; this.bekleyen.coz(data.sonuc); this.bekleyen = null; }
         };
         this.iptal = tamam;   // stop() yükleme sürerken çağrılırsa beklemede kalmasın
       });
@@ -96,10 +99,11 @@ class BarkodOkuyucu {
     if (!this.isci) return null;
     const d = g.getImageData(0, 0, tuval.width, tuval.height).data, p = d.buffer;
     if (tur === "tam") this._isikOlc(d);
+    if (tur === "tam" || tur === "derin") this._kucult(d, tuval.width, tuval.height);
     const no = this.no = (this.no || 0) + 1;
     return new Promise(coz => {
       this.bekleyen = { no, coz };
-      this.isci.postMessage({ no, piksel: p, w: tuval.width, h: tuval.height, net: { netX: "x", netY: "y" }[tur], qr: this.qr }, [p]);
+      this.isci.postMessage({ no, piksel: p, w: tuval.width, h: tuval.height, derin: tur === "derin" ? this.derinNo = (this.derinNo || 0) + 1 : 0, qr: this.qr }, [p]);
     });
   }
 
@@ -110,15 +114,41 @@ class BarkodOkuyucu {
     this.isik = t / n;
   }
 
+  /* Görüntünün 16x12'lik özeti. Netlik bozulsa da değişmez, ürün çekilince değişir. */
+  _kucult(d, w, h) {
+    const z = new Float32Array(192), bw = w / 16, bh = h / 12; let t = 0, k = 0;
+    for (let b = 0; b < 12; b++) for (let a = 0; a < 16; a++) {
+      let s = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) s += d[(((b + (y + 0.5) / 8) * bh | 0) * w + ((a + (x + 0.5) / 8) * bw | 0)) * 4 + 1];
+      t += z[b * 16 + a] = s / 64;
+    }
+    for (let i = 0; i < 192; i++) { z[i] -= t / 192; k += z[i] * z[i]; }
+    k = Math.sqrt(k) || 1;
+    for (let i = 0; i < 192; i++) z[i] /= k;
+    this.ozet = z;
+  }
+
+  /* Okunan ürün kameranın önünden çekildi mi? Barkod görünmüyor VE görüntü değişmiş olmalı; art arda iki kare doğrular. */
+  _cekildiMi(tur, s) {
+    if (!this.okunanOzet) return false;
+    if (s) { this.bosKare = 0; if (s.text === this.okunanMetin) this.okunanOzet = this.ozet; return false; }
+    if (tur !== "derin") return false;
+    let b = 0; for (let i = 0; i < 192; i++) b += this.ozet[i] * this.okunanOzet[i];
+    this.bosKare = !this.doku && b < 0.75 ? (this.bosKare || 0) + 1 : 0;
+    if (this.bosKare < 2) return false;
+    this.okunanOzet = null; this.bosKare = 0;
+    return true;
+  }
+
   /* Ekranda görünen alanı tuvale çizer. tam: tüm alan, orta2/orta3: ortası büyütülmüş (küçük, uzak veya karanlıkta kalan barkod),
-     capraz: 45° döndürülmüş, netX/netY: orta şerit; işçi bulanıklığı giderir. */
+     capraz: 45° döndürülmüş, derin: tüm alan; işçi barkodun yerini bulup bulanıklığı giderir. */
   _kareCiz(tuval, g, tur) {
     const v = this.video;
     const oran = v.clientWidth && v.clientHeight ? v.clientWidth / v.clientHeight : 4 / 3;
     let sw = Math.min(v.videoWidth, v.videoHeight * oran), sh = sw / oran;
     const buyut = { orta2: 2, orta3: 3 }[tur] || 1;
-    sw /= buyut * (tur === "netY" ? 2 : 1);
-    sh /= buyut * (tur === "netX" ? 2 : 1);
+    sw /= buyut;
+    sh /= buyut;
     const olcek = Math.min(buyut, 1440 / sw);
     const w = Math.round(sw * olcek), h = Math.round(sh * olcek);
     const yan = Math.ceil(Math.hypot(w, h));
@@ -133,20 +163,20 @@ class BarkodOkuyucu {
     g.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, -w / 2, -h / 2, w, h);
   }
 
-  async _dongu(okundu, { listede = () => false, beklet = () => false }) {
+  async _dongu(okundu, { listede = () => false, beklet = () => false, cekildi = () => {} }) {
     const tuval = document.createElement("canvas");
     const g = tuval.getContext("2d", { willReadFrequently: true });
-    const turlar = this.qr ? ["tam", "orta2"] : ["tam", "orta2", "netX", "capraz", "orta3", "netY"];
+    const turlar = this.qr ? ["tam", "orta2"] : ["tam", "derin", "orta2", "derin", "capraz", "derin", "orta3", "derin"];
     let sonOkuma = Date.now();
     for (let i = 0; !this.durdu; i++) {
       await new Promise(r => setTimeout(r, 30));
       if (this.durdu) return;
       if (beklet() || !this.video.videoWidth || document.hidden) { sonOkuma = Date.now(); continue; }
       try {
-        const tur = turlar[i % turlar.length];
+        const tur = this.okunanOzet && !this.qr ? ["tam", "derin"][i % 2] : turlar[i % turlar.length];   // okumadan sonra ürünün çekilmesi izlenir
         this._kareCiz(tuval, g, tur);
         let s = null;
-        if (this.yerel && !tur.startsWith("net")) {
+        if (this.yerel && tur !== "derin") {
           const r = await this.yerel.detect(tuval).catch(() => []);
           const uzaklik = ({ boundingBox: b }) => Math.hypot(b.x + b.width / 2 - tuval.width / 2, b.y + b.height / 2 - tuval.height / 2);
           if (r.length) {
@@ -155,10 +185,17 @@ class BarkodOkuyucu {
           }
         }
         if (!s) s = await this._isciyeSor(tuval, g, tur);
+        if (this._cekildiMi(tur, s)) cekildi();
         const bos = Date.now() - sonOkuma;
         this._ipucuYaz(bos < 2500 ? "" : this.isik < 45 ? "🔦 Ortam karanlık, feneri açın"
-          : bos < 6000 ? "" : "Barkodu çerçeveye alın, 10-20 cm uzakta sabit tutun");
-        if (s && !this.durdu && !beklet() && this._guvenilir(s, listede)) { sonOkuma = Date.now(); okundu(s.text); }
+          : bos < 6000 ? "" : bos < 12000 ? "Barkodu çerçeveye alın, 10-20 cm uzakta sabit tutun"
+          : "Hâlâ okunmadıysa biraz uzaklaşın veya “Diğer Kamera”yı deneyin");
+        if (s && !this.durdu && !beklet() && this._guvenilir(s, listede)) {
+          sonOkuma = Date.now();
+          this.okunanMetin = s.text;
+          this.okunanOzet = this.ozet;
+          okundu(s.text);
+        }
       } catch (e) { console.warn("Barkod karesi işlenemedi:", e); }
     }
   }

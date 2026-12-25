@@ -1737,7 +1737,8 @@ function kameraAc() {
     const n = Date.now();
     const bekleme = hizliTarama ? 1800 : 3000;
     if (kilit) return;
-    // Aynı ürün kameranın önünde durdukça süre yenilenir; tekrar saymak için ürünü çekip yeniden göstermek gerekir.
+    // Aynı ürün kameranın önünde durdukça yeniden sayılmaz. Ürün çekilince okuyucu "cekildi" der ve aynı barkod hemen okunur;
+    // çekildiği anlaşılamazsa eskisi gibi süre dolunca okunur.
     if (text === sonOkunan && n - sonOkunanZaman < bekleme) { sonOkunanZaman = n; return; }
     kilit = true;
     sonOkunan = text;
@@ -1764,13 +1765,13 @@ function kameraAc() {
         if (navigator.vibrate) navigator.vibrate(100);
         uyari("⚡ +1 EKLENDİ: " + text + (ad ? "\n" + ad : "\n(Listede bulunamadı)"));
       }
-      setTimeout(() => { kilit = false; }, 850);
+      setTimeout(() => { kilit = false; }, 250);
       return;
     }
 
     adetSor(text);
   };
-  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit, qr: qrModu }).then(acildi => {
+  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit, cekildi: () => { sonOkunan = ""; }, qr: qrModu }).then(acildi => {
     if (!acildi) return;
     kameraAcik = true;
     $("btnKamera").innerText = "⏹️ Kamerayı Durdur";
@@ -1784,37 +1785,72 @@ function kameraAc() {
   });
 }
 
+/* Okutulan ürün için sorular tek pencerede sırayla gelir; ekranı kaydırmak gerekmez.
+   1: barkod doğru mu, 2: fatura sıra no (ürün listede varsa sırası bellidir, sorulmaz), 3: miktar. Sonra listeye eklenir. */
 function adetSor(b) {
   bekleyenBarkod = b;
   $("modalBarkod").innerText = b;
   $("modalUrun").innerText = urunAdi(b) || "Kayıtsız barkod";
-  const m = aktifKalemler.find(x => x.barkod === b);
-  $("modalMevcut").innerText = m ? "Listede zaten " + m.adet + " adet var, girdiğiniz adet üzerine eklenir." : "";
-  $("modalAdet").value = 1;
+  $("modalUrun").className = "modal-urun" + (urunAdi(b) ? "" : " yok");
+  $("okunduUyari").style.display = "none";   // önceki ürünün bildirimi soruyu kapatmasın
   $("adetModal").style.display = "flex";
+  adimGit(1);
   bip();
   if (navigator.vibrate) navigator.vibrate(150);
-  setTimeout(() => { $("modalAdet").focus(); $("modalAdet").select(); }, 80);
+}
+
+function adimGit(n) {
+  const b = bekleyenBarkod, m = aktifKalemler.find(x => x.barkod === b);
+  if (n === 2 && m) n = 3;
+  [1, 2, 3].forEach(i => {
+    $("adim" + i).style.display = i === n ? "block" : "none";
+    $("adimCubuk" + i).className = i <= n ? "dolu" : "";
+  });
+  $("modalSoru").innerText = n === 1 ? "Barkod doğru mu?" : n === 2 ? "Fatura sıra no kaç?" : "Kaç adet?";
+  $("modalMevcut").innerText = m && n !== 2 ? "Listede #" + m.sira + " sırada " + m.adet + " adet var, üzerine eklenir." : "";
+  if (n === 1) return;
+  const g = $(n === 2 ? "modalSira" : "modalAdet");
+  if (n === 2) { g.value = parseInt($("siraNo").value, 10) || (aktifKalemler.length + 1); g.dataset.uyarilan = ""; }
+  else g.value = 1;
+  g.focus();   // dokunuşla aynı anda odaklanmalı, yoksa iPhone klavyeyi açmaz
+  g.select();
+}
+
+function adimSiraOnayla() {
+  const g = $("modalSira"), v = g.value.trim();
+  if (!/^[1-9]\d{0,5}$/.test(v)) { $("modalMevcut").innerText = "⚠️ Faturadaki sıra numarasını yazın (1, 2, 3...)."; g.focus(); return; }
+  const x = aktifKalemler.find(k => String(k.sira) === v);
+  if (x && g.dataset.uyarilan !== v) {   // ikinci basışta kabul edilir
+    g.dataset.uyarilan = v;
+    $("modalMevcut").innerText = "⚠️ #" + v + " sırada zaten " + (urunAdi(x.barkod) || x.barkod) + " var. Doğruysa yine Devam'a basın.";
+    g.focus();
+    g.select();
+    return;
+  }
+  $("siraNo").value = v;
+  adimGit(3);
 }
 
 function adetModalKapat() {
   $("adetModal").style.display = "none";
   bekleyenBarkod = "";
+  if (document.activeElement) document.activeElement.blur();   // klavye kapansın, kamera görünsün
   sonOkunanZaman = Date.now();
   kilit = false;
 }
 
 function adetOnayla() {
-  const a = parseInt($("modalAdet").value, 10);
-  if (!a || a < 1) { alert("Lütfen 1 veya daha büyük bir adet girin!"); return; }
-  const b = bekleyenBarkod;
+  const b = bekleyenBarkod, v = $("modalAdet").value.trim(), a = /^\d{1,6}$/.test(v) ? +v : 0;
+  if (!b) return;
+  if (a < 1) { $("modalMevcut").innerText = "⚠️ 1 veya daha büyük bir tam sayı yazın."; $("modalAdet").focus(); return; }
   $("barkodGiris").value = b;
   $("adet").value = a;
   const ok = kalemEkle(true);
+  const s = (aktifKalemler.find(x => x.barkod === b) || {}).sira;
   adetModalKapat();
   if (ok) {
     bip();
-    uyari("✅ EKLENDİ: " + b + " × " + a + "\nSıradaki barkodu okutun");
+    uyari("✅ #" + s + " EKLENDİ: " + (urunAdi(b) || b) + " × " + a + "\nSıradaki barkodu okutun");
   }
 }
 
@@ -1822,7 +1858,10 @@ function adetIptal() {
   $("barkodGiris").value = "";
   barkodOnizlemeGuncelle();
   adetModalKapat();
-  uyari("İptal edildi. Sıradaki barkodu okutun");
+  sonOkunan = "";   // aynı barkod hemen yeniden okutulabilsin
+  kilit = true;
+  setTimeout(() => { kilit = false; }, 700);
+  uyari("Eklenmedi. Barkodu yeniden okutun");
 }
 
 async function kameraKapat() {
