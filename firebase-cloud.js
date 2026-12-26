@@ -1312,9 +1312,11 @@ function stokSatirlariniCoz(satirlar) {
 
 // Fiyatlar ürün listesinden ayrı tutulur: fiyatKovalari koleksiyonunu yalnızca yönetici okuyup yazabilir (firestore.rules).
 // Dosyada olmayan ürünün ya da boş hücrenin eski fiyatı korunur.
-async function fiyatlariKaydet(fiyatlar) {
+// ekle(batch): aynı işlemde yazılacak başka kayıt varsa; ya hepsi yazılır ya hiçbiri.
+async function fiyatlariKaydet(fiyatlar, ekle) {
   const kovalar = urunleriKovala(fiyatlar);
   const batch = db.batch();
+  if (ekle) ekle(batch);
   Object.keys(kovalar).forEach(id => {
     batch.set(db.collection("fiyatKovalari").doc(id), { fiyat: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
   });
@@ -1465,22 +1467,26 @@ async function manavKaydet() {
   const now = new Date(), baslik = "Manav " + now.toLocaleDateString("tr-TR") + " " + now.toLocaleTimeString("tr-TR").slice(0, 5);
   if (!confirm((kalemSayisi ? subeAdi(sube) + " şubesine '" + baslik + "' faturası (" + kalemSayisi + " ürün) kaydedilecek. " : "") +
     (fiyatSayisi ? fiyatSayisi + " ürünün fiyatı güncellenecek." : "") + "\nDevam edilsin mi?")) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) { alert("📴 İnternet yok. Girdikleriniz ekranda duruyor; bağlantı gelince yeniden Kaydet'e basın."); return; }
   const dugme = $("btnManavKaydet");
+  let sonuc;
   dugme.disabled = true;                      // çift dokunuşta iki fatura oluşmasın
   try {
-    if (fiyatSayisi) await fiyatlariKaydet(fiyatlar);
-    if (kalemSayisi) {
+    // Fiyatlar ve fatura tek işlemde yazılır: biri kaydedilip diğeri kaybolmaz.
+    sonuc = await sureliBekle(fiyatlariKaydet(fiyatlar, batch => {
+      if (!kalemSayisi) return;
       const saat = now.toLocaleTimeString("tr-TR");
-      await db.collection("invoices").add({
+      batch.set(db.collection("invoices").doc(), {
         baslik, tur: "manav", ownerUid: aktifKullanici.id, personel: aktifKullanici.ad, subeId: sube,
         tarih: now.toLocaleDateString("tr-TR") + " " + saat,
         kalemler: kalemler.map((b, i) => ({ sira: i + 1, barkod: b, adet: miktar[b] || 0, birim: kgMi(b) ? "KG" : "Adet", saat, urun: urunler[b], etiket: degisen.includes(b) })),
         createdAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
-    }
+    }), 20000);
   } catch (e) { alert("Kaydedilemedi: " + hataMetni(e)); return; }
   finally { dugme.disabled = false; }
   islemKaydet("manav_alim", (kalemSayisi ? baslik + " — " + kalemSayisi + " ürün; " : "") + fiyatSayisi + " fiyat güncellendi", "", kalemSayisi ? sube : undefined);
+  if (sonuc === "bekliyor") { alert("⏳ İnternet çok yavaş. Kayıt sırada bekliyor ve bağlantı gelince gidecek.\nYeniden kaydetmeyin; Yönetim → Faturalar'da göründüğünü kontrol edin."); return; }
   alert("✅ Kaydedildi." + (kalemSayisi ? "\n'" + baslik + "' faturasını Yönetim → Faturalar'dan Excel indirebilirsiniz." : ""));
   manavCiz();
 }
@@ -2254,7 +2260,8 @@ async function bekleyenleriGonder() {
     if (gonderilenler.has(x.id)) continue;
     const ref = db.collection("invoices").doc(x.id);
     try {
-      const s = await ref.get({ source: "server" });   // Firestore kendi kuyruğundan göndermiş olabilir
+      // Firestore kendi kuyruğundan göndermiş olabilir. Kurallar olmayan belgeyi okutmaz: "izin yok" yanıtı "henüz yok" demektir.
+      const s = await ref.get({ source: "server" }).catch(e => { if (e && e.code === "permission-denied") return { exists: false }; throw e; });
       if (!aktifKullanici || aktifKullanici.id !== uid) return;
       if (!s.exists) await ref.set(zamanDamgali(x.payload));
       bekleyenYaz(uid, x.id, null);
