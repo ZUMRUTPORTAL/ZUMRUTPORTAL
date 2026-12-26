@@ -1384,6 +1384,12 @@ td {
     <div class="modal-barkod" id="modalBarkod"></div>
     <div class="modal-mevcut" id="modalMevcut"></div>
     <div id="adim1">
+      <div id="modalKayitsiz" style="display:none;">
+        <div class="not" style="margin-top:4px;">Bu ürün listede yok. Adını yazarsanız faturaya adıyla girer ve yöneticiye bildirilir.</div>
+        <input type="text" id="modalUrunAdi" maxlength="120" autocomplete="off" enterkeyhint="next" placeholder="Ürün adı (biliyorsanız)" aria-label="Ürün adı" onkeydown="if(event.key==='Enter'){event.preventDefault();adimGit(2);}">
+        <input type="file" id="modalFoto" accept="image/*" capture="environment" style="display:none;" onchange="modalFotoSecildi(this)">
+        <button type="button" class="btn btn-warn" id="btnModalFoto" onclick="$('modalFoto').click()">📸 Fotoğraf ekle</button>
+      </div>
       <button class="btn btn-success" onclick="adimGit(2)">✔️ Evet, doğru</button>
       <button class="btn btn-gray" onclick="adetIptal()">🔄 Hayır, tekrar okut</button>
     </div>

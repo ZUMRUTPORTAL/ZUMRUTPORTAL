@@ -609,6 +609,42 @@ async function kayitsizBarkodKameraBaslat() {
   }
 }
 
+function bildirimYaz(barkod, aciklama, foto) {
+  return db.collection("unlisted").add({
+    barkod,
+    not: aciklama,
+    fotoBase64: foto,
+    ownerUid: aktifKullanici.id,
+    personel: aktifKullanici.ad,
+    subeId: aktifSayimSubesi(),
+    tarih: new Date().toLocaleString("tr-TR"),
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  });
+}
+
+/* Soru penceresinden bildirim: listede olmayan ürün faturaya eklenirken adı ve fotoğrafı yöneticiye kendiliğinden gider. */
+let modalFotoData = "";
+const bildirilenler = new Set();   // aynı barkod bu oturumda bir kez bildirilir
+function modalFotoSecildi(input) {
+  const f = input.files && input.files[0];
+  if (!f || !f.type.startsWith("image/")) return;
+  const r = new FileReader();
+  r.onload = () => { modalFotoData = String(r.result || ""); $("btnModalFoto").innerText = "✅ Fotoğraf eklendi"; };
+  r.readAsDataURL(f);
+}
+async function modaldanBildir(barkod, ad, fotoHam) {
+  if (bildirilenler.has(barkod)) return;
+  bildirilenler.add(barkod);
+  try {
+    let foto = "";
+    try { foto = await fotoKucult(fotoHam); } catch (e) {}
+    await bildirimYaz(barkod, ad, foto.length > 850000 ? "" : foto);
+  } catch (e) {
+    bildirilenler.delete(barkod);
+    uyari("Ürün faturaya eklendi ama yöneticiye bildirilemedi: " + hataMetni(e), true);
+  }
+}
+
 async function kayitsizUrunGonder() {
   const barkod = $("kayitsizBarkod").value.trim();
   const aciklama = $("kayitsizNot").value.trim();
@@ -617,16 +653,7 @@ async function kayitsizUrunGonder() {
   try {
     const foto = await fotoKucult(kayitsizFotoData);
     if (foto.length > 850000) { alert("Fotoğraf çok büyük. Daha küçük bir fotoğraf seçin."); return; }
-    await db.collection("unlisted").add({
-      barkod,
-      not: aciklama,
-      fotoBase64: foto,
-      ownerUid: aktifKullanici.id,
-      personel: aktifKullanici.ad,
-      subeId: aktifSayimSubesi(),
-      tarih: new Date().toLocaleString("tr-TR"),
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    await bildirimYaz(barkod, aciklama, foto);
     await kayitsizModalKapat();
     uyari("📤 Ürün bildirimi yöneticiye gönderildi.");
   } catch (e) {
@@ -1909,6 +1936,14 @@ function adetSor(b) {
   $("modalBarkod").innerText = b;
   $("modalUrun").innerText = urunAdi(b) || "Kayıtsız barkod";
   $("modalUrun").className = "modal-urun" + (urunAdi(b) ? "" : " yok");
+  // Listede olmayan üründe ad ve fotoğraf aynı pencerede istenir.
+  const m = aktifKalemler.find(x => x.barkod === b);
+  $("modalKayitsiz").style.display = urunAdi(b) || (m && m.urun) ? "none" : "block";
+  $("modalUrunAdi").value = "";
+  $("modalFoto").value = "";
+  $("btnModalFoto").innerText = "📸 Fotoğraf ekle";
+  modalFotoData = "";
+  if (!urunAdi(b) && m && m.urun) $("modalUrun").innerText = m.urun + " (kayıtsız)";
   $("okunduUyari").style.display = "none";   // önceki ürünün bildirimi soruyu kapatmasın
   $("adetModal").style.display = "flex";
   adimGit(1);
@@ -1962,12 +1997,19 @@ function adetOnayla() {
   if (a === null) { $("modalMevcut").innerText = "⚠️ " + miktarUyari(kgMi(b)); $("modalAdet").focus(); return; }
   $("barkodGiris").value = b;
   $("adet").value = a;
-  const ok = kalemEkle(true);
-  const s = (aktifKalemler.find(x => x.barkod === b) || {}).sira;
+  const ok = kalemEkle(true), kalem = aktifKalemler.find(x => x.barkod === b) || {}, s = kalem.sira;
+  const kayitsiz = ok && !urunAdi(b), ad = $("modalUrunAdi").value.trim().slice(0, 120);
+  if (kayitsiz) {
+    kalem.kayitsiz = true;
+    if (ad) kalem.urun = ad;
+    tabloCiz();
+    taslakKaydet();
+    if (ad || modalFotoData) modaldanBildir(b, ad, modalFotoData);
+  }
   adetModalKapat();
   if (ok) {
     bip();
-    uyari("✅ #" + s + " EKLENDİ: " + (urunAdi(b) || b) + " × " + sayiYaz(a) + (kgMi(b) ? " KG" : "") + "\nSıradaki barkodu okutun");
+    uyari("✅ #" + s + " EKLENDİ: " + (urunAdi(b) || kalem.urun || b) + " × " + sayiYaz(a) + (kgMi(b) ? " KG" : "") + "\nSıradaki barkodu okutun");
   }
 }
 
@@ -2114,7 +2156,7 @@ function tabloCiz() {
   $("kalemTablosu").innerHTML = aktifKalemler.map((k, i) => ({ k, i })).reverse().map(x =>
     '<tr>' +
       '<td><span class="badge">#' + esc(x.k.sira) + '</span></td>' +
-      '<td>' + (urunAdi(x.k.barkod) ? '<span class="kalem-ad">' + esc(urunAdi(x.k.barkod)) : '<span class="kalem-ad yok">Kayıtsız barkod') + '</span>' +
+      '<td>' + (urunAdi(x.k.barkod) ? '<span class="kalem-ad">' + esc(urunAdi(x.k.barkod)) : '<span class="kalem-ad yok">' + (x.k.urun ? esc(x.k.urun) + ' (kayıtsız)' : 'Kayıtsız barkod')) + '</span>' +
         '<span class="kalem-barkod">' + esc(barkodGoster(x.k.barkod)) + '</span> <button type="button" class="qty-btn barkod-duzelt" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt" aria-label="Barkodu düzelt">✏️</button></td>' +
       '<td>' +
         '<div class="qty-control">' +
