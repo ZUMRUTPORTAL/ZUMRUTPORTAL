@@ -89,6 +89,9 @@ const IZIN_ETIKETLERI = {
 };
 let copFaturalar = {};
 let urunSurum = 0;           // cihazdaki ürün listesinin sürümü
+let urunIzli = 0;            // cihazdaki "izli" sayacı: parça zamanı güncellenerek yapılan değişiklikler
+let sonMetaIzli = 0;
+let kovaZamani = null;       // indirilen parçaların en yeni değişiklik zamanı { s, n }
 let sonMetaSurum = -1;       // sunucudaki en son görülen sürüm
 let urunKovalarOturumdaCekildi = false;
 
@@ -312,7 +315,8 @@ auth.onAuthStateChanged(user => {
     tumFaturalar = {};
     copFaturalar = {};
     urunler = {};
-    urunSurum = 0;
+    urunSurum = urunIzli = 0;
+    kovaZamani = null;
     sonMetaSurum = -1;
     urunKovalarOturumdaCekildi = false;
     subeFiltre = "";
@@ -959,7 +963,7 @@ function urunHaritasiGecerli(o) {
 let urunOnbellekZamanlayici = null;
 function urunOnbellegiKaydet() {
   clearTimeout(urunOnbellekZamanlayici);
-  urunOnbellekZamanlayici = setTimeout(() => idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() }), 800);
+  urunOnbellekZamanlayici = setTimeout(() => idbYaz("urunListesi", { surum: urunSurum, izli: urunIzli, kovaZamani, urunler, zaman: Date.now() }), 800);
 }
 function urunArayuziniYenile() {
   if (!aktifKullanici) return;
@@ -998,6 +1002,37 @@ function urunDurumuGuncelle() {
   el.innerHTML = html;
 }
 // 64 kovayı sunucudan indirip belleğe ve IndexedDB'ye yazar. { ok, sayi, hata } döndürür.
+function kovaZamaniIlerlet(t) {
+  if (!t || typeof t.seconds !== "number") return;
+  const n = t.nanoseconds || 0;
+  if (!kovaZamani || t.seconds > kovaZamani.s || t.seconds === kovaZamani.s && n > kovaZamani.n) kovaZamani = { s: t.seconds, n };
+}
+
+/* Yalnızca değişen parçaları indirir (tek ürün değişince 64 yerine 1-2 okuma). Yapılamıyorsa false döner, liste tamamen indirilir.
+   Aradaki bütün değişiklikler "izli" değilse (eski sürüm bir cihaz yazmışsa) silinen ürün kaçabileceğinden kullanılmaz. */
+async function urunDegisenleriCek(surum, izli) {
+  if (urunCekiliyor || !kovaZamani || !urunHaritasiGecerli(urunler) || surum <= urunSurum || surum - urunSurum !== izli - urunIzli) return false;
+  urunCekiliyor = true;
+  try {
+    const ks = await idbSure(db.collection("productBuckets").where("updatedAt", ">", new firebase.firestore.Timestamp(kovaZamani.s, kovaZamani.n)).get({ source: "server" }), 15000);
+    if (!ks) return false;
+    const yeni = Object.assign({}, urunler), degisen = new Set();
+    ks.forEach(d => degisen.add(d.id));
+    if (degisen.size) for (const b in yeni) if (degisen.has(urunKovaId(b))) delete yeni[b];
+    ks.forEach(d => { Object.assign(yeni, kovaUrunleri(d.data())); kovaZamaniIlerlet(d.data().updatedAt); });
+    if (!urunHaritasiGecerli(yeni)) return false;
+    urunler = yeni;
+    urunSurum = surum;
+    urunIzli = izli;
+    urunArayuziniYenile();
+    await idbYaz("urunListesi", { surum: urunSurum, izli: urunIzli, kovaZamani, urunler, zaman: Date.now() });
+    return true;
+  } catch (e) {
+    console.warn("Değişen ürünler alınamadı, liste tamamen indirilecek", e);
+    return false;
+  } finally { urunCekiliyor = false; }
+}
+
 async function urunKovalariCek(surum, metaYok) {
   if (urunCekiliyor) { urunCekimTekrar = true; return { ok: false, sayi: 0, hata: "Başka bir indirme sürüyor" }; }
   urunCekiliyor = true;
@@ -1044,6 +1079,9 @@ async function urunKovalariCek(surum, metaYok) {
       {
         urunler = yeni;
         urunSurum = surum;
+        urunIzli = sonMetaIzli;
+        kovaZamani = null;
+        ks.forEach(d => kovaZamaniIlerlet(d.data().updatedAt));
         urunKovalarOturumdaCekildi = true;
         sonuc = { ok: true, sayi: Object.keys(yeni).length, hata: "" };
         urunArayuziniYenile();   // önce ekran: önbellek yazımı takılsa bile ürün adları görünür
@@ -1054,7 +1092,7 @@ async function urunKovalariCek(surum, metaYok) {
             await db.collection("meta").doc("urunListesi").set({ surum: 1, guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: aktifKullanici.ad });
           } catch (e) { urunSurum = 0; }
         }
-        await idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() });
+        await idbYaz("urunListesi", { surum: urunSurum, izli: urunIzli, kovaZamani, urunler, zaman: Date.now() });
       }
     }
   } catch (e) {
@@ -1076,6 +1114,8 @@ function urunListesiBaslat() {
     if (o && urunHaritasiGecerli(o.urunler) && !Object.keys(urunler).length) {
       urunler = o.urunler;
       urunSurum = +o.surum || 0;
+      urunIzli = +o.izli || 0;
+      kovaZamani = o.kovaZamani || null;
       urunArayuziniYenile();
     }
   });
@@ -1085,6 +1125,7 @@ function urunListesiBaslat() {
     await onbellekHazir;
     if (!aktifKullanici) return;
     const surum = snap.exists ? (+snap.data().surum || 0) : 0;
+    const izli = sonMetaIzli = snap.exists ? (+snap.data().izli || 0) : 0;
     sonMetaSurum = surum;
     birimEk = (snap.exists && snap.data().birimEk) || {};
     if (snap.metadata.hasPendingWrites) return;   // kendi yazımız: urunYaz() sürümü zaten ilerletir
@@ -1094,7 +1135,11 @@ function urunListesiBaslat() {
     if (snap.metadata.fromCache) return;          // sunucu onayını bekle
     if (snap.exists && surum === urunSurum) return;
     if (!snap.exists && urunKovalarOturumdaCekildi) return;
-    urunKovalariCek(surum, !snap.exists);
+    if (snap.exists && await urunDegisenleriCek(surum, izli)) {
+      if (sonMetaSurum !== urunSurum && !urunCekiliyor) urunKovalariCek(sonMetaSurum, false);   // indirirken yeni değişiklik geldi
+      return;
+    }
+    urunKovalariCek(sonMetaSurum, !snap.exists);
   }, e => {
     $("bulutDurum").innerText = "Ürün sürümü okunamadı: " + hataMetni(e);
     // Kurallar yayınlanmadıysa veya meta okunamıyorsa liste boş kalmasın: kovalar doğrudan indirilir.
@@ -1133,16 +1178,18 @@ async function urunYaz(batchDoldur, islem, ozet, hedef, metaEk) {
   batch.set(db.collection("meta").doc("urunListesi"), {
     ...metaEk,
     surum: firebase.firestore.FieldValue.increment(1),
+    izli: firebase.firestore.FieldValue.increment(1),   // bu sürüm, değiştirdiği her parçanın updatedAt alanını günceller
     guncelleme: firebase.firestore.FieldValue.serverTimestamp(),
     guncelleyen: aktifKullanici.ad
   }, { merge: true });
   // Sunucu onayı (includeMetadataChanges) commit() dönmeden gelebilir; kendi yazımız için beklenen sürüm önceden işlenir.
-  const eskiSurum = urunSurum;
-  if (senkron) urunSurum = sonMetaSurum + 1;
+  const eskiSurum = urunSurum, eskiIzli = urunIzli;
+  if (senkron) { urunSurum = sonMetaSurum + 1; urunIzli = sonMetaIzli + 1; }
   try {
     await batch.commit();
   } catch (e) {
     urunSurum = eskiSurum;
+    urunIzli = eskiIzli;
     throw e;
   }
   urunOnbellegiKaydet();
@@ -1190,7 +1237,7 @@ async function urunSil(b) {
   try {
     const ad = urunler[b] || "";
     await urunYaz(batch => {
-      batch.update(db.collection("productBuckets").doc(urunKovaId(b)), new firebase.firestore.FieldPath("items", b), firebase.firestore.FieldValue.delete());
+      batch.update(db.collection("productBuckets").doc(urunKovaId(b)), new firebase.firestore.FieldPath("items", b), firebase.firestore.FieldValue.delete(), "updatedAt", firebase.firestore.FieldValue.serverTimestamp());
     }, "urun_sil", b + " — " + ad, "");
     delete urunler[b];
     urunMetniniDoldur();
@@ -1217,7 +1264,7 @@ async function urunDuzenle(eskiB) {
       const yeniRef = db.collection("productBuckets").doc(urunKovaId(yeniB));
       batch.set(yeniRef, { items: { [yeniB]: yeniAd }, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
       if (barkodDegisti) {
-        batch.update(db.collection("productBuckets").doc(urunKovaId(eskiB)), new firebase.firestore.FieldPath("items", eskiB), firebase.firestore.FieldValue.delete());
+        batch.update(db.collection("productBuckets").doc(urunKovaId(eskiB)), new firebase.firestore.FieldPath("items", eskiB), firebase.firestore.FieldValue.delete(), "updatedAt", firebase.firestore.FieldValue.serverTimestamp());
       }
     }, "urun_duzenle", eskiB + " — " + urunler[eskiB] + "  →  " + yeniB + " — " + yeniAd, "");
     if (barkodDegisti) delete urunler[eskiB];
