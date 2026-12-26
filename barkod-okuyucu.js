@@ -90,7 +90,7 @@ class BarkodOkuyucu {
     }
     try {
       await new Promise((tamam, hata) => {
-        const w = this.isci = new Worker("barkod-isci.js?v=20261226-4");
+        const w = this.isci = new Worker("barkod-isci.js?v=20261226-5");
         w.onerror = () => hata(new Error("Barkod okuyucu dosyaları yüklenemedi. İnterneti kontrol edip tekrar deneyin."));
         w.onmessage = ({ data }) => {
           if (data.hazir) tamam();
