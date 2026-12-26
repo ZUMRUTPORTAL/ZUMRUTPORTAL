@@ -1297,7 +1297,7 @@ function barkodsuzAnahtar(ad) {
 }
 function barkodGoster(b) { return String(b == null ? "" : b).startsWith("BZ-") ? "Barkodsuz" : b; }
 function stokSatirlariniCoz(satirlar) {
-  let k = { b: 0, ad: 1, a: 2, s: 3, k: -1, g: -1, br: -1, tz: -1, mr: -1, gr: -1, k2: -1 }, bas = -1;
+  let k = { b: 0, ad: 1, a: 2, s: 3, k: -1, g: -1, br: -1, tz: -1 }, bas = -1, bizim = false;
   for (let i = 0; i < Math.min(satirlar.length, 10) && bas < 0; i++) {
     const h = Array.from(satirlar[i] || [], baslikSade);
     const b = h.findIndex(x => x.includes("barkod"));
@@ -1305,16 +1305,24 @@ function stokSatirlariniCoz(satirlar) {
     const bul = f => h.findIndex((x, n) => n !== b && !x.includes("tarih") && f(x));
     const ad = bul(x => /(urun|stok|mal).*(ad|isim)|^adi?$|aciklama/.test(x));
     bas = i;
-    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x) && !x.includes("kdv")), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x) && !x.includes("kdv")), k: bul(x => /^kdv(\s*oran.*)?$|^(alis|satis)\s*kdv/.test(x)), g: bul(x => /grup.*1$|^grup( adi)?$/.test(x)), br: bul(x => /^((olcu|ölcü|ölçü|stok)\s*)?birimi?$/.test(x)), tz: bul(x => /^[oö]zel\s*kod\s*-?\s*3$/.test(x)), mr: bul(x => x === "marka"), gr: bul(x => /^[uü]r[uü]n grubu$/.test(x)), k2: bul(x => /^satis\s*kdv/.test(x)) };
+    bizim = h.includes("marka") && h.some(x => /^[uü]r[uü]n grubu$/.test(x));   // uygulamadan indirilen stok listesi
+    k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x) && !x.includes("kdv")), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x) && !x.includes("kdv")), k: bul(x => /^kdv(\s*oran.*)?$|^(alis|satis)\s*kdv/.test(x)), g: bul(x => /grup.*1$|^grup( adi)?$/.test(x)), br: bul(x => /^((olcu|ölcü|ölçü|stok)\s*)?birimi?$/.test(x)), tz: bul(x => /^[oö]zel\s*kod\s*-?\s*3$/.test(x)) };
   }
   const urunListesi = {}, fiyatlar = {}, birimler = {};   // birimler: yalnız dosyada birim bilgisi varsa dolar
   let atlanan = 0;
   satirlar.forEach((s, i) => {
     if (i <= bas) return;
     let barkod = String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "");
-    const ad = String(s[k.ad] == null ? "" : s[k.ad]).trim();
+    let ad = String(s[k.ad] == null ? "" : s[k.ad]).trim();
     if (!ad) return;
     if (i === 0 && bas < 0 && !/^\d+$/.test(barkod)) return;   // tanınmayan başlık satırı
+    // İndirirken otomatik yazılan ad ve KDV, dosya geri yüklenince ürün listesini değiştirmez; yalnız elle değiştirilen değer alınır.
+    let otoKdv = null;
+    if (bizim && typeof urunCozumle === "function") {
+      if (!barkod) barkod = Object.keys(urunler).find(b => b.startsWith("BZ-") && buyukAd(urunler[b]) === ad) || "";
+      if (urunler[barkod] && buyukAd(urunler[barkod]) === ad) ad = urunler[barkod];
+      otoKdv = urunCozumle(ad).kdv;
+    }
     if (!barkod) barkod = barkodsuzAnahtar(ad);
     if (!gecerliBarkod(barkod)) { atlanan++; return; }
     urunListesi[barkod] = ad;
@@ -1324,22 +1332,10 @@ function stokSatirlariniCoz(satirlar) {
     const f = {}, alis = k.a >= 0 ? fiyatCoz(s[k.a]) : null, satis = k.s >= 0 ? fiyatCoz(s[k.s]) : null;
     if (alis) f.a = alis;                  // 0 = fiyat girilmemiş
     if (satis) f.s = satis;
-    let kdv = k.k >= 0 ? fiyatCoz(s[k.k]) : null;
-    // İki KDV sütunundan yalnız biri düzeltilmişse düzeltilen geçerlidir (öbüründe otomatik oran duruyordur).
-    if (k.gr >= 0 && k.k2 >= 0 && k.k2 !== k.k && typeof urunCozumle === "function") {
-      const k2 = fiyatCoz(s[k.k2]);
-      if (k2 !== null && (kdv === null || kdv === urunCozumle(ad).kdv)) kdv = k2;
-    }
-    if (kdv !== null) f.k = kdv;                   // %0 KDV geçerli bir değerdir
+    const kdv = k.k >= 0 ? fiyatCoz(s[k.k]) : null;
+    if (kdv !== null && kdv !== otoKdv) f.k = kdv;                   // %0 KDV geçerli bir değerdir
     if (k.g >= 0) f.m = baslikSade(s[k.g]) === "manav" ? 1 : 0;   // Manav bölümü bu işarete göre listelenir
-    // Uygulamadan indirilip düzeltilmiş dosya: yalnızca otomatik bulunandan farklı olan değer "elle düzeltildi" diye saklanır.
-    if ((k.mr >= 0 || k.gr >= 0) && typeof urunCozumle === "function") {
-      const o = urunCozumle(ad), al = n => n < 0 || s[n] == null ? "" : String(s[n]).trim().slice(0, 60), mr = al(k.mr), gr = al(k.gr);
-      if (mr) f.mr = mr === o.marka ? "" : mr;
-      if (gr) f.gr = gr === o.grup ? "" : gr;
-      if (kdv !== null) f.kk = o.kdv !== null && kdv !== o.kdv ? 1 : 0;
-    }
-    if (alis || satis || kdv !== null || k.g >= 0 || f.mr || f.gr) fiyatlar[barkod] = f;
+    if (alis || satis || kdv !== null || k.g >= 0) fiyatlar[barkod] = f;
   });
   return { urunler: urunListesi, fiyatlar, birimler, atlanan };
 }
@@ -1540,8 +1536,8 @@ async function stokListesiIndir() {
   uyari("⏳ Excel hazırlanıyor…");
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
   const satirlar = Object.keys(urunler).map(b => {
-    const f = fiyat[b] || {}, kt = katalogBilgisi(urunler[b], f);
-    return [b.startsWith("BZ-") ? "" : b, urunler[b], f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, kt.eski];
+    const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f);
+    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, kt.eski];
   });
   const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Kayıtlı Kdv"]].concat(satirlar));
   ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 24 }, { wch: 11 }];
@@ -2862,21 +2858,21 @@ async function eskiVerileriAktar() {
 /* EXCEL & CSV DIŞA AKTARIM */
 const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Kayıtlı Kdv"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
 
-/* Excel'deki marka, grup ve KDV: ürün adından bulunur (katalog.js). Stok Excel'inde elle düzeltilen değer (f.mr, f.gr, f.kk) hep önceliklidir.
-   eski: kayıtlı KDV belirlenenden farklıysa o oran; kontrol için ayrı sütunda gösterilir. */
-function katalogBilgisi(ad, f) {
-  const o = typeof urunCozumle === "function" ? urunCozumle(ad || "") : { marka: "", grup: "", kdv: null };
-  const kdv = f.kk || o.kdv === null ? f.k : o.kdv;
-  return { marka: f.mr || o.marka, grup: f.gr || o.grup || (f.m === 1 ? "Meyve Sebze" : ""), kdv: kdv === undefined ? "" : kdv, eski: f.k !== undefined && f.k !== kdv ? f.k : "" };
+/* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js).
+   Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; eski: belirlenenden farklı olan kayıtlı oran. */
+function excelBilgisi(ad, f) {
+  if (typeof urunCozumle !== "function") return { ad, marka: "", grup: "", kdv: f.k === undefined ? "" : f.k, eski: "" };
+  const o = urunCozumle(ad || ""), kdv = o.kdv === null ? f.k : o.kdv;
+  return { ad: buyukAd(ad), marka: o.marka, grup: o.grup === GRUPSUZ && f.m === 1 ? "MEYVE SEBZE" : o.grup, kdv: kdv === undefined ? "" : kdv, eski: f.k !== undefined && f.k !== kdv ? f.k : "" };
 }
 
 function satirlariHazirla(f, fiyatlar) {
   return (f.kalemler || []).map(k => {
-    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, ad = k.urun || urunAdi(k.barkod), kt = katalogBilgisi(ad, fy);
+    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(k.urun || urunAdi(k.barkod), fy);
     return [
     k.sira,
     barkodGoster(k.barkod),
-    ad,
+    kt.ad,
     k.adet,
     fy.s === undefined ? "" : fy.s,
     fy.a === undefined ? "" : fy.a,
