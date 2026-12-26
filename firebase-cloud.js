@@ -1297,7 +1297,7 @@ function barkodsuzAnahtar(ad) {
 }
 function barkodGoster(b) { return String(b == null ? "" : b).startsWith("BZ-") ? "Barkodsuz" : b; }
 function stokSatirlariniCoz(satirlar) {
-  let k = { b: 0, ad: 1, a: 2, s: 3, k: -1, g: -1, br: -1, tz: -1 }, bas = -1, bizim = false;
+  let k = { b: 0, ad: 1, a: 2, s: 3, k: -1, g: -1, br: -1, tz: -1 }, bas = -1, bizim = false, eskiBicim = false;
   for (let i = 0; i < Math.min(satirlar.length, 10) && bas < 0; i++) {
     const h = Array.from(satirlar[i] || [], baslikSade);
     const b = h.findIndex(x => x.includes("barkod"));
@@ -1306,6 +1306,7 @@ function stokSatirlariniCoz(satirlar) {
     const ad = bul(x => /(urun|stok|mal).*(ad|isim)|^adi?$|aciklama/.test(x));
     bas = i;
     bizim = h.includes("marka") && h.some(x => /^[uü]r[uü]n grubu$/.test(x));   // uygulamadan indirilen stok listesi
+    eskiBicim = h.includes("kayitli kdv");   // v20261226-5 dosyası: KDV sütunu hiç alınmaz
     k = { b, ad: ad >= 0 ? ad : 1, a: bul(x => /alis|^a\.\s*birim fiyat/.test(x) && !x.includes("kdv")), s: bul(x => /satis|^s\.\s*birim fiyat/.test(x) && !x.includes("kdv")), k: bul(x => /^kdv(\s*oran.*)?$|^(alis|satis)\s*kdv/.test(x)), g: bul(x => /grup.*1$|^grup( adi)?$/.test(x)), br: bul(x => /^((olcu|ölcü|ölçü|stok)\s*)?birimi?$/.test(x)), tz: bul(x => /^[oö]zel\s*kod\s*-?\s*3$/.test(x)) };
   }
   const urunListesi = {}, fiyatlar = {}, birimler = {};   // birimler: yalnız dosyada birim bilgisi varsa dolar
@@ -1316,12 +1317,10 @@ function stokSatirlariniCoz(satirlar) {
     let ad = String(s[k.ad] == null ? "" : s[k.ad]).trim();
     if (!ad) return;
     if (i === 0 && bas < 0 && !/^\d+$/.test(barkod)) return;   // tanınmayan başlık satırı
-    // İndirirken otomatik yazılan ad ve KDV, dosya geri yüklenince ürün listesini değiştirmez; yalnız elle değiştirilen değer alınır.
-    let otoKdv = null;
+    // İndirirken büyük harfe çevrilen ad, dosya geri yüklenince ürün listesini değiştirmez; yalnız elle değiştirilen ad alınır.
     if (bizim && typeof urunCozumle === "function") {
       if (!barkod) barkod = Object.keys(urunler).find(b => b.startsWith("BZ-") && buyukAd(urunler[b]) === ad) || "";
       if (urunler[barkod] && buyukAd(urunler[barkod]) === ad) ad = urunler[barkod];
-      otoKdv = urunCozumle(ad).kdv;
     }
     if (!barkod) barkod = barkodsuzAnahtar(ad);
     if (!gecerliBarkod(barkod)) { atlanan++; return; }
@@ -1333,11 +1332,21 @@ function stokSatirlariniCoz(satirlar) {
     if (alis) f.a = alis;                  // 0 = fiyat girilmemiş
     if (satis) f.s = satis;
     const kdv = k.k >= 0 ? fiyatCoz(s[k.k]) : null;
-    if (kdv !== null && kdv !== otoKdv) f.k = kdv;                   // %0 KDV geçerli bir değerdir
+    if (kdv !== null) f.k = kdv;                   // %0 KDV geçerli bir değerdir
     if (k.g >= 0) f.m = baslikSade(s[k.g]) === "manav" ? 1 : 0;   // Manav bölümü bu işarete göre listelenir
     if (alis || satis || kdv !== null || k.g >= 0) fiyatlar[barkod] = f;
   });
-  return { urunler: urunListesi, fiyatlar, birimler, atlanan };
+  return { urunler: urunListesi, fiyatlar, birimler, atlanan, bizim, eskiBicim };
+}
+/* Uygulamadan indirilmiş stok listesi geri yüklenirken: indirirken otomatik yazılmış KDV kayıtlı oranın yerine geçmez.
+   kayitli: o anki fiyat kayıtları. Dosyadaki oran bugün yazılacak otomatik orandan farklıysa elle değiştirilmiştir, alınır. */
+function otomatikKdvAyikla(okunan, kayitli) {
+  if (!okunan.bizim) return;
+  for (const b in okunan.fiyatlar) {
+    const f = okunan.fiyatlar[b];
+    if (f.k !== undefined && (okunan.eskiBicim || f.k === excelBilgisi(okunan.urunler[b], kayitli[b] || {}).kdv)) delete f.k;
+    if (!Object.keys(f).length) delete okunan.fiyatlar[b];
+  }
 }
 
 // Fiyatlar ürün listesinden ayrı tutulur: fiyatKovalari koleksiyonunu yalnızca yönetici okuyup yazabilir (firestore.rules).
@@ -1537,10 +1546,10 @@ async function stokListesiIndir() {
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
   const satirlar = Object.keys(urunler).map(b => {
     const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f);
-    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, kt.eski];
+    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup];
   });
-  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Kayıtlı Kdv"]].concat(satirlar));
-  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 24 }, { wch: 11 }];
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu"]].concat(satirlar));
+  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 30 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
   XLSX.writeFile(wb, "Stok_Listesi_" + tarihYmd(new Date()) + ".xlsx");
@@ -1570,6 +1579,7 @@ function urunDosyaYukle(i) {
       const wb = excelMi ? XLSX.read(r.result, { type: "array" }) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
       const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
       const okunan = stokSatirlariniCoz(satirlar), yeni = okunan.urunler, atlanan = okunan.atlanan;
+      if (okunan.bizim && aktifKullanici.rol === "admin") otomatikKdvAyikla(okunan, await fiyatlariOku());
       const toplam = Object.keys(yeni).length, fiyatli = Object.keys(okunan.fiyatlar).length;
       const admin = aktifKullanici.rol === "admin";
       if (!toplam) { alert("Dosyada barkod ve ürün adı bulunamadı."); return; }
@@ -2856,14 +2866,17 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Kayıtlı Kdv"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js).
-   Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; eski: belirlenenden farklı olan kayıtlı oran. */
+   Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
+   Cinsi hiç anlaşılmayan üründe 0 yerine boş bırakılır. Yalnız basılı kitapta 0 geçerlidir (istisna). */
 function excelBilgisi(ad, f) {
-  if (typeof urunCozumle !== "function") return { ad, marka: "", grup: "", kdv: f.k === undefined ? "" : f.k, eski: "" };
-  const o = urunCozumle(ad || ""), kdv = o.kdv === null ? f.k : o.kdv;
-  return { ad: buyukAd(ad), marka: o.marka, grup: o.grup === GRUPSUZ && f.m === 1 ? "MEYVE SEBZE" : o.grup, kdv: kdv === undefined ? "" : kdv, eski: f.k !== undefined && f.k !== kdv ? f.k : "" };
+  if (typeof urunCozumle !== "function") return { ad, marka: "", grup: "", kdv: f.k === undefined ? "" : f.k };
+  const o = urunCozumle(ad || ""), manav = o.grup === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
+  let kdv = o.kdv;
+  if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.grup === "KITAP" && f.k === 0 ? 0 : "");
+  return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : o.grup, kdv };
 }
 
 function satirlariHazirla(f, fiyatlar) {
@@ -2886,8 +2899,7 @@ function satirlariHazirla(f, fiyatlar) {
     k.etiket ? ETIKET_ISARETI : "",
     kalemKg(k) ? "KG" : "Adet",
     kt.marka,
-    kt.grup,
-    kt.eski
+    kt.grup
     ];
   });
 }
@@ -2899,7 +2911,7 @@ async function excelIndir(ozelId) {
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
   const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari())));
-  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 24 }, { wch: 11 }];
+  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Fatura");
   XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
@@ -2944,7 +2956,7 @@ async function topluExcelIndir() {
   XLSX.utils.book_append_sheet(wb, wsOzet, "Fatura Özeti");
 
   const wsKalem = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(tumKalemSatirlar));
-  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 24 }, { wch: 11 }];
+  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
   XLSX.utils.book_append_sheet(wb, wsKalem, "Tüm Kalemler");
 
   const dosyaAdi = "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xlsx";
