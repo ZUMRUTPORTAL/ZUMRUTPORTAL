@@ -1344,7 +1344,7 @@ function otomatikKdvAyikla(okunan, kayitli) {
   if (!okunan.bizim) return;
   for (const b in okunan.fiyatlar) {
     const f = okunan.fiyatlar[b];
-    if (f.k !== undefined && (okunan.eskiBicim || f.k === excelBilgisi(okunan.urunler[b], kayitli[b] || {}).kdv)) delete f.k;
+    if (f.k !== undefined && (okunan.eskiBicim || f.k === excelBilgisi(okunan.urunler[b], kayitli[b] || {}, b).kdv)) delete f.k;
     if (!Object.keys(f).length) delete okunan.fiyatlar[b];
   }
 }
@@ -1545,7 +1545,7 @@ async function stokListesiIndir() {
   uyari("⏳ Excel hazırlanıyor…");
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
   const satirlar = Object.keys(urunler).map(b => {
-    const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f);
+    const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f, b);
     return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup];
   });
   const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu"]].concat(satirlar));
@@ -2868,20 +2868,20 @@ async function eskiVerileriAktar() {
 /* EXCEL & CSV DIŞA AKTARIM */
 const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
 
-/* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js).
+/* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
    Cinsi hiç anlaşılmayan üründe 0 yerine boş bırakılır. Yalnız basılı kitapta 0 geçerlidir (istisna). */
-function excelBilgisi(ad, f) {
+function excelBilgisi(ad, f, barkod) {
   if (typeof urunCozumle !== "function") return { ad, marka: "", grup: "", kdv: f.k === undefined ? "" : f.k };
-  const o = urunCozumle(ad || ""), manav = o.grup === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
+  const o = urunCozumle(ad || "", String(barkod || "")), manav = o.ana === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
   let kdv = o.kdv;
-  if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.grup === "KITAP" && f.k === 0 ? 0 : "");
+  if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.ana === "KITAP" && f.k === 0 ? 0 : "");
   return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : o.grup, kdv };
 }
 
 function satirlariHazirla(f, fiyatlar) {
   return (f.kalemler || []).map(k => {
-    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(k.urun || urunAdi(k.barkod), fy);
+    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(k.urun || urunAdi(k.barkod), fy, k.barkod);
     return [
     k.sira,
     barkodGoster(k.barkod),
