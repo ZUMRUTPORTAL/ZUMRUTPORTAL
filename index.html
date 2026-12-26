@@ -937,6 +937,13 @@ td {
   pointer-events: none;
 }
 
+#reader:empty { display: none; }   /* kamera kapalıyken boş siyah kutu görünmesin */
+.kalem-ad { display: block; font-size: 14px; font-weight: 700; color: #202c38; }
+.kalem-ad.yok { color: #b45309; }
+.kalem-barkod { color: #64748b; font-size: 12px; }
+.badge, .btn-del { white-space: nowrap; }
+.barkod-duzelt { width: auto; padding: 0 8px; }
+
 .barkod-ipucu {
   position: absolute;
   left: 8px;
@@ -959,7 +966,7 @@ td {
   margin-top: 8px;
 }
 .kamera-dugmeler .btn { margin: 0; min-height: 46px; padding: 10px 8px; }
-.kamera-dugmeler #btnKamera { grid-column: 1 / -1; }
+.kamera-dugmeler #btnKamera, #reader:empty + .kamera-dugmeler #btnQr { grid-column: 1 / -1; }
 
 #okunduUyari {
   position: fixed;
@@ -1050,6 +1057,18 @@ td {
   color: #4f5d68;
 }
 
+#testSeridi {
+  position: sticky;
+  top: 0;
+  z-index: 2000;
+  padding: 6px 12px;
+  background: #b45309;
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: center;
+}
+
 #guncellemeCubugu {
   position: fixed;
   top: 0;
@@ -1095,6 +1114,8 @@ td {
 .manav-grup summary { cursor: pointer; font-weight: 700; padding: 14px 2px; font-size: 16px; }
 .manav-satir { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-top: 1px solid #eef2f6; font-size: 15px; margin: 0; }
 .manav-satir input { width: 22px; height: 22px; margin: 0; flex: none; }
+.manav-ad { flex: 1; }
+.manav-yildiz { border: 0; background: none; color: #b45309; font-size: 24px; line-height: 1; width: 44px; min-height: 40px; cursor: pointer; }
 .manav-alt { position: sticky; bottom: 8px; }
 .manav-urun { border-bottom: 1px solid #e2e8f0; padding: 10px 0; }
 .manav-kutular { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
@@ -1256,6 +1277,17 @@ td {
   white-space: nowrap;
 }
 
+.orbit-nav button, .orbit-actions button, .orbit-actions .user-tag { white-space: nowrap; }
+.portal-tile .tile-badge { color: #fff; }
+@media (min-width: 1001px) and (max-width: 1400px) {
+  .orbit-header { gap: 8px; }
+  .orbit-brand { min-width: 0; }
+  .orbit-brand small { display: none; }
+  .orbit-nav { gap: 0; }
+  .orbit-nav button { padding: 9px 9px; }
+  .orbit-actions { flex-wrap: nowrap; }
+}
+
 @media (max-width: 1000px) {
   .orbit-nav { display: none; }
   .orbit-brand { min-width: unset; }
@@ -1274,25 +1306,46 @@ td {
     padding: 10px;
     margin-bottom: 14px;
   }
-  .orbit-brand { width: 100%; }
-  .orbit-logo { width: 46px; height: 46px; }
-  .orbit-actions { width: 100%; justify-content: space-between; }
-  .orbit-actions .user-tag { order: 5; width: 100%; text-align: center; }
-  .orbit-icon, .orbit-pass, .orbit-exit { font-size: 11px; padding: 8px; }
+  /* Üst satır: logo + kullanıcı, alt satır: düğmeler */
+  .orbit-header { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center; gap: 8px; }
+  .orbit-brand { grid-column: 1 / 4; min-width: 0; gap: 8px; }
+  .orbit-brand small { display: none; }
+  .orbit-logo { width: 38px; height: 38px; }
+  .orbit-actions { display: contents; }
+  .orbit-actions .user-tag { order: 1; grid-column: 4 / 7; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .orbit-actions .sube-filtre { order: 2; grid-column: 1 / -1; }
+  .orbit-actions .sube-filtre select { flex: 1; }
+  .orbit-icon, .orbit-pass, .orbit-exit { order: 3; grid-column: span 2; font-size: 12px; padding: 8px 6px; min-height: 40px; white-space: nowrap; }
   .orbit-heading { display: block; }
-  .orbit-heading h1 { font-size: 27px; }
+  .orbit-heading h1 { font-size: 24px; }
+  .orbit-heading p { display: none; }
   .orbit-session { display: inline-flex; margin-top: 10px; }
-  .orbit-hero { min-height: 150px; padding: 18px; }
-  .orbit-hero-copy { max-width: 72%; }
-  .orbit-hero-copy h2 { font-size: 17px; }
-  .orbit-hero-art { width: 84px; height: 60px; right: 4%; gap: 2px; }
-  .orbit-hero-art i { height: 30px; width: 2px; }
-  .orbit-hero-art i:nth-child(2n) { height: 42px; width: 4px; }
-  .orbit-hero-art i:nth-child(5n) { height: 36px; width: 5px; }
+  /* Telefonda önce iş düğmeleri, sonra özet kartları gelir */
+  .orbit-hero { display: none; }
+  #portalMenu:not([style*="none"]) { display: flex !important; flex-direction: column; }
+  #portalMenu .kpi-grid { order: 5; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .kpi-card { padding: 12px; }
+  .kpi-value { font-size: 22px; }
   .portal-grid { grid-template-columns: 1fr; }
-  .portal-tile { min-height: 165px; }
+  .portal-tile { min-height: 0; padding: 16px 64px 16px 16px; }
+  .portal-tile strong { margin-top: 0; }
+  .portal-tile::before { top: 50%; right: 16px; transform: translateY(-50%); }
+  #surumRozet { position: static; text-align: center; padding: 14px 0 4px; }
   .row { flex-direction: column; }
   .row > * { width: 100%; }
+  .row.ikili { flex-direction: row; }
+  /* Kalem listesi: tablo yerine satır kartı; ad ve barkod üstte, miktar altta */
+  .kalem-tablo { display: block; }
+  .kalem-tablo thead { display: none; }
+  .kalem-tablo tbody { display: block; }
+  .kalem-tablo tr { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid #edf0f2; }
+  .kalem-tablo td { padding: 0; border: 0; }
+  .kalem-tablo td:nth-child(2) { grid-column: 2 / -1; }
+  .kalem-tablo td:nth-child(3) { grid-column: 2; }
+  .kalem-tablo .qty-btn { width: 42px; height: 42px; font-size: 20px; }
+  .kalem-tablo .barkod-duzelt { width: 34px; height: 34px; font-size: 14px; }
+  .kalem-tablo .badge-qty { min-width: 58px; padding: 9px 10px; font-size: 15px; text-align: center; white-space: nowrap; }
+  .kalem-tablo .btn-del { min-height: 42px; padding: 8px 14px; }
   .filter-grid { grid-template-columns: 1fr; }
   .tabs button { min-width: calc(50% - 8px); }
   .login-card { padding: 22px; }
@@ -1317,8 +1370,8 @@ td {
     <div class="modal-barkod" id="modalBarkod"></div>
     <div class="modal-urun" id="modalUrun"></div>
     <div class="modal-mevcut" id="modalMevcut"></div>
-    <label style="text-align:center;">Kaç adet?</label>
-    <input type="number" id="modalAdet" value="1" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter'){adetOnayla();}">
+    <label style="text-align:center;" id="modalAdetEtiket" for="modalAdet">Kaç adet?</label>
+    <input type="text" id="modalAdet" value="1" inputmode="numeric" autocomplete="off" onkeydown="if(event.key==='Enter'){adetOnayla();}">
     <button class="btn btn-success" onclick="adetOnayla()">✔️ Onayla ve Sıradaki Barkoda Geç</button>
     <button class="btn btn-gray" onclick="adetIptal()">✖️ İptal (Ekleme)</button>
   </div>
@@ -1493,9 +1546,9 @@ td {
         <button type="button" class="btn-inline btn-gray" id="btnUrunYenidenIndir2" style="margin-top:6px;" onclick="urunListesiniYenidenIndir()" title="Ürün adları görünmüyorsa listeyi yeniden indirir">🔄 Ürün adları görünmüyor mu? Listeyi yenile</button>
         <div id="urunOneriler" class="oneri-liste"></div>
 
-        <div class="row">
+        <div class="row ikili">
           <div><label>Fatura Sıra No</label><input type="number" id="siraNo" value="1" min="1"></div>
-          <div><label>Adet</label><input type="number" id="adet" value="1" min="1"></div>
+          <div><label id="adetEtiket" for="adet">Adet</label><input type="text" id="adet" value="1" inputmode="decimal" autocomplete="off"></div>
         </div>
         <div class="row">
           <button class="btn btn-success" onclick="kalemEkle()">➕ Kalemi Faturaya Ekle</button>
@@ -1504,11 +1557,11 @@ td {
       </div>
 
       <div class="card">
-        <h3><span>📋 Eklenen Kalemler (<span id="kalemSayac">0</span> kalem / <span id="toplamAdet">0</span> adet)</span></h3>
+        <h3><span>📋 Eklenen Kalemler (<span id="kalemSayac">0</span> kalem / <span id="toplamAdet">0 adet</span>)</span></h3>
         <div class="not" style="margin-top:0;">Satırlardaki <b>− / +</b> tuşlarıyla veya adedin üzerine tıklayarak miktarı hızlıca düzeltebilirsiniz.</div>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th></th></tr></thead>
+          <table class="kalem-tablo">
+            <thead><tr><th>Sıra</th><th>Ürün / Barkod</th><th>Miktar</th><th></th></tr></thead>
             <tbody id="kalemTablosu"></tbody>
           </table>
         </div>
@@ -1529,7 +1582,7 @@ td {
       <div id="gecmisFaturaOzet"></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th>Saat</th></tr></thead>
+          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Miktar</th><th>Saat</th></tr></thead>
           <tbody id="gecmisDetayTablosu"></tbody>
         </table>
       </div>
@@ -1614,7 +1667,7 @@ td {
 
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Adet</th><th>Saat</th></tr></thead>
+          <thead><tr><th>Sıra</th><th>Barkod / Ürün</th><th>Miktar</th><th>Saat</th></tr></thead>
           <tbody id="detayTablosu"></tbody>
         </table>
       </div>
@@ -1697,7 +1750,7 @@ td {
         <summary class="not" style="cursor:pointer;">Gelişmiş: listeyi metin olarak düzenle (kaydedince listenin tamamı bu metinle değiştirilir)</summary>
         <label>Her satıra bir ürün: <code>barkod;ürün adı</code></label>
         <textarea id="urunMetin" placeholder="8690000000011;Çay 500 gr&#10;8690000000028;Şeker 1 kg"></textarea>
-        <button class="btn btn-gray" onclick="if(confirm('Ürün listesinin tamamı bu metinle değiştirilecek, metinde olmayan ürünler silinecek. Emin misiniz?'))urunleriKaydet()">💾 Listeyi Bu Metinle Değiştir</button>
+        <button class="btn btn-gray" onclick="urunleriKaydet()">💾 Listeyi Bu Metinle Değiştir</button>
       </details>
     </div>
 
@@ -1940,6 +1993,6 @@ function portalBolumAc(bolum, altSekme) {
 }
 </script>
 <script src="barkod-okuyucu.js?v=20261226-2"></script>
-<script src="firebase-cloud.js?v=20261226-2"></script>
+<script src="firebase-cloud.js?v=20261226-3"></script>
 </body>
 </html>
