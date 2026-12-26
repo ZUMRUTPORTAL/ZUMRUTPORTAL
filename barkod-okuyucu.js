@@ -67,6 +67,17 @@ class BarkodOkuyucu {
     if (yeni) try { localStorage.setItem("zumrut_kamera", yeni.deviceId); } catch (e) {}
   }
 
+  /* Sayım sırasında ekran kararmasın. Sekme gizlenince tarayıcı kilidi bırakır; dönünce yeniden alınır. */
+  _ekraniAcikTut() {
+    if (this.uyanik || !navigator.wakeLock) return;
+    this.uyanik = true;
+    navigator.wakeLock.request("screen").then(k => {
+      if (this.durdu) { k.release(); return; }
+      this.ekranKilidi = k;
+      k.addEventListener("release", () => { this.uyanik = false; });
+    }).catch(() => {});
+  }
+
   _ipucuYaz(m) { if (this.ipucu && this.ipucu.textContent !== m) this.ipucu.textContent = m; }
 
   async _cozuculeriHazirla() {
@@ -179,6 +190,9 @@ class BarkodOkuyucu {
       await new Promise(r => setTimeout(r, 30));
       if (this.durdu) return;
       if (beklet() || !this.video.videoWidth || document.hidden) { sonOkuma = Date.now(); continue; }
+      this._ekraniAcikTut();
+      if (this.akis?.getVideoTracks()[0]?.readyState === "ended") { this._ipucuYaz("Kamera bağlantısı kesildi. Kamerayı durdurup yeniden başlatın"); continue; }
+      if (this.video.paused) { this.video.play().catch(() => {}); continue; }   // arama ya da başka uygulamadan dönünce görüntü donuk kalmasın
       try {
         const tur = this.okunanOzet && !this.qr ? ["izle", "izle", "derin", "izle", "izle", "tam"][i % 6] : turlar[i % turlar.length];   // okumadan sonra ürünün çekilmesi izlenir
         const bas = performance.now();
@@ -241,6 +255,7 @@ class BarkodOkuyucu {
     this.bekleyen = null;
     this.isci?.terminate();
     this.isci = null;
+    this.ekranKilidi?.release().catch(() => {});
     this._akisKapat();
   }
 
