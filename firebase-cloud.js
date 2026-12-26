@@ -309,6 +309,7 @@ auth.onAuthStateChanged(user => {
     profileYukle(user);
   } else {
     canliDinleyicileriKapat();
+    kayitSonucuGizle();
     yuklenenUid = "";
     aktifKullanici = null;
     kullanicilar = [];
@@ -2215,6 +2216,7 @@ function tabloCiz() {
       '<td><button class="btn-del" onclick="kalemSil(' + x.i + ')">Sil</button></td>' +
     '</tr>'
   ).join("");
+  if (aktifKalemler.length) kayitSonucuGizle();
   $("kalemSayac").innerText = aktifKalemler.length;
   $("toplamAdet").innerText = toplamYaz(aktifKalemler);
 }
@@ -2382,6 +2384,17 @@ function faturaUstuneYaz(ref, payload, bilinenSurum) {
   });
 }
 
+/* Kaydettikten sonra aynı ekranda: hangi fatura kaydedildi ve (yöneticiye) Excel düğmesi. Yeni faturaya başlanınca kaybolur. */
+function kayitSonucuGoster(id, baslik, kalemSayisi) {
+  const el = $("kayitSonucu");
+  if (!el) return;
+  const yonetici = aktifKullanici && aktifKullanici.rol === "admin";
+  el.innerHTML = '<div>✅ <b>' + esc(baslik) + '</b> kaydedildi (' + kalemSayisi + ' kalem).</div>' +
+    (yonetici ? '<button type="button" class="btn btn-success" data-id="' + esc(id) + '" onclick="excelIndir(this.dataset.id)">📊 Bu faturanın Excel\'ini indir</button>' : "");
+  el.style.display = "block";
+}
+function kayitSonucuGizle() { if ($("kayitSonucu")) $("kayitSonucu").style.display = "none"; }
+
 let faturaKaydediliyor = false;
 async function faturaKaydet() {
   if (faturaKaydediliyor) { uyari("⏳ Fatura kaydediliyor, bekleyin"); return; }
@@ -2428,7 +2441,7 @@ async function faturaKaydetIc() {
   const cevrimdisi = typeof navigator !== "undefined" && navigator.onLine === false;
   const gecmiseYaz = id => islemKaydet(targetId ? "fatura_duzenle" : "fatura_olustur",
     "'" + baslik + "' — " + govde.kalemler.length + " kalem / " + toplamYaz(govde.kalemler) + " (" + targetPersonel + ")", id, hedefSube);
-  let bekliyor = false;
+  let bekliyor = false, kayitId = targetId;
 
   try {
     if (targetId) {
@@ -2447,7 +2460,7 @@ async function faturaKaydetIc() {
       if (sonuc === "bekliyor") { alert("⏳ İnternet çok yavaş, kayıt doğrulanamadı.\nListeniz ekranda duruyor; bağlantı düzelince Kaydet'e yeniden basın (çift kayıt oluşmaz)."); return; }
       gecmiseYaz(targetId);
     } else {
-      const ref = db.collection("invoices").doc(), id = ref.id;
+      const ref = db.collection("invoices").doc(), id = kayitId = ref.id;
       const saklandi = bekleyenYaz(uid, id, govde);
       gonderilenler.add(id);
       bekleyenCiz();
@@ -2489,7 +2502,10 @@ async function faturaKaydetIc() {
     }
     portalOzetCiz();
     if (bekliyor) alert("📴 İnternet yok ya da çok yavaş.\n'" + baslik + "' bu telefonda saklandı; internet gelince kendiliğinden gönderilecek.\nYeniden girmeyin.");
-    else uyari(duzenlemeMiydi ? "✅ Fatura güncellendi: " + baslik : "💾 Fatura Firebase'e kaydedildi: " + baslik);
+    else {
+      uyari(duzenlemeMiydi ? "✅ Fatura güncellendi: " + baslik : "💾 Fatura Firebase'e kaydedildi: " + baslik);
+      kayitSonucuGoster(kayitId, baslik, govde.kalemler.length);
+    }
   } catch (e) {
     alert("Fatura kaydedilemedi: " + hataMetni(e) + "\nListeniz ekranda duruyor.");
   }
