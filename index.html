@@ -1419,15 +1419,7 @@ td {
 .sigara-hareket { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #edf0f2; }
 .sigara-hareket .btn-inline { margin-top: 0; flex: none; }
 .sigara-hareket.iptal b, .sigara-hareket.iptal span { text-decoration: line-through; color: #94a3b8; }
-.sigara-baslik { margin: 18px 0 4px; font-size: 15px; color: #202c38; }
-.sigara-satir strong { color: #94a3b8; font-weight: 600; }
-.sigara-satir.var strong { color: #137a5e; font-weight: 800; font-size: 15px; }
-.sigara-marka { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin-top: 6px; padding: 10px 12px; border: 1px solid #e2e7eb; border-radius: 10px; background: #fafbfc; font: inherit; text-align: left; cursor: pointer; color: #202c38; }
-.sigara-marka span { font-weight: 700; font-size: 15px; }
-.sigara-marka small { font-weight: 500; color: #64748b; }
-.sigara-marka strong { color: #137a5e; font-size: 14px; }
-.sigara-marka .yok { color: #94a3b8; font-weight: 600; }
-.sigara-marka.acik { background: #fff5f5; border-color: #f3c6c9; }
+.sigara-satir strong { color: #137a5e; font-weight: 800; font-size: 15px; }
 #sigaraOneriler { max-height: 38vh; overflow-y: auto; }
 /* Aynı ürünün renkleri */
 .renk-etiket { display: inline-block; background: #ecfeff; border: 1px solid #67e8f9; color: #155e75; font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 6px; margin: 3px 0; }
@@ -1615,7 +1607,7 @@ td {
         <span>Halden dönünce şube seçip miktar, alış ve satış fiyatı girin.</span>
       </button>
       <button id="portalSigaraTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('sigara')">
-        <strong>🚬 Sigara Depo Kontrol</strong>
+        <strong>🚬 Sigara Deposu</strong>
         <span>Evdeki sigara stoğu: ekle, şubeye çıkar, ne kadar kaldığını gör. Yalnız yönetici.</span>
       </button>
       <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')">
@@ -1701,10 +1693,10 @@ td {
     </div>
   </div>
 
-  <!-- SİGARA DEPO KONTROL (bolumler.js, yalnız yönetici) -->
+  <!-- SİGARA DEPOSU (bolumler.js, yalnız yönetici) -->
   <div id="sigaraEkrani" style="display:none;">
     <h2 class="screen-title">
-      <span>🚬 Sigara Depo Kontrol</span>
+      <span>🚬 Sigara Deposu</span>
       <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
     </h2>
     <div id="sigaraHata" class="bolum-hata" role="status"></div>
@@ -1713,7 +1705,7 @@ td {
         <button class="btn btn-success" onclick="sigaraBaslat('giris')">➕ Stok Ekle</button>
         <button class="btn btn-primary" onclick="sigaraBaslat('cikis')">➖ Stok Çıkar</button>
       </div>
-      <h3 style="margin-top:16px;"><span>Elimdeki toplam: <span id="sigaraToplam">0</span></span></h3>
+      <h3 style="margin-top:16px;"><span>Depoda toplam: <span id="sigaraToplam">0</span></span></h3>
       <input type="text" id="sigaraAra" autocomplete="off" placeholder="Sigara ara (ad, marka, barkod)..." oninput="sigaraCiz()">
       <div id="sigaraListe"></div>
     </div>
@@ -2313,9 +2305,9 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261227-2"></script>
-<script src="katalog.js?v=20261227-2"></script>
-<script src="firebase-cloud.js?v=20261227-2"></script>
-<script src="bolumler.js?v=20261227-2"></script>
+<script src="barkod-okuyucu.js?v=20261227-3"></script>
+<script src="katalog.js?v=20261227-3"></script>
+<script src="firebase-cloud.js?v=20261227-3"></script>
+<script src="bolumler.js?v=20261227-3"></script>
 </body>
 </html>

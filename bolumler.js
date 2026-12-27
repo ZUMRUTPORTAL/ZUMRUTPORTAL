@@ -1,4 +1,4 @@
-/* EKSİK ÜRÜN TAKİBİ, AŞAĞI KAT KONTROL ve SİGARA DEPO KONTROL. firebase-cloud.js'ten sonra yüklenir; oturum, ürün listesi ve yardımcıları oradan kullanır.
+/* EKSİK ÜRÜN TAKİBİ, AŞAĞI KAT KONTROL ve SİGARA DEPOSU. firebase-cloud.js'ten sonra yüklenir; oturum, ürün listesi ve yardımcıları oradan kullanır.
    Firestore: eksikler, altKat, altFoto (herkes okur/yazar), sigaraDepo + sigaraHareket (yalnız yönetici). Kurallar: firestore.rules */
 
 const KURAL_YOK = "Bu bölüm henüz açılmadı: yeni güvenlik kuralları Firebase'e yapıştırılınca çalışacak.";
@@ -568,7 +568,7 @@ async function altFotoSil(id) {
   } catch (e) { alert("Silinemedi: " + hataMetni(e)); }
 }
 
-/* ---------- SİGARA DEPO KONTROL (yalnız yönetici) ----------
+/* ---------- SİGARA DEPOSU (yalnız yönetici) ----------
    Miktar her yerde PAKET olarak saklanır, ekranda karton + paket yazılır. */
 const KARTON = 10;
 let sigaraDepo = [];
@@ -577,7 +577,6 @@ let sigaraDinleniyor = false;
 let sigaraHata = "";
 let sigara = null;            // süren işlem: {tur: "giris"|"cikis", subeId, barkod, ad, tek, marka}
 let sigaraStok = { kaynak: null, l: [] };   // stok listesindeki sigaralar: [{b, ad, marka}]
-let sigaraAcik = new Set();   // açık bırakılan markalar
 let sigaraKayitta = false;
 
 function paketYaz(n) {
@@ -606,8 +605,8 @@ function sigaraStokListesi() {
 // Stok listesi + depoda olup listede olmayanlar, her biri eldeki miktarıyla, ada göre sıralı.
 function sigaraHepsi() {
   const depo = new Map(sigaraDepo.map(x => [x.id, x]));
-  const l = sigaraStokListesi().map(x => { const v = depo.get(x.b); depo.delete(x.b); return { b: x.b, ad: x.ad, marka: x.marka, adet: (v && +v.adet) || 0, vardi: !!v }; });
-  depo.forEach(x => l.push({ b: x.id, ad: x.ad, marka: sigaraMarkasi(x.ad, x.id), adet: +x.adet || 0, vardi: true }));
+  const l = sigaraStokListesi().map(x => { const v = depo.get(x.b); depo.delete(x.b); return { b: x.b, ad: x.ad, marka: x.marka, adet: (v && +v.adet) || 0 }; });
+  depo.forEach(x => l.push({ b: x.id, ad: x.ad, marka: sigaraMarkasi(x.ad, x.id), adet: +x.adet || 0 }));
   return l.sort((a, b) => (b.adet > 0) - (a.adet > 0) || a.ad.localeCompare(b.ad, "tr"));   // elde olanlar üstte
 }
 function sigaraMarkalar(l) {   // marka → ürünler; DİĞER en sonda
@@ -615,7 +614,6 @@ function sigaraMarkalar(l) {   // marka → ürünler; DİĞER en sonda
   l.forEach(x => m.has(x.marka) ? m.get(x.marka).push(x) : m.set(x.marka, [x]));
   return [...m].sort((a, b) => (a[0] === "DİĞER") - (b[0] === "DİĞER") || a[0].localeCompare(b[0], "tr"));
 }
-const sigaraTopla = l => l.reduce((t, x) => t + x.adet, 0);
 function sigaraUyan(l, q) { const kel = q.split(/\s+/).filter(Boolean); return l.filter(x => kel.every(k => kucukHarf(x.ad).includes(k) || kucukHarf(x.marka).includes(k) || x.b.includes(k))); }
 
 function sigaraAc() {
@@ -641,31 +639,18 @@ function sigaraCiz() {
   $("sigaraHata").style.display = sigaraHata ? "block" : "none";
   $("sigaraToplam").innerText = paketYaz(sigaraDepo.reduce((t, x) => t + (+x.adet || 0), 0));
   if ($("sigaraEkrani").style.display !== "block") return;
-  const q = aramaSade($("sigaraAra").value).trim(), hepsi = sigaraHepsi();
-  const satir = x => '<div class="sigara-satir' + (x.adet > 0 ? " var" : "") + '"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + '</span></div><strong>' + esc(x.adet > 0 ? paketYaz(x.adet) : x.vardi ? "bitti" : "yok") + '</strong>' +
-    '<button type="button" class="qty-btn" data-b="' + esc(x.b) + '" onclick="sigaraBaslat(\'cikis\',this.dataset.b)" aria-label="Çıkar"' + (x.adet > 0 ? "" : " disabled") + '>−</button>' +
+  const q = aramaSade($("sigaraAra").value).trim(), hepsi = sigaraHepsi().filter(x => x.adet > 0);   // yalnız elde olanlar görünür
+  const satir = x => '<div class="sigara-satir"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + '</span></div><strong>' + esc(paketYaz(x.adet)) + '</strong>' +
+    '<button type="button" class="qty-btn" data-b="' + esc(x.b) + '" onclick="sigaraBaslat(\'cikis\',this.dataset.b)" aria-label="Çıkar">−</button>' +
     '<button type="button" class="qty-btn" data-b="' + esc(x.b) + '" onclick="sigaraBaslat(\'giris\',this.dataset.b)" aria-label="Ekle">+</button></div>';
-  if (q) {
-    const l = sigaraUyan(hepsi, q);
-    $("sigaraListe").innerHTML = l.slice(0, 100).map(satir).join("") + (l.length > 100 ? '<div class="not">İlk 100 sonuç. Aramayı daraltın.</div>' : "") || '<div class="not">Eşleşen sigara yok.</div>';
-  } else {
-    const elde = hepsi.filter(x => x.adet > 0);
-    $("sigaraListe").innerHTML = '<h4 class="sigara-baslik">Elimdekiler (' + elde.length + ' çeşit)</h4>' +
-      (elde.map(satir).join("") || '<div class="not">' + (sigaraHata ? "" : "Depo şu an boş. Sigara gelince Stok Ekle'ye basın ya da aşağıdan markayı açıp + ile ekleyin.") + '</div>') +
-      '<h4 class="sigara-baslik">Stok listemdeki sigaralar (' + hepsi.length + ')</h4>' +
-      (sigaraMarkalar(hepsi).map(([m, l]) => {
-        const acik = sigaraAcik.has(m), t = sigaraTopla(l);
-        return '<button type="button" class="sigara-marka' + (acik ? " acik" : "") + '" data-m="' + esc(m) + '" aria-expanded="' + acik + '" onclick="sigaraMarkaAc(this.dataset.m)"><span>' + (acik ? "▾ " : "▸ ") + esc(m) + ' <small>' + l.length + ' çeşit</small></span>' + (t ? '<strong>' + esc(paketYaz(t)) + '</strong>' : '<strong class="yok">yok</strong>') + '</button>' +
-          (acik ? l.map(satir).join("") : "");
-      }).join("") || '<div class="not">Stok listesi henüz yüklenmedi.</div>');
-  }
+  const l = q ? sigaraUyan(hepsi, q) : hepsi;
+  $("sigaraListe").innerHTML = l.map(satir).join("") ||
+    '<div class="not">' + (sigaraHata ? "" : q ? "Depoda böyle bir sigara yok." : "Depo şu an boş. Sigara gelince Stok Ekle'ye basın.") + '</div>';
   $("sigaraHareketListe").innerHTML = sigaraHareketler.map(h =>
     '<div class="sigara-hareket' + (h.iptal ? " iptal" : "") + '"><div><b>' + (h.tur === "giris" ? "📥 Eklendi" : "📤 " + esc(subeAdi(h.subeId))) + " · " + esc(paketYaz(h.adet)) + '</b><span>' + esc(h.ad) + '</span>' +
       '<small>' + esc(kisaZaman(zamanMs(h.createdAt))) + " · " + esc(h.personel || "") + (h.iptal ? " · geri alındı" : "") + '</small></div>' +
       (h.iptal ? "" : '<button type="button" class="btn-inline btn-gray" onclick="sigaraGeriAl(\'' + esc(h.id) + '\')">Geri al</button>') + '</div>').join("") || '<div class="not">Henüz hareket yok.</div>';
 }
-
-function sigaraMarkaAc(m) { sigaraAcik.has(m) ? sigaraAcik.delete(m) : sigaraAcik.add(m); sigaraCiz(); }
 
 // Çıkışta ilk soru her zaman şubedir. barkod verilirse ürün sorulmaz, kaydedince listeye dönülür.
 function sigaraBaslat(tur, barkod) {
@@ -809,7 +794,7 @@ function bolumleriSifirla() {
   bolumKameraKapat();
   eksikler = []; eksikBitenler = null; eksikSecilen = null; eksikHata = "";
   altKat = {}; altHata = ""; altDevam = ""; altIs = null; altFotolar = null; altFotoSon = null;
-  sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null; sigaraStok = { kaynak: null, l: [] }; sigaraAcik = new Set();
+  sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null; sigaraStok = { kaynak: null, l: [] };
   $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = $("altFotoModal").style.display = "none";
 }
 function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı yenilenince
