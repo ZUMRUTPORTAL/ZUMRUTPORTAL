@@ -112,8 +112,9 @@ service cloud.firestore {
      && request.resource.data.get('istenen', []) is list && request.resource.data.get('istenen', []).size() <= 60
      && request.resource.data.durum == 'acik' && request.resource.data.cevaplar == []
      && request.resource.data.createdAt == request.time;
-   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam());
-   allow delete: if activeUser() && eksikSahibi();
+   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor());
+   // Personel yalnız açık ve hakkında eksik teslim raporu bekleyen olmayan kendi kaydını siler: rapor silinerek kaybolmasın.
+   allow delete: if activeUser() && eksikSahibi() && (isAdmin() || (resource.data.durum == 'acik' && resource.data.get('farkDurum', '') != 'acik'));
    function eksikSahibi(){return resource.data.uid == request.auth.uid || (isAdmin() && (tumSube() || resource.data.subeId == mySube()));}
    function eksikDegisen(){return request.resource.data.diff(resource.data).affectedKeys();}
    // Sona tek cevap eklenir, önceki cevaplar aynen kalır, cevap kendi adına yazılır.
@@ -141,16 +142,28 @@ service cloud.firestore {
       && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
       && request.resource.data.gonderenUid == request.auth.uid && request.resource.data.gonderAt == request.time;
    }
-   // Listeye dönüş: yoldaki mal gelmediyse herkes, tamamlanmış kaydı yazan / yönetici / tamamlayan geri açar.
+   // Listeye dönüş: gönderen vazgeçer; teslim alacak kişi "gelmedi" derse gönderilenler rapora yazılır (yönetici görür). Teslim alınmış malı yalnız yönetici geri açar.
    function eksikDonus(){
-    return (resource.data.durum == 'yolda' || (resource.data.durum == 'tamam' && (eksikSahibi() || resource.data.tamamUid == request.auth.uid)))
-      && request.resource.data.durum == 'acik'
-      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba'])
-      && !('tamamAt' in request.resource.data) && !('gonderAt' in request.resource.data);
+    return request.resource.data.durum == 'acik'
+      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba','farkDurum','gelmedi'])
+      && !('tamamAt' in request.resource.data) && !('gonderAt' in request.resource.data)
+      && (resource.data.durum == 'yolda'
+        ? (!eksikDegisen().hasAny(['farkDurum','gelmedi']) && (resource.data.gonderenUid == request.auth.uid || isAdmin()))
+          || (request.resource.data.get('farkDurum', '') == 'acik' && request.resource.data.gelmedi.gonderilen == resource.data.gonderilen)
+        : resource.data.durum == 'tamam' && !eksikDegisen().hasAny(['gelmedi'])
+          && (isAdmin() || (!eksikDegisen().hasAny(['farkDurum']) && !('gonderilen' in resource.data) && (eksikSahibi() || resource.data.tamamUid == request.auth.uid))));
+   }
+   // Yönetici eksik teslim raporunu gördü.
+   function eksikFarkGor(){
+    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.get('farkDurum', '') == 'acik' && request.resource.data.farkDurum == 'goruldu'
+      && eksikDegisen().hasOnly(['farkDurum','farkGoren','farkAt']) && request.resource.data.farkAt == request.time;
    }
    function eksikTamam(){
     return resource.data.durum in ['acik','yolda'] && request.resource.data.durum == 'tamam'
-      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen'])
+      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','farkDurum'])
+      && (!eksikDegisen().hasAny(['farkDurum']) || request.resource.data.farkDurum == 'acik')
+      // Çeşit sayısı tutmuyorsa rapor zorunlu
+      && (resource.data.durum == 'acik' || request.resource.data.gelen.size() == resource.data.gonderilen.size() || request.resource.data.get('farkDurum', '') == 'acik')
       // Sayılmadan kapatılamaz: teslim alan okuttuğu ürünleri ve adetlerini yazar.
       && request.resource.data.gelen is list && request.resource.data.gelen.size() > 0 && request.resource.data.gelen.size() <= 60
       && request.resource.data.tamamUid == request.auth.uid && request.resource.data.tamamAt == request.time
