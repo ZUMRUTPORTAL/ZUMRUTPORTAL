@@ -94,7 +94,7 @@ function eksikHaberVer(eski) {
     return e && c.length > (e.cevaplar || []).length && c[c.length - 1].uid !== aktifKullanici.id;
   });
   const giden = eksikler.find(x => x.durum === "yolda" && x.gonderenUid !== aktifKullanici.id && (eski.get(x.id) || {}).durum === "acik");
-  if (giden) { bip(); uyari("📦 " + subeAdi(otekiSube(giden.subeId)) + " gönderdi:\n" + giden.ad, false, 5000); return; }
+  if (giden) { bip(); uyari("📦 " + subeAdi(otekiSube(giden.subeId)) + " gönderdi:\n" + giden.ad + "\nTransfer Süreci'nden onaylayın", false, 5000); return; }
   if (!yeni.length && !cevapli.length) return;
   const c = cevapli.length && cevapli[0].cevaplar[cevapli[0].cevaplar.length - 1];
   bip();
@@ -133,14 +133,14 @@ function eksikCiz() {
   if (!aktifKullanici || !eksikEkraniAcik()) return;
   $("eksikHata").innerText = eksikHata;
   $("eksikHata").style.display = eksikHata ? "block" : "none";
-  // "ana": öteki şubede de yok, dışarıdan alınacak. Şube sekmelerinden çıkar, Ana Eksik'te durur.
-  const sekme = id => eksikler.filter(x => id === "ana" ? x.ana : !x.ana && (!id || x.subeId === id));
-  $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI, "ana"].map(id =>
+  // "yolda": gönderildi, teslim onayı bekliyor; Transfer Süreci'nde durur. "ana": öteki şubede de yok, dışarıdan alınacak. Şube sekmelerinden çıkar, Ana Eksik'te durur.
+  const sekme = id => eksikler.filter(x => id === "yolda" ? x.durum === "yolda" : x.durum !== "yolda" && (id === "ana" ? x.ana : !x.ana && (!id || x.subeId === id)));
+  $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI, "yolda", "ana"].map(id =>
     '<button type="button" class="' + (eksikFiltre === id ? "active" : "") + '" onclick="eksikFiltreSec(\'' + id + '\')">' +
-      esc(!id ? "Şubeler" : id === "ana" ? "📋 Ana Eksik" : subeler[id]) + " (" + sekme(id).length + ")</button>").join("");
+      esc(!id ? "Tümü" : id === "yolda" ? "🚚 Transfer Süreci" : id === "ana" ? "📋 Ana Eksik" : subeler[id]) + " (" + sekme(id).length + ")</button>").join("");
   const goster = sekme(eksikFiltre);
   $("eksikListe").innerHTML = goster.length ? goster.map(eksikKartHtml).join("")
-    : '<div class="not">' + (eksikHata ? "" : "Yazılmış eksik yok.") + '</div>';
+    : '<div class="not">' + (eksikHata ? "" : eksikFiltre === "yolda" ? "Onay bekleyen transfer yok." : "Yazılmış eksik yok.") + '</div>';
   $("eksikBitenListe").innerHTML = !eksikBitenler ? "" : eksikBitenler.length ? eksikBitenler.map(eksikKartHtml).join("") : '<div class="not">Tamamlanan yok.</div>';
 }
 
@@ -330,12 +330,13 @@ async function koliTamam() {
     const fark = koliFark(beklenen, l);
     if (fark.length && !confirm("⚠️ Sayı tutmuyor:\n" + fark.join("\n") + "\n\nBu haliyle teslim alınsın mı? Fark kayda geçer.\n(İptal: yeniden sayın)")) return;
   }
-  if (!eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
+  if (!beklenen && !eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
   eksikGidiyor = $("btnKoliTamam").disabled = true;
   const oldu = beklenen ? await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "tamam", gelen: l, tamamlayan: aktifKullanici.ad || "", tamamUid: aktifKullanici.id, tamamAt: firebase.firestore.FieldValue.serverTimestamp() }), "✅ Teslim alındı, listeden kalktı")
-    : await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "yolda", gonderilen: l, gonderenUid: aktifKullanici.id, gonderen: aktifKullanici.ad || "", gonderAt: firebase.firestore.FieldValue.serverTimestamp() }), "📦 Gönderildi. Karşı şube teslim alınca listeden kalkacak");
+    : await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "yolda", gonderilen: l, gonderenUid: aktifKullanici.id, gonderen: aktifKullanici.ad || "", gonderAt: firebase.firestore.FieldValue.serverTimestamp() }), "📦 Gönderildi, Transfer Süreci'nde onay bekliyor");
   eksikGidiyor = $("btnKoliTamam").disabled = false;
   if (oldu) koliKapat();
+  if (oldu && !beklenen) eksikFiltreSec("yolda");
   if (oldu && beklenen && eksikBitenler) eksikBitenleriYukle();
 }
 
