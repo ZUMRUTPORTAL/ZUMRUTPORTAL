@@ -136,7 +136,8 @@ service cloud.firestore {
    }
    function eksikGonder(){
     return resource.data.durum == 'acik' && request.resource.data.durum == 'yolda'
-      && eksikDegisen().hasOnly(['durum','ana','anaUid','anaAd','anaAt','gonderilen','gonderenUid','gonderen','gonderAt'])
+      && eksikDegisen().hasOnly(['durum','ana','anaUid','anaAd','anaAt','gonderilen','gonderenUid','gonderen','gonderAt','araba'])
+      && request.resource.data.get('araba', '') is string && request.resource.data.get('araba', '').size() <= 40
       && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
       && request.resource.data.gonderenUid == request.auth.uid && request.resource.data.gonderAt == request.time;
    }
@@ -144,7 +145,7 @@ service cloud.firestore {
    function eksikDonus(){
     return (resource.data.durum == 'yolda' || (resource.data.durum == 'tamam' && (eksikSahibi() || resource.data.tamamUid == request.auth.uid)))
       && request.resource.data.durum == 'acik'
-      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt'])
+      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba'])
       && !('tamamAt' in request.resource.data) && !('gonderAt' in request.resource.data);
    }
    function eksikTamam(){
@@ -155,6 +156,18 @@ service cloud.firestore {
       && request.resource.data.tamamUid == request.auth.uid && request.resource.data.tamamAt == request.time
       && ((resource.data.durum == 'yolda' && resource.data.gonderenUid != request.auth.uid) || eksikSahibi() && resource.data.get('gonderenUid', '') != request.auth.uid || isAdmin());
    }
+  }
+
+  // Barkodsuz giden / gelen ürünün fotoğrafı (eksikler satırında yalnız kimliği durur). Sonradan değişmez, yalnız yönetici siler.
+  match /eksikFoto/{id} {
+   allow get: if activeUser();
+   allow list, update: if false;
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['foto','uid','eksikId','createdAt'])
+     && request.resource.data.foto is string && request.resource.data.foto.size() < 300000
+     && request.resource.data.eksikId is string && request.resource.data.eksikId.size() <= 40
+     && request.resource.data.createdAt == request.time;
+   allow delete: if isAdmin();
   }
 
   // Aşağı kat kontrol: barkod → ürün adı + renk/model. Herkes okur ve yazar; kayıt kendi adına yazılır, belge silinmez (silindi işareti konur).

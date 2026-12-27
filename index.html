@@ -1173,7 +1173,8 @@ td {
   padding: 16px;
 }
 
-#sifreModal { z-index: 1200; }
+#sifreModal, #eksikSubeModal { z-index: 1200; }
+#resimOnizlemeModal { z-index: 1250; }
 
 .modal-kutu {
   padding: 22px;
@@ -1441,6 +1442,12 @@ td {
 .koli-satir { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e2e7eb; }
 #eksikSekmeler button:first-child { grid-column: 1 / -1; }
 .koli-bekler { padding: 9px 12px; margin-top: 6px; border: 1px dashed #94a3b8; border-radius: 10px; font-size: 14px; text-align: left; }
+.araba { margin: 14px 0; padding: 12px; border: 2px solid #cbd5e1; border-radius: 14px; background: #f8fafc; }
+.araba-bas { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; text-align: left; }
+.araba-bas b { display: block; font-size: 17px; color: #25313b; }
+.araba-bas small { color: #64748b; font-size: 13px; }
+.foto-ac { border: 1px solid #94a3b8; border-radius: 8px; background: #fff; padding: 5px 9px; font-size: 13px; font-weight: 700; color: #334155; cursor: pointer; }
+#koliFotoGoster { display: block; max-width: 100%; max-height: 170px; margin: 8px auto; border-radius: 10px; }
 .koli-fark { margin-top: 5px; color: #b91c1c; font-weight: 700; }
 .koli-satir span { text-align: left; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .koli-satir small { display: block; color: #64748b; }
@@ -1638,9 +1645,9 @@ td {
         <span>Biten, gelmesi gereken ürünü yazın. İki şube de aynı anda görür ve cevap yazar.</span>
       </button>
       <button id="portalTransferTile" class="portal-tile tile-intake" onclick="portalBolumAc('eksik','yolda')">
-        <span id="tileTransferBadge" class="tile-badge" style="display:none">0 onay bekliyor</span>
+        <span id="tileTransferBadge" class="tile-badge" style="display:none">0 teslim bekliyor</span>
         <strong>Transfer Süreci</strong>
-        <span>Şubeler arasında yolda olan ürünler. Gelen ürünü okutup sayarak teslim alın.</span>
+        <span>Gönderilen ürünler burada bekler. Geleni okutup sayarak teslim alın.</span>
         <i class="yol" aria-hidden="true"><svg viewBox="0 0 58 32"><g class="kasa"><rect x="1" y="3" width="35" height="22" rx="3" fill="#c8202f"/><path d="M38 9h9.500a3 3 0 0 1 2.500 1.300l5.500 7.700a3 3 0 0 1 .5 1.700V23a2 2 0 0 1-2 2H38z" fill="#e8505c"/><path d="M42 12.500h5l4 6H42z" fill="#eaf4fb"/><path d="M10 9.500h17v9.500H10zM18.500 9.500v4" fill="none" stroke="#fff" stroke-width="1.600"/></g><g class="teker"><circle cx="12" cy="27" r="4.6" fill="#25313b"/><path d="M12 23.6v6.8M8.6 27h6.8" stroke="#dfe5ea" stroke-width="1.3"/></g><g class="teker"><circle cx="45" cy="27" r="4.6" fill="#25313b"/><path d="M45 23.6v6.8M41.6 27h6.8" stroke="#dfe5ea" stroke-width="1.3"/></g></svg></i>
       </button>
       <button class="portal-tile tile-intake" onclick="portalBolumAc('alt')">
@@ -1670,11 +1677,11 @@ td {
   <!-- EKSİK ÜRÜN TAKİBİ (bolumler.js) -->
   <div id="eksikEkrani" style="display:none;">
     <h2 class="screen-title">
-      <span>🛒 Eksik Ürün Takibi</span>
+      <span id="eksikBaslik">🛒 Eksik Ürün Takibi</span>
       <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
     </h2>
     <div id="eksikHata" class="bolum-hata" role="status"></div>
-    <div class="card">
+    <div class="card" id="eksikYazKarti">
       <h3>Eksik ürün yaz</h3>
       <label for="eksikUrun">Ürün</label>
       <div class="barkodlu-kutu">
@@ -1692,7 +1699,7 @@ td {
     <div class="card">
       <div class="tabs iki-sekme" id="eksikSekmeler"></div>
       <div id="eksikListe"></div>
-      <button class="btn btn-gray" onclick="eksikBitenlerDegistir()">✅ Tamamlananları göster / gizle</button>
+      <button class="btn btn-gray" id="btnEksikBitenler" onclick="eksikBitenlerDegistir()">✅ Tamamlananları göster / gizle</button>
       <div id="eksikBitenListe"></div>
     </div>
   </div>
@@ -2169,7 +2176,7 @@ td {
 <!-- EKSİK: hangi şube + çoklu ürün penceresi -->
 <div id="eksikSubeModal" role="dialog" aria-modal="true">
   <div class="modal-kutu">
-    <h2>Hangi şubenin eksiği?</h2>
+    <h2 id="eksikSubeBaslik">Hangi şubenin eksiği?</h2>
     <p id="eksikSubeAd" style="font-weight:700;"></p>
     <div id="eksikSubeDugmeler"></div>
     <button class="btn btn-gray" onclick="eksikSubeSec('')">Vazgeç</button>
@@ -2198,11 +2205,18 @@ td {
       <button type="button" class="btn-inline btn-primary" onclick="koliKamera()">📷 Okut</button>
     </div>
     <div id="koliReader"></div>
+    <button type="button" class="btn btn-gray" id="btnKoliFoto" onclick="koliFotoAc()">📸 Barkodu yok, fotoğrafını çek</button>
+    <input type="file" id="koliFotoDosya" class="gizli-dosya" accept="image/*" capture="environment" aria-label="Barkodsuz ürünün fotoğrafı" onchange="koliFotoSecildi(this)">
     <div id="koliOneriler" class="oneri-liste"></div>
     <div id="koliAdetAlani" style="display:none;">
       <b id="koliSecilen"></b>
       <div class="not" id="koliSecilenBarkod"></div>
+      <img id="koliFotoGoster" alt="Çekilen fotoğraf" style="display:none;">
       <input type="text" id="koliAd" maxlength="120" autocomplete="off" placeholder="Ürünün adı" aria-label="Ürünün adı">
+      <div class="tabs iki-sekme" id="koliBirim">
+        <button type="button" id="koliBirimAdet" onclick="koliBirimSec(false)">Adet</button>
+        <button type="button" id="koliBirimKg" onclick="koliBirimSec(true)">KG</button>
+      </div>
       <label for="koliAdet" id="koliAdetYazi">Kaç adet?</label>
       <input type="text" id="koliAdet" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();koliAdetTamam();}">
       <button type="button" class="btn btn-success" onclick="koliAdetTamam()">➕ Ekle</button>
@@ -2399,12 +2413,11 @@ function portalBolumAc(bolum, altSekme) {
     if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') { sayimListesiniAc(); subeSor(); }
   }
   window.scrollTo(0, 0);
-  if (bolum === 'eksik' && altSekme) document.getElementById('eksikSekmeler').scrollIntoView({ block: 'center' });   // yazma alanını geçip listeye in
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261227-6"></script>
-<script src="katalog.js?v=20261227-6"></script>
-<script src="firebase-cloud.js?v=20261227-6"></script>
-<script src="bolumler.js?v=20261227-6"></script>
+<script src="barkod-okuyucu.js?v=20261227-7"></script>
+<script src="katalog.js?v=20261227-7"></script>
+<script src="firebase-cloud.js?v=20261227-7"></script>
+<script src="bolumler.js?v=20261227-7"></script>
 </body>
 </html>
