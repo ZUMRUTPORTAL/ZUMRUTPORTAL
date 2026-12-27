@@ -1,5 +1,5 @@
-/* EKSİK LİSTESİ, AŞAĞI KAT (RENKLİ) BARKOD TAKİBİ ve EVDEKİ SİGARA DEPOSU. firebase-cloud.js'ten sonra yüklenir; oturum, ürün listesi ve yardımcıları oradan kullanır.
-   Firestore: eksikler ve altKat (herkes okur/yazar), sigaraDepo + sigaraHareket (yalnız yönetici). Kurallar: firestore.rules */
+/* EKSİK ÜRÜN TAKİBİ, AŞAĞI KAT KONTROL ve SİGARA DEPO KONTROL. firebase-cloud.js'ten sonra yüklenir; oturum, ürün listesi ve yardımcıları oradan kullanır.
+   Firestore: eksikler, altKat, altFoto (herkes okur/yazar), sigaraDepo + sigaraHareket (yalnız yönetici). Kurallar: firestore.rules */
 
 const KURAL_YOK = "Bu bölüm henüz açılmadı: yeni güvenlik kuralları Firebase'e yapıştırılınca çalışacak.";
 function bolumHatasi(e) { return e && e.code === "permission-denied" ? KURAL_YOK : hataMetni(e); }
@@ -44,7 +44,7 @@ async function bolumKameraDegistir(kutuId, okundu, beklet) {
   }
 }
 
-/* ---------- EKSİK LİSTESİ ---------- */
+/* ---------- EKSİK ÜRÜN TAKİBİ ---------- */
 let eksikler = [];            // açık (tamamlanmamış) eksikler, canlı
 let eksikBitenler = null;     // düğmeye basılınca bir kez yüklenir
 let eksikFiltre = "";
@@ -248,10 +248,10 @@ function eksikBitenlerDegistir() {
   eksikBitenleriYukle();
 }
 
-/* ---------- AŞAĞI KAT BARKOD TAKİBİ ----------
-   Aynı ürünün her renginin barkodu ayrıdır: her barkod ürün adı + renkle kaydedilir, renkler ürünün altında toplanır.
-   Sorular: barkod doğru mu → adı → rengi → (aynı renk varsa) barkodu mu değişti → başka rengi var mı.
-   Kayıtlar cihazda saklanır; açılışta yalnız son görülenden sonra değişenler okunur (Firebase okuma kotası için). */
+/* ---------- AŞAĞI KAT KONTROL ----------
+   1. adım: barkodu okut → barkod doğru mu → (listede yoksa) adı → diğer renk ve modellerin barkodu aynı mı → ayrıysa hangisi olduğu, sıradaki okutulur.
+   2. adım: hiç etiketi olmayan ürünün önlü arkalı fotoğrafı çekilir, "Barkodsuz Ürünler" sekmesine düşer (altFoto).
+   Barkod kayıtları cihazda saklanır; açılışta yalnız son görülenden sonra değişenler okunur (Firebase okuma kotası için). */
 const ALT_DEPO = "zumrut_altkat";
 const RENKLER = [["SIYAH", "#111827"], ["BEYAZ", "#ffffff"], ["GRI", "#9ca3af"], ["KIRMIZI", "#dc2626"], ["BORDO", "#7f1d1d"], ["PEMBE", "#f472b6"], ["MOR", "#7c3aed"], ["LACIVERT", "#1e3a8a"],
   ["MAVI", "#2563eb"], ["TURKUAZ", "#14b8a6"], ["YESIL", "#16a34a"], ["SARI", "#facc15"], ["TURUNCU", "#f97316"], ["KAHVERENGI", "#78350f"], ["BEJ", "#e7d3b1"], ["KREM", "#fff4d6"]];
@@ -269,7 +269,7 @@ function altDinle() {
     s.docs.forEach(d => {
       const x = d.data();
       if (x.silindi) delete altKat[d.id];
-      else altKat[d.id] = { ad: x.ad, renk: x.renk || "", tamam: !!x.tamam, eskiBarkod: x.eskiBarkod || "", yeniBarkod: x.yeniBarkod || "", personel: x.personel || "", uid: x.uid || "", subeId: x.subeId || "", t: zamanMs(x.updatedAt) };
+      else altKat[d.id] = { ad: x.ad, renk: x.renk || "", ortak: !!x.ortak, tamam: !!x.tamam, eskiBarkod: x.eskiBarkod || "", yeniBarkod: x.yeniBarkod || "", personel: x.personel || "", uid: x.uid || "", subeId: x.subeId || "", t: zamanMs(x.updatedAt) };
       son = Math.max(son, zamanMs(x.updatedAt));
     });
     try { Depo.yaz(ALT_DEPO, { son, k: altKat }); } catch (e) { Depo.sil(ALT_DEPO); }   // hafıza doluysa her açılışta baştan okunur
@@ -281,7 +281,16 @@ function altDinle() {
 function altAc() {
   if (altHata) canliAbonelikler.push(altDinle());
   altDevam = "";
+  altSekme("okut");
+}
+function altSekme(t) {
+  if (t !== "okut") bolumKameraKapat();
+  $("altSekmeOkut").style.display = t === "okut" ? "block" : "none";
+  $("altSekmeFoto").style.display = t === "foto" ? "block" : "none";
+  $("btnAltOkut").className = t === "okut" ? "active" : "";
+  $("btnAltFoto").className = t === "foto" ? "active" : "";
   altCiz();
+  if (t === "foto" && !altFotolar) altFotoYukle();
 }
 const renkNokta = r => '<i class="renk-nokta" style="background:' + ((RENKLER.find(x => x[0] === r) || [])[1] || "repeating-linear-gradient(45deg,#cbd5e1 0 4px,#fff 4px 8px)") + '"></i>';
 
@@ -290,7 +299,7 @@ function altUrunler() {   // ad → barkodlar
   for (const b in altKat) { const a = altKat[b].ad; m.has(a) ? m.get(a).push(b) : m.set(a, [b]); }
   return m;
 }
-// Renkli ürünün "başka rengi yok" denmeden bırakılması: atlanan renk olabilir.
+// "Hepsi okutuldu" denmeden bırakılan ürün: atlanan renk ya da model olabilir.
 const altEksikMi = l => l.some(b => altKat[b].renk) && !l.some(b => altKat[b].tamam);
 
 function altCiz() {
@@ -306,16 +315,16 @@ function altCiz() {
   $("altSayac").innerText = hepsi.length + " ürün / " + Object.keys(altKat).length + " barkod";
   $("altListe").innerHTML = uyan.slice(0, 100).map(([a, l]) =>
     '<div class="alt-kart"><b>' + esc(a) + '</b>' +
-      (altEksikMi(l) ? '<button type="button" class="alt-eksik" data-a="' + esc(a) + '" onclick="altRenkEkle(this.dataset.a)">⚠️ Renkleri bitmedi. Devam et ➜</button>' : "") +
+      (altEksikMi(l) ? '<button type="button" class="alt-eksik" data-a="' + esc(a) + '" onclick="altRenkEkle(this.dataset.a)">⚠️ Renk / modelleri bitmedi. Devam et ➜</button>' : "") +
       l.sort((x, y) => altKat[x].renk.localeCompare(altKat[y].renk, "tr")).map(b => {
         const x = altKat[b];
-        return '<button type="button" class="alt-satir' + (x.yeniBarkod ? " eski" : "") + '" data-b="' + esc(b) + '" onclick="altOkundu(this.dataset.b)">' + renkNokta(x.renk) +
-          '<span>' + esc(x.renk || "Tek çeşit") + '</span><small>' + esc(barkodGoster(b)) + (x.yeniBarkod ? " → " + esc(x.yeniBarkod) : "") + '</small></button>';
+        return '<button type="button" class="alt-satir' + (x.yeniBarkod ? " eski" : "") + '" data-b="' + esc(b) + '" onclick="altOkundu(this.dataset.b)">' + (x.renk ? renkNokta(x.renk) : "") +
+          '<span>' + esc(x.renk || (x.ortak ? "Bütün renk ve modeller" : "Tek çeşit")) + '</span><small>' + esc(barkodGoster(b)) + (x.yeniBarkod ? " → " + esc(x.yeniBarkod) : "") + '</small></button>';
       }).join("") + '</div>').join("") + (uyan.length > 100 ? '<div class="not">İlk 100 ürün gösteriliyor. Aramayı daraltın.</div>' : "") ||
     '<div class="not">' + (altHata ? "" : q ? "Eşleşen ürün yok." : "Henüz kayıt yok. İlk ürünü okutun.") + '</div>';
 }
 
-function altRenkEkle(ad) { altDevam = ad; altCiz(); window.scrollTo(0, 0); uyari("🎨 " + ad + "\nSıradaki rengi okutun", false, 3000); }
+function altRenkEkle(ad) { altDevam = ad; altCiz(); window.scrollTo(0, 0); uyari("🎨 " + ad + "\nSıradaki renk / modeli okutun", false, 3000); }
 function altDevamBirak() { altDevam = ""; altCiz(); }
 function altKamera() { bolumKameraDegistir("altReader", altOkundu, () => $("altModal").style.display === "flex"); }
 function altYazildi() {
@@ -331,51 +340,56 @@ function renkAyir(ad) {
   return i < 0 ? { ad: k.join(" "), renk: "" } : { ad: k.filter((x, j) => j !== i).join(" "), renk: k[i] };
 }
 
-function altOkundu(b) {   // b "": üstünde hiç barkod olmayan ürün
+function altOkundu(b) {
   if (altHata) { alert(altHata); return; }
-  if (b && !gecerliBarkod(b)) return;
-  const x = b && altKat[b];
-  const liste = renkAyir(b && !x ? urunAdi(b) : "");
+  if (!gecerliBarkod(b)) return;
+  const x = altKat[b], liste = renkAyir(x ? "" : urunAdi(b));
   altIs = { b, ad: x ? x.ad : altDevam || liste.ad, renk: x ? x.renk : liste.renk, eski: "" };
   $("altModal").style.display = "flex";
   if (document.activeElement) document.activeElement.blur();
-  altAdim(x ? "kayitli" : b ? "barkod" : altIs.ad ? "renk" : "ad");
+  altAdim(x ? "kayitli" : "barkod");
 }
+// Renkleri ayrı barkodlu olduğu bilinen üründe "aynı mı" yeniden sorulmaz.
+const altAyriMi = ad => altDevam === ad || Object.keys(altKat).some(k => altKat[k].ad === ad && altKat[k].renk);
+function altSonraki() { altAdim(!altIs.ad ? "ad" : altAyriMi(altIs.ad) ? "renk" : "ayni"); }
 function altKapat() { $("altModal").style.display = "none"; altIs = null; }
 
 function altAdim(a) {
   const is = altIs, x = altKat[is.b], dugme = (yazi, is_, sinif) => '<button type="button" class="btn ' + (sinif || "btn-gray") + '" onclick="' + is_ + '">' + yazi + '</button>';
-  const SORU = { kayitli: "Bu barkod kayıtlı", barkod: "Barkod doğru mu?", ad: "Ürünün adı ne?", renk: "Rengi ne?", cakisma: "Bu renk zaten kayıtlı!", baska: "Başka rengi var mı?" };
+  const SORU = { kayitli: "Bu barkod kayıtlı", barkod: "Barkod doğru mu?", ad: "Ürünün adı ne?", ayni: "Diğer renk ve modellerin barkodu aynı mı?", renk: "Bu hangi renk / model?", cakisma: "Bu renk / model zaten kayıtlı!", baska: "Başka renk / modeli var mı?" };
   $("altSoru").innerText = a === "cakisma" && !is.renk ? "Bu ürün zaten kayıtlı!" : SORU[a];
   $("altUrunAd").innerText = a === "ad" ? "" : is.ad;
-  $("altBarkodYazi").innerText = is.b ? barkodGoster(is.b) : a === "baska" ? "" : "Barkodsuz";
+  $("altBarkodYazi").innerText = barkodGoster(is.b);
   $("altAdAlani").style.display = a === "ad" ? "block" : "none";
   let h = "";
   if (a === "kayitli") {
     h = renkUyarisi(is.b) + '<div class="not">Kaydeden: ' + esc(x.personel || "-") + '</div>' +
-      dugme("✔️ Doğru, sıradaki", "altKapat()", "btn-success") + (x.renk ? dugme("🎨 Başka rengini ekle", "altBaskaVar()") : "") + dugme("✏️ Adını ya da rengini düzelt", "altAdim('ad')") +
+      dugme("✔️ Doğru, sıradaki", "altKapat()", "btn-success") + (x.renk ? dugme("🎨 Başka renk / modelini ekle", "altBaskaVar()") : "") + dugme("✏️ Düzelt", "altAdim('ad')") +
       (aktifKullanici.rol === "admin" || x.uid === aktifKullanici.id ? dugme("🗑️ Kaydı sil", "altSil()") : "");
   } else if (a === "barkod") {
-    h = dugme("✔️ Evet, doğru", "altAdim('" + (is.ad ? "renk" : "ad") + "')", "btn-success") + dugme("🔄 Hayır, tekrar okut", "altKapat()");
+    h = dugme("✔️ Evet, doğru", "altSonraki()", "btn-success") + dugme("🔄 Hayır, tekrar okut", "altKapat()");
   } else if (a === "ad") {
     $("altAd").value = is.ad;
     altAdOnerCiz();
     h = dugme("Devam ➜", "altAdOnayla()", "btn-success") + dugme("✖️ Vazgeç", "altKapat()");
+  } else if (a === "ayni") {
+    h = '<div class="not">Rafta aynı ürünün diğer renk ve modellerine bakın.</div>' +
+      dugme("✔️ Evet, hepsi aynı barkod", "altAyni(true)", "btn-success") + dugme("🎨 Hayır, barkodları ayrı", "altAdim('renk')", "btn-primary") + dugme("Başka renk / modeli yok", "altAyni(false)");
   } else if (a === "renk") {
     const olan = new Set(Object.keys(altKat).filter(k => k !== is.b && altKat[k].ad === is.ad && !altKat[k].yeniBarkod).map(k => altKat[k].renk));
     const ek = [...olan, is.renk].filter(r => r && !RENKLER.some(q => q[0] === r));
-    h = (olan.size && [...olan].some(Boolean) ? '<div class="renk-uyari">Kayıtlı renkleri: ' + esc([...olan].filter(Boolean).join(", ")) + '</div>' : "") +
+    h = (olan.size && [...olan].some(Boolean) ? '<div class="renk-uyari">Kayıtlı olanlar: ' + esc([...olan].filter(Boolean).join(", ")) + '</div>' : "") +
       '<div class="renk-sec">' + RENKLER.map(r => r[0]).concat([...new Set(ek)]).map(r =>
         '<button type="button" class="' + (olan.has(r) ? "var" : "") + (r === is.renk ? " secili" : "") + '" data-r="' + esc(r) + '" onclick="altRenkSec(this.dataset.r)">' + renkNokta(r) + esc(r) + (olan.has(r) ? " ✓" : "") + '</button>').join("") + '</div>' +
-      dugme("✏️ Başka renk / desen yaz", "altRenkYaz()") + dugme("Rengi yok, tek çeşit", "altRenkSec('')") + dugme("⬅️ Ürünün adı yanlış", "altAdim('ad')");
+      dugme("✏️ Başka renk / model yaz", "altRenkYaz()") + dugme("⬅️ Geri", altAyriMi(is.ad) ? "altAdim('ad')" : "altAdim('ayni')");
   } else if (a === "cakisma") {
     h = '<div class="renk-uyari"><b>' + esc(is.ad + (is.renk ? " " + is.renk : "")) + '</b> şu barkodla kayıtlı: <b>' + esc(barkodGoster(is.eski)) + '</b><br>Elinizdeki barkod farklı. Hangisi?</div>' +
-      dugme("🔁 Barkodu değişmiş, yenisi bu", "altKaydet('degisti')", "btn-success") + dugme("İki barkod da geçerli", "altKaydet('ikisi')") + dugme("🎨 Rengi yanlış seçtim", "altAdim('renk')") + dugme("⬅️ Bu başka ürün, adını düzelt", "altAdim('ad')");
+      dugme("🔁 Barkodu değişmiş, yenisi bu", "altKaydet('degisti')", "btn-success") + dugme("İki barkod da geçerli", "altKaydet('ikisi')") + (is.renk ? dugme("🎨 Renk / modeli yanlış seçtim", "altAdim('renk')") : "") + dugme("⬅️ Bu başka ürün, adını düzelt", "altAdim('ad')");
   } else if (a === "baska") {
     const l = Object.keys(altKat).filter(k => altKat[k].ad === is.ad && altKat[k].renk && !altKat[k].yeniBarkod);
-    h = '<div class="renk-uyari">✅ Kaydedildi. Bu ürünün kayıtlı renkleri:</div><div class="renk-sec">' + l.map(k => '<span>' + renkNokta(altKat[k].renk) + esc(altKat[k].renk) + '</span>').join("") + '</div>' +
-      '<div class="not">Rafa bir daha bakın: okutulmayan renk kaldı mı?</div>' +
-      dugme("Evet var, sıradaki rengi okut", "altBaskaVar()", "btn-primary") + dugme("Hayır, hepsi okutuldu", "altBitti()", "btn-success");
+    h = '<div class="renk-uyari">✅ Kaydedildi. Bu ürünün kayıtlı renk / modelleri:</div><div class="renk-sec">' + l.map(k => '<span>' + renkNokta(altKat[k].renk) + esc(altKat[k].renk) + '</span>').join("") + '</div>' +
+      '<div class="not">Rafa bir daha bakın: okutulmayan renk ya da model kaldı mı?</div>' +
+      dugme("Evet var, sıradakini okut", "altBaskaVar()", "btn-primary") + dugme("Hayır, hepsi okutuldu", "altBitti()", "btn-success");
   }
   $("altIcerik").innerHTML = h;
   if (a === "ad") { $("altAd").focus(); $("altAd").select(); }
@@ -392,26 +406,27 @@ function altAdOnayla() {
   const a = renkAyir(v);
   altIs.ad = a.ad;
   if (a.renk) altIs.renk = a.renk;
-  altAdim("renk");
+  altSonraki();
 }
 function altRenkYaz() {
-  const v = prompt("Rengi ya da deseni yazın (örnek: AÇIK MAVİ, ÇİÇEKLİ):", altIs.renk);
+  const v = prompt("Rengi ya da modeli yazın (örnek: AÇIK MAVİ, BÜYÜK BOY, 3 GÖZLÜ):", altIs.renk);
   if (v !== null && v.trim()) altRenkSec(urunAdiSade(v).slice(0, 40));
 }
-function altRenkSec(r) {
+function altAyni(ortak) { altRenkSec("", ortak); }
+function altRenkSec(r, ortak) {
   const is = altIs;
   is.renk = r;
+  is.ortak = !!ortak;
   is.eski = Object.keys(altKat).find(k => k !== is.b && altKat[k].ad === is.ad && altKat[k].renk === r && !altKat[k].yeniBarkod) || "";
-  // Barkodsuz üründe aynı ad + renk zaten aynı kayıttır; barkodluda karar personele sorulur.
-  if (is.eski && is.b && !is.eski.startsWith("BZ-")) altAdim("cakisma"); else altKaydet();
+  if (is.eski) altAdim("cakisma"); else altKaydet();
 }
 
 async function altKaydet(cakisma) {
   const is = altIs;
   if (!is || altSuruyor) return;
-  const b = is.b || barkodsuzAnahtar(is.ad + "|" + is.renk), once = altKat[b], degisti = cakisma === "degisti" || (is.b && is.eski.startsWith("BZ-"));
+  const b = is.b, once = altKat[b], degisti = cakisma === "degisti";
   const ts = firebase.firestore.FieldValue.serverTimestamp(), kim = { uid: aktifKullanici.id, personel: aktifKullanici.ad || "", updatedAt: ts };
-  const kayit = Object.assign({ ad: is.ad, renk: is.renk, tamam: false, eskiBarkod: degisti ? is.eski : (once && once.eskiBarkod) || "", yeniBarkod: "", silindi: false, subeId: aktifSayimSubesi() }, kim);
+  const kayit = Object.assign({ ad: is.ad, renk: is.renk, ortak: !!is.ortak, tamam: false, eskiBarkod: degisti ? is.eski : (once && once.eskiBarkod) || "", yeniBarkod: "", silindi: false, subeId: aktifSayimSubesi() }, kim);
   const w = db.batch();
   w.set(db.collection("altKat").doc(b), kayit);
   if (degisti) w.update(db.collection("altKat").doc(is.eski), Object.assign({ yeniBarkod: b }, kim));
@@ -428,7 +443,6 @@ async function altKaydet(cakisma) {
     if (degisti && altKat[is.eski]) altKat[is.eski].yeniBarkod = b;
     if (hepsi) kardes.forEach(k => { if (altKat[k]) altKat[k].ad = is.ad; });
     bip();
-    is.b = b;
     altCiz();
     if (is.renk) altAdim("baska"); else { altKapat(); altDevam = ""; altCiz(); uyari("✅ Kaydedildi: " + kayit.ad + "\nSıradaki ürünü okutun", false, 2500); }
   } catch (e) {
@@ -437,7 +451,7 @@ async function altKaydet(cakisma) {
     alert("Kaydedilemedi: " + (altHata || hataMetni(e)));
   } finally { altSuruyor = false; }
 }
-function altBaskaVar() { altDevam = altIs.ad; altKapat(); altCiz(); uyari("🎨 " + altDevam + "\nSıradaki rengi okutun", false, 3000); }
+function altBaskaVar() { altDevam = altIs.ad; altKapat(); altCiz(); uyari("🎨 " + altDevam + "\nSıradaki renk / modeli okutun", false, 3000); }
 async function altBitti() {
   const is = altIs;
   altKapat();
@@ -466,17 +480,95 @@ function altExcel() {
   const l = Object.keys(altKat).sort((a, b) => altKat[a].ad.localeCompare(altKat[b].ad, "tr") || altKat[a].renk.localeCompare(altKat[b].renk, "tr"));
   if (!l.length) { alert("Henüz kayıt yok."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
-  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "Ürün", "Renk", "Ürün Listesinde", "Barkod Durumu", "Eski Barkod", "Kaydeden", "Şube", "Tarih"]].concat(l.map(b => {
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "Ürün", "Renk / Model", "Ürün Listesinde", "Barkod Durumu", "Eski Barkod", "Kaydeden", "Şube", "Tarih"]].concat(l.map(b => {
     const x = altKat[b];
-    return [barkodGoster(b), altAd(b), x.ad, x.renk, urunAdi(b) ? "VAR" : "KAYITSIZ", x.yeniBarkod ? "DEGISTI, YENISI: " + x.yeniBarkod : "", x.eskiBarkod ? barkodGoster(x.eskiBarkod) : "", x.personel, subeAdi(x.subeId), x.t ? new Date(x.t).toLocaleString("tr-TR") : ""];
+    return [barkodGoster(b), altAd(b), x.ad, x.renk || (x.ortak ? "HEPSI AYNI BARKOD" : ""), urunAdi(b) ? "VAR" : "KAYITSIZ", x.yeniBarkod ? "DEGISTI, YENISI: " + x.yeniBarkod : "", x.eskiBarkod ? barkodGoster(x.eskiBarkod) : "", x.personel, subeAdi(x.subeId), x.t ? new Date(x.t).toLocaleString("tr-TR") : ""];
   })));
   ws["!cols"] = [18, 36, 30, 14, 16, 30, 18, 18, 12, 18].map(wch => ({ wch }));
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Aşağı Kat");
-  XLSX.writeFile(wb, "Zumrut_Asagi_Kat_" + tarihYmd(new Date()) + ".xlsx");
+  XLSX.utils.book_append_sheet(wb, ws, "Aşağı Kat Kontrol");
+  XLSX.writeFile(wb, "Zumrut_Asagi_Kat_Kontrol_" + tarihYmd(new Date()) + ".xlsx");
 }
 
-/* ---------- EVDEKİ SİGARA DEPOSU (yalnız yönetici) ----------
+/* 2. adım: hiç etiketi olmayan ürünler. Fotoğraflar büyük olduğundan canlı dinlenmez; sekme açılınca 20'şer yüklenir. */
+const FOTO_SAYFA = 20;
+let altFotolar = null;        // null: sekme henüz açılmadı
+let altFotoSon = null;        // sonraki sayfanın başlangıcı
+let altFotoYeni = { on: "", arka: "" };
+let altFotoSuruyor = false;
+
+async function altFotoYukle(devam) {
+  try {
+    let q = db.collection("altFoto").orderBy("createdAt", "desc");
+    if (devam && altFotoSon) q = q.startAfter(altFotoSon);
+    const s = await q.limit(FOTO_SAYFA).get(), l = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    altFotoSon = l.length === FOTO_SAYFA ? l[l.length - 1].createdAt : null;
+    altFotolar = devam ? altFotolar.concat(l) : l;
+    altFotoCiz();
+  } catch (e) { $("altFotoListe").innerHTML = '<div class="not">Yüklenemedi: ' + esc(bolumHatasi(e)) + '</div>'; }
+}
+function altFotoCiz() {
+  if (!altFotolar) { $("altFotoListe").innerHTML = '<div class="not">Yükleniyor…</div>'; return; }
+  const foto = (v, ad) => typeof v === "string" && v.startsWith("data:image/") ? '<img src="' + esc(v) + '" alt="' + ad + '" title="Büyütmek için dokunun" onclick="resimOnizle(this.src)">' : "";
+  $("altFotoListe").innerHTML = (altFotolar.map(x =>
+    '<div class="alt-kart"><div class="foto-ikili">' + foto(x.on, "Ön yüz") + foto(x.arka, "Arka yüz") + '</div>' +
+      '<b>' + esc(x.ad || "Adı yazılmamış") + '</b><div class="not">' + esc(x.personel || "") + " · " + esc(subeAdi(x.subeId)) + " · " + esc(kisaZaman(zamanMs(x.createdAt))) + '</div>' +
+      (x.uid === aktifKullanici.id || aktifKullanici.rol === "admin" ? '<button type="button" class="btn-inline btn-gray" data-id="' + esc(x.id) + '" onclick="altFotoSil(this.dataset.id)">🗑️ Sil</button>' : "") + '</div>').join("") ||
+    '<div class="not">Barkodsuz ürün yok.</div>') + (altFotoSon ? '<button type="button" class="btn btn-gray" onclick="altFotoYukle(true)">Daha eskileri göster</button>' : "");
+}
+function altFotoAc() {
+  if (altHata) { alert(altHata); return; }
+  bolumKameraKapat();   // telefonun kendi kamerası açılacak
+  altFotoYeni = { on: "", arka: "" };
+  $("altFotoAd").value = "";
+  altFotoYuzCiz();
+  $("altFotoModal").style.display = "flex";
+}
+function altFotoKapat() { $("altFotoModal").style.display = "none"; altFotoYeni = { on: "", arka: "" }; }
+function altFotoYuzCiz() {
+  [["on", "Ön yüz"], ["arka", "Arka yüz"]].forEach(([y, ad]) => {
+    $("altFoto_" + y).innerHTML = altFotoYeni[y] ? '<img src="' + altFotoYeni[y] + '" alt="' + ad + '"><span>✅ ' + ad + ' (yeniden çek)</span>' : '<i>📸</i><span>' + ad + '</span>';
+  });
+  $("btnAltFotoKaydet").disabled = !(altFotoYeni.on && altFotoYeni.arka);
+}
+async function altFotoSecildi(yuz, input) {
+  const f = input.files && input.files[0];
+  input.value = "";   // aynı fotoğraf yeniden seçilebilsin
+  if (!f) return;
+  if (!f.type.startsWith("image/")) { alert("Lütfen fotoğraf seçin."); return; }
+  const adres = URL.createObjectURL(f);
+  try { altFotoYeni[yuz] = await fotoKucult(adres, 900, 0.6); }
+  catch (e) { alert("Fotoğraf açılamadı. Yeniden çekin."); }
+  URL.revokeObjectURL(adres);
+  altFotoYuzCiz();
+}
+async function altFotoKaydet() {
+  if (altFotoSuruyor || !aktifKullanici) return;
+  if (!altFotoYeni.on || !altFotoYeni.arka) { uyari("Önünün ve arkasının fotoğrafını çekin", true); return; }
+  altFotoSuruyor = $("btnAltFotoKaydet").disabled = true;
+  const x = { ad: urunAdiSade($("altFotoAd").value), on: altFotoYeni.on, arka: altFotoYeni.arka, subeId: aktifSayimSubesi(), uid: aktifKullanici.id, personel: aktifKullanici.ad || "" };
+  try {
+    const ref = db.collection("altFoto").doc();
+    const s = await sureliBekle(ref.set(Object.assign({ createdAt: firebase.firestore.FieldValue.serverTimestamp() }, x)), 15000);
+    if (altFotolar) altFotolar.unshift(Object.assign({ id: ref.id }, x));
+    altFotoKapat();
+    altSekme("foto");
+    altFotoCiz();
+    bip();
+    uyari(s === "tamam" ? "✅ Barkodsuz ürünlere eklendi" : "📴 İnternet yavaş. Bağlantı gelince gönderilecek.", s !== "tamam", 2500);
+  } catch (e) { alert("Kaydedilemedi: " + (altHata || hataMetni(e))); }
+  finally { altFotoSuruyor = false; if ($("altFotoModal").style.display === "flex") altFotoYuzCiz(); }
+}
+async function altFotoSil(id) {
+  if (!confirm("Bu barkodsuz ürün ve fotoğrafları silinsin mi?")) return;
+  try {
+    await db.collection("altFoto").doc(id).delete();
+    altFotolar = altFotolar.filter(x => x.id !== id);
+    altFotoCiz();
+  } catch (e) { alert("Silinemedi: " + hataMetni(e)); }
+}
+
+/* ---------- SİGARA DEPO KONTROL (yalnız yönetici) ----------
    Miktar her yerde PAKET olarak saklanır, ekranda karton + paket yazılır. */
 const KARTON = 10;
 let sigaraDepo = [];
@@ -657,9 +749,9 @@ async function sigaraGeriAl(id) {
 function bolumleriSifirla() {
   bolumKameraKapat();
   eksikler = []; eksikBitenler = null; eksikSecilen = null; eksikHata = "";
-  altKat = {}; altHata = ""; altDevam = ""; altIs = null;
+  altKat = {}; altHata = ""; altDevam = ""; altIs = null; altFotolar = null; altFotoSon = null;
   sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null;
-  $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = "none";
+  $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = $("altFotoModal").style.display = "none";
 }
 function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı yenilenince
   bolumleriSifirla();

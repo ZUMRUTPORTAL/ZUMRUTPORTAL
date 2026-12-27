@@ -580,17 +580,17 @@ function fotoSecildi(input) {
   r.readAsDataURL(f);
 }
 
-async function fotoKucult(data) {
+async function fotoKucult(data, enBuyuk = 600, kalite = 0.55) {
   if (!data) return "";
   return new Promise((resolve, reject) => {
     const im = new Image();
     im.onload = () => {
-      const scale = Math.min(1, 600 / Math.max(im.width, im.height));
+      const scale = Math.min(1, enBuyuk / Math.max(im.width, im.height));
       const c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(im.width * scale));
       c.height = Math.max(1, Math.round(im.height * scale));
       c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-      resolve(c.toDataURL("image/jpeg", 0.55));
+      resolve(c.toDataURL("image/jpeg", kalite));
     };
     im.onerror = reject;
     im.src = data;
@@ -1750,7 +1750,7 @@ function urunAdiSade(v) {
   const t = String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, 120);
   return typeof buyukAd === "function" ? buyukAd(t) : t;
 }
-/* RENKLİ / AŞAĞI KAT ÜRÜNLERİ (bolumler.js doldurur): barkod → {ad, renk, yeniBarkod...}. Aynı ürünün her renginin barkodu ayrıdır. */
+/* RENKLİ / AŞAĞI KAT ÜRÜNLERİ (bolumler.js doldurur): barkod → {ad, renk, ortak, yeniBarkod...}. renk: o barkodun rengi/modeli; ortak: bütün renk ve modeller aynı barkod. */
 let altKat = {};
 function altAd(b) { const x = altKat[b]; return x ? x.ad + (x.renk ? " " + x.renk : "") : ""; }
 function renkDigerleri(b) {   // aynı ürünün öteki renkleri (barkodu değişmiş eskiler sayılmaz)
@@ -1763,8 +1763,8 @@ function renkUyarisi(b) {
   if (!x) return "";
   const diger = [...new Set(renkDigerleri(b).map(k => altKat[k].renk))].filter(r => r !== x.renk);
   return (x.yeniBarkod ? '<div class="renk-uyari">⚠️ Bu ürünün barkodu değişti. Yeni barkodu: <b>' + esc(x.yeniBarkod) + '</b></div>' : "") +
-    (x.renk ? '<div class="renk-buyuk">🎨 ' + esc(x.renk) + '</div>' : "") +
-    (x.renk && diger.length ? '<div class="renk-uyari">Diğer renklerinin barkodu ayrı: ' + esc(diger.join(", ")) + '. Elinizdeki ' + esc(x.renk) + ' mı?</div>' : "");
+    (x.renk ? '<div class="renk-buyuk">🎨 ' + esc(x.renk) + '</div>' : x.ortak ? '<div class="renk-uyari">🎨 Bütün renk ve modelleri bu barkod</div>' : "") +
+    (x.renk && diger.length ? '<div class="renk-uyari">Diğer renk / modellerinin barkodu ayrı: ' + esc(diger.join(", ")) + '. Elinizdeki ' + esc(x.renk) + ' mı?</div>' : "");
 }
 const KAYITSIZ_ISARET = '<span class="kayitsiz-isaret">⚠️ KAYITSIZ</span>';
 function kayitsizAdSor(b, eski) {   // null: vazgeçildi, "": adı bilinmiyor

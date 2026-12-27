@@ -127,11 +127,11 @@ service cloud.firestore {
    }
   }
 
-  // Aşağı kat barkod takibi: barkod → ürün adı + renk. Herkes okur ve yazar; kayıt kendi adına yazılır, belge silinmez (silindi işareti konur).
+  // Aşağı kat kontrol: barkod → ürün adı + renk/model. Herkes okur ve yazar; kayıt kendi adına yazılır, belge silinmez (silindi işareti konur).
   match /altKat/{barkod} {
    allow read: if activeUser();
    allow create, update: if activeUser() && request.resource.data.uid == request.auth.uid
-     && request.resource.data.keys().hasOnly(['ad','renk','tamam','eskiBarkod','yeniBarkod','silindi','subeId','uid','personel','updatedAt'])
+     && request.resource.data.keys().hasOnly(['ad','renk','ortak','tamam','eskiBarkod','yeniBarkod','silindi','subeId','uid','personel','updatedAt'])
      && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
      && request.resource.data.renk is string && request.resource.data.renk.size() <= 40
      && request.resource.data.eskiBarkod is string && request.resource.data.eskiBarkod.size() <= 64
@@ -139,6 +139,21 @@ service cloud.firestore {
      && gecerliSube(request.resource.data.subeId) && request.resource.data.updatedAt == request.time
      && (request.resource.data.silindi == false || isAdmin() || resource.data.uid == request.auth.uid);
    allow delete: if false;
+  }
+
+  // Barkodsuz (etiketsiz) ürünler: ön ve arka fotoğraf. Kaydeden ya da yönetici siler.
+  match /altFoto/{id} {
+   allow read: if activeUser();
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['ad','on','arka','subeId','uid','personel','createdAt'])
+     && gecerliSube(request.resource.data.subeId) && subeYazimiUygun()
+     && request.resource.data.ad is string && request.resource.data.ad.size() <= 120
+     && request.resource.data.on is string && request.resource.data.on.size() < 450000
+     && request.resource.data.arka is string && request.resource.data.arka.size() < 450000
+     && request.resource.data.createdAt == request.time;
+   allow update: if false;
+   allow delete: if activeUser() && (resource.data.uid == request.auth.uid
+     || (isAdmin() && (tumSube() || resource.data.subeId == mySube())));
   }
 
   // Evdeki sigara deposu: yalnızca yönetici. Miktarlar paket olarak tutulur, eksiye düşemez; hareket silinemez, yalnızca "geri alındı" işaretlenir.

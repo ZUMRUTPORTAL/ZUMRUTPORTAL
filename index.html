@@ -1136,6 +1136,7 @@ td {
 #yetkiModal,
 #subeSorModal,
 #altModal,
+#altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
 #sifreModal {
@@ -1438,6 +1439,15 @@ td {
 .alt-satir small { color: #64748b; font-size: 12px; overflow-wrap: anywhere; }
 .alt-satir.eski { opacity: 0.6; text-decoration: line-through; }
 .alt-eksik { display: block; width: 100%; margin-top: 6px; padding: 10px; border: 0; border-radius: 10px; background: #fff3e0; color: #9a3412; font: inherit; font-size: 14px; font-weight: 700; text-align: left; cursor: pointer; }
+.iki-sekme { display: grid; grid-template-columns: 1fr 1fr; }
+.iki-sekme button { min-width: 0; }
+.foto-ikili { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.foto-ikili img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid #cbd5e1; cursor: pointer; display: block; }
+.foto-kutu { margin: 0; cursor: pointer; }
+.foto-kutu > span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 160px; border: 2px dashed #94a3b8; border-radius: 12px; padding: 6px; font-size: 15px; font-weight: 700; color: #202c38; text-align: center; }
+.foto-kutu i { font-size: 36px; font-style: normal; }
+.gizli-dosya { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#btnAltFotoKaydet:disabled { opacity: 0.45; }
 .uc-sekme { display: grid; grid-template-columns: repeat(3, 1fr); }
 .uc-sekme button { min-width: 0; padding-left: 4px; padding-right: 4px; }
 .birim-sec { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -1534,7 +1544,7 @@ td {
     <nav class="orbit-nav" aria-label="Hızlı menü">
       <button id="navAnaMenu" class="orbit-nav-active" onclick="portalAnaMenu()">Ana Menü</button>
       <button id="navSayim" onclick="portalBolumAc('sayim')">Mal Alım</button>
-      <button id="navEksik" onclick="portalBolumAc('eksik')">Eksik Listesi <span id="navEksikBadge" class="nav-pill" style="display:none;">0</span></button>
+      <button id="navEksik" onclick="portalBolumAc('eksik')">Eksik Takibi <span id="navEksikBadge" class="nav-pill" style="display:none;">0</span></button>
       <button id="navKayitsiz" onclick="kayitsizModalAc()">Ürün Bildir</button>
       <button id="navYonetim" style="display:none;" onclick="portalBolumAc('yonetim')">
         Yönetim <span id="navKayitsizBadge" class="nav-pill" style="display:none;">0</span>
@@ -1582,12 +1592,12 @@ td {
       </button>
       <button class="portal-tile tile-intake" onclick="portalBolumAc('eksik')">
         <span id="tileEksikBadge" class="tile-badge" style="display:none">0 eksik</span>
-        <strong>🛒 Eksik Listesi</strong>
+        <strong>🛒 Eksik Ürün Takibi</strong>
         <span>Biten, gelmesi gereken ürünü yazın. İki şube de aynı anda görür ve cevap yazar.</span>
       </button>
       <button class="portal-tile tile-intake" onclick="portalBolumAc('alt')">
-        <strong>🎨 Aşağı Kat Barkod</strong>
-        <span>Kayıtsız ve renkli ürünleri okutup kaydedin. Aynı ürünün her renginin barkodu ayrı tutulur.</span>
+        <strong>🏷️ Aşağı Kat Kontrol</strong>
+        <span>Barkodu okutun, renk ve modellerini ayırın. Etiketi olmayan ürünün fotoğrafını çekin.</span>
       </button>
       <button class="portal-tile tile-report" onclick="kayitsizModalAc()">
         <strong>📤 Ürün Bildir / Gönder</strong>
@@ -1598,7 +1608,7 @@ td {
         <span>Halden dönünce şube seçip miktar, alış ve satış fiyatı girin.</span>
       </button>
       <button id="portalSigaraTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('sigara')">
-        <strong>🚬 Sigara Deposu (Ev)</strong>
+        <strong>🚬 Sigara Depo Kontrol</strong>
         <span>Evdeki sigara stoğu: ekle, şubeye çıkar, ne kadar kaldığını gör. Yalnız yönetici.</span>
       </button>
       <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')">
@@ -1609,10 +1619,10 @@ td {
     </div>
   </div>
 
-  <!-- EKSİK LİSTESİ (bolumler.js) -->
+  <!-- EKSİK ÜRÜN TAKİBİ (bolumler.js) -->
   <div id="eksikEkrani" style="display:none;">
     <h2 class="screen-title">
-      <span>🛒 Eksik Listesi</span>
+      <span>🛒 Eksik Ürün Takibi</span>
       <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
     </h2>
     <div id="eksikHata" class="bolum-hata" role="status"></div>
@@ -1641,16 +1651,22 @@ td {
     </div>
   </div>
 
-  <!-- AŞAĞI KAT BARKOD TAKİBİ (bolumler.js) -->
+  <!-- AŞAĞI KAT KONTROL (bolumler.js) -->
   <div id="altEkrani" style="display:none;">
     <h2 class="screen-title">
-      <span>🎨 Aşağı Kat Barkod</span>
+      <span>🏷️ Aşağı Kat Kontrol</span>
       <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
     </h2>
     <div id="altHata" class="bolum-hata" role="status"></div>
+    <div class="tabs iki-sekme">
+      <button id="btnAltOkut" class="active" onclick="altSekme('okut')">📷 Barkod Okut</button>
+      <button id="btnAltFoto" onclick="altSekme('foto')">🖼️ Barkodsuz Ürünler</button>
+    </div>
+    <div id="altSekmeOkut">
     <div class="card">
+      <h3>1. Adım: Barkodu okutun</h3>
       <div id="altDevamBilgi" class="edit-banner">
-        <span>🎨 <b id="altDevamAd"></b><br>Sıradaki rengi okutun</span>
+        <span>🎨 <b id="altDevamAd"></b><br>Sıradaki renk / modeli okutun</span>
         <button class="btn-del" style="background:#9a3412;" onclick="altDevamBirak()">Başka ürüne geç</button>
       </div>
       <div id="altReader"></div>
@@ -1659,20 +1675,29 @@ td {
         <input type="text" id="altBarkod" inputmode="numeric" autocomplete="off" placeholder="Barkodu elle yazın" aria-label="Barkod" onkeydown="if(event.key==='Enter'){event.preventDefault();altYazildi();}">
         <button type="button" class="btn-inline btn-success" onclick="altYazildi()">Devam</button>
       </div>
-      <button class="btn btn-gray" onclick="altOkundu('')">Üstünde hiç barkod yok</button>
+    </div>
+    <div class="card">
+      <h3>2. Adım: Barkodu, etiketi hiç yoksa</h3>
+      <button class="btn btn-warn" onclick="altFotoAc()">📸 Önlü arkalı fotoğrafını çek</button>
     </div>
     <div class="card">
       <h3><span>Kaydedilenler (<span id="altSayac">0</span>)</span></h3>
-      <input type="text" id="altAra" autocomplete="off" placeholder="Ürün, renk ya da barkod ara..." oninput="altCiz()">
+      <input type="text" id="altAra" autocomplete="off" placeholder="Ürün, renk, model ya da barkod ara..." oninput="altCiz()">
       <div id="altListe"></div>
       <button class="btn btn-success" id="btnAltExcel" onclick="altExcel()">📊 Hepsini Excel İndir</button>
     </div>
+    </div>
+    <div id="altSekmeFoto" class="card" style="display:none;">
+      <h3>Barkodsuz ürünler</h3>
+      <button class="btn btn-warn" onclick="altFotoAc()">📸 Yeni barkodsuz ürün ekle</button>
+      <div id="altFotoListe"></div>
+    </div>
   </div>
 
-  <!-- EVDEKİ SİGARA DEPOSU (bolumler.js, yalnız yönetici) -->
+  <!-- SİGARA DEPO KONTROL (bolumler.js, yalnız yönetici) -->
   <div id="sigaraEkrani" style="display:none;">
     <h2 class="screen-title">
-      <span>🚬 Sigara Deposu (Ev)</span>
+      <span>🚬 Sigara Depo Kontrol</span>
       <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
     </h2>
     <div id="sigaraHata" class="bolum-hata" role="status"></div>
@@ -2062,7 +2087,7 @@ td {
   </div>
 </div>
 
-<!-- AŞAĞI KAT: barkod doğru mu → adı → rengi → (aynı renk varsa) barkodu mu değişti → başka rengi var mı -->
+<!-- AŞAĞI KAT KONTROL, 1. adım: sorular bolumler.js altAdim() içinde -->
 <div id="altModal" role="dialog" aria-modal="true">
   <div class="modal-kutu">
     <h2 id="altSoru"></h2>
@@ -2070,10 +2095,27 @@ td {
     <div class="modal-barkod" id="altBarkodYazi"></div>
     <div id="altAdAlani">
       <input type="text" id="altAd" maxlength="120" autocomplete="off" enterkeyhint="next" placeholder="Örn: TENCERE 24 CM" aria-labelledby="altSoru" oninput="altAdOnerCiz()" onkeydown="if(event.key==='Enter'){event.preventDefault();altAdOnayla();}">
-      <div class="not">Rengi buraya yazmayın, birazdan sorulacak.</div>
+      <div class="not">Renk ve modeli buraya yazmayın, birazdan sorulacak.</div>
       <div id="altAdOneri" class="oneri-liste"></div>
     </div>
     <div id="altIcerik"></div>
+  </div>
+</div>
+
+<!-- AŞAĞI KAT KONTROL, 2. adım: etiketsiz ürünün önü ve arkası -->
+<div id="altFotoModal" role="dialog" aria-modal="true">
+  <div class="modal-kutu">
+    <h2>Barkodsuz ürün</h2>
+    <div class="not">Önünün ve arkasının fotoğrafını çekin.</div>
+    <div class="foto-ikili">
+      <label class="foto-kutu" for="altFotoOnDosya"><span id="altFoto_on"></span></label>
+      <label class="foto-kutu" for="altFotoArkaDosya"><span id="altFoto_arka"></span></label>
+    </div>
+    <input type="file" id="altFotoOnDosya" class="gizli-dosya" accept="image/*" capture="environment" aria-label="Ön yüz fotoğrafı" onchange="altFotoSecildi('on', this)">
+    <input type="file" id="altFotoArkaDosya" class="gizli-dosya" accept="image/*" capture="environment" aria-label="Arka yüz fotoğrafı" onchange="altFotoSecildi('arka', this)">
+    <input type="text" id="altFotoAd" maxlength="120" autocomplete="off" placeholder="Ürünün adı (biliyorsanız)" aria-label="Ürünün adı (isteğe bağlı)">
+    <button class="btn btn-success" id="btnAltFotoKaydet" onclick="altFotoKaydet()">✔️ Kaydet</button>
+    <button class="btn btn-gray" onclick="altFotoKapat()">✖️ Vazgeç</button>
   </div>
 </div>
 
