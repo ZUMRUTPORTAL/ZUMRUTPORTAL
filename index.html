@@ -520,6 +520,18 @@ body {
   display: none;
 }
 
+/* Transfer Süreci düğmesi: yolda giden kamyonet */
+.portal-tile .yol { display: block; position: relative; z-index: 1; height: 46px; margin-top: 12px; border-radius: 10px; background: #eef2f6; overflow: hidden; }
+.yol::after { content: ""; position: absolute; left: 0; right: -40px; bottom: 5px; height: 2px; background: repeating-linear-gradient(90deg, #a9b4be 0 20px, transparent 20px 40px); animation: yolAk 0.7s linear infinite; }
+.yol svg { position: absolute; left: 0; bottom: 8px; width: 58px; height: 32px; animation: kamyonGit 6s linear infinite; }
+.yol .kasa { animation: kamyonZipla 0.45s ease-in-out infinite alternate; }
+.yol .teker { transform-box: fill-box; transform-origin: center; animation: tekerDon 0.7s linear infinite; }
+@keyframes yolAk { to { transform: translateX(-40px); } }
+@keyframes kamyonGit { from { left: -60px; } to { left: 100%; } }
+@keyframes kamyonZipla { to { transform: translateY(-1.2px); } }
+@keyframes tekerDon { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .yol::after, .yol svg, .yol .kasa, .yol .teker { animation: none; } .yol svg { left: calc(50% - 29px); } }
+
 /* Kartlar, Formlar, Butonlar */
 .screen-title {
   display: flex;
@@ -1147,7 +1159,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal,
+#eksikSubeModal, #eksikAzModal,
 #eksikKoliModal,
 #sifreModal {
   position: fixed;
@@ -1210,7 +1222,7 @@ td {
 #adetModal .btn, #altModal .btn, #sigaraAdetModal .btn, #sigaraAdimSube .btn { min-height: 54px; font-size: 17px; }
 #sigaraAdet, #sigaraAd { text-align: center; font-weight: 700; padding: 12px; margin-top: 10px; font-size: 18px; }
 #sigaraAdet { font-size: 30px; }
-@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
+@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikAzModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
 
 #modalAd { text-align: center; font-size: 18px; font-weight: 700; padding: 14px; margin-top: 10px; }
 #modalSira,
@@ -1624,6 +1636,12 @@ td {
         <span id="tileEksikBadge" class="tile-badge" style="display:none">0 eksik</span>
         <strong>🛒 Eksik Ürün Takibi</strong>
         <span>Biten, gelmesi gereken ürünü yazın. İki şube de aynı anda görür ve cevap yazar.</span>
+      </button>
+      <button id="portalTransferTile" class="portal-tile tile-intake" onclick="portalBolumAc('eksik','yolda')">
+        <span id="tileTransferBadge" class="tile-badge" style="display:none">0 onay bekliyor</span>
+        <strong>Transfer Süreci</strong>
+        <span>Şubeler arasında yolda olan ürünler. Gelen ürünü okutup sayarak teslim alın.</span>
+        <i class="yol" aria-hidden="true"><svg viewBox="0 0 58 32"><g class="kasa"><rect x="1" y="3" width="35" height="22" rx="3" fill="#c8202f"/><path d="M38 9h9.500a3 3 0 0 1 2.500 1.300l5.500 7.700a3 3 0 0 1 .5 1.700V23a2 2 0 0 1-2 2H38z" fill="#e8505c"/><path d="M42 12.500h5l4 6H42z" fill="#eaf4fb"/><path d="M10 9.500h17v9.500H10zM18.500 9.500v4" fill="none" stroke="#fff" stroke-width="1.600"/></g><g class="teker"><circle cx="12" cy="27" r="4.6" fill="#25313b"/><path d="M12 23.6v6.8M8.6 27h6.8" stroke="#dfe5ea" stroke-width="1.3"/></g><g class="teker"><circle cx="45" cy="27" r="4.6" fill="#25313b"/><path d="M45 23.6v6.8M41.6 27h6.8" stroke="#dfe5ea" stroke-width="1.3"/></g></svg></i>
       </button>
       <button class="portal-tile tile-intake" onclick="portalBolumAc('alt')">
         <strong>🏷️ Aşağı Kat Kontrol</strong>
@@ -2157,6 +2175,21 @@ td {
     <button class="btn btn-gray" onclick="eksikSubeSec('')">Vazgeç</button>
   </div>
 </div>
+<div id="eksikAzModal" role="dialog" aria-modal="true">
+  <div class="modal-kutu">
+    <h2 id="azBaslik"></h2>
+    <p id="azUrun" style="font-weight:700;"></p>
+    <div class="tabs iki-sekme">
+      <button type="button" id="azBirimAdet" onclick="azBirimSec(false)">Adet</button>
+      <button type="button" id="azBirimKg" onclick="azBirimSec(true)">KG</button>
+    </div>
+    <label for="azMiktar" id="azMiktarYazi"></label>
+    <input type="text" id="azMiktar" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();azKaydet();}">
+    <div class="not">10'dan azsa Ana Eksik listesine de yazılır.</div>
+    <button class="btn btn-success" onclick="azKaydet()">Kaydet</button>
+    <button class="btn btn-gray" onclick="azKapat()">Vazgeç</button>
+  </div>
+</div>
 <div id="eksikKoliModal" role="dialog" aria-modal="true">
   <div class="modal-kutu" style="max-width:440px;">
     <h2 id="koliBaslik"></h2>
@@ -2355,7 +2388,7 @@ function portalBolumAc(bolum, altSekme) {
   document.getElementById('altEkrani').style.display = bolum === 'alt' ? 'block' : 'none';
   document.getElementById('sigaraEkrani').style.display = bolum === 'sigara' ? 'block' : 'none';
   navAktifAyarla({ sayim: 'navSayim', eksik: 'navEksik', yonetim: 'navYonetim' }[bolum] || '');
-  if (bolum === 'eksik' && typeof eksikAc === 'function') eksikAc();
+  if (bolum === 'eksik' && typeof eksikAc === 'function') eksikAc(altSekme);
   if (bolum === 'alt' && typeof altAc === 'function') altAc();
   if (bolum === 'sigara' && typeof sigaraAc === 'function') sigaraAc();
   if (bolum === 'yonetim' && typeof adminSekmeDegis === 'function') {
@@ -2366,11 +2399,12 @@ function portalBolumAc(bolum, altSekme) {
     if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') { sayimListesiniAc(); subeSor(); }
   }
   window.scrollTo(0, 0);
+  if (bolum === 'eksik' && altSekme) document.getElementById('eksikSekmeler').scrollIntoView({ block: 'center' });   // yazma alanını geçip listeye in
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261227-5"></script>
-<script src="katalog.js?v=20261227-5"></script>
-<script src="firebase-cloud.js?v=20261227-5"></script>
-<script src="bolumler.js?v=20261227-5"></script>
+<script src="barkod-okuyucu.js?v=20261227-6"></script>
+<script src="katalog.js?v=20261227-6"></script>
+<script src="firebase-cloud.js?v=20261227-6"></script>
+<script src="bolumler.js?v=20261227-6"></script>
 </body>
 </html>

@@ -117,15 +117,17 @@ service cloud.firestore {
    function eksikSahibi(){return resource.data.uid == request.auth.uid || (isAdmin() && (tumSube() || resource.data.subeId == mySube()));}
    function eksikDegisen(){return request.resource.data.diff(resource.data).affectedKeys();}
    // Sona tek cevap eklenir, önceki cevaplar aynen kalır, cevap kendi adına yazılır.
-   function eksikCevabi(){
+   function eksikCevabi(){return eksikDegisen().hasOnly(['cevaplar']) && eksikCevapEklendi();}
+   function eksikCevapEklendi(){
     let eski = resource.data.cevaplar; let yeni = request.resource.data.cevaplar; let n = eski.size();
-    return eksikDegisen().hasOnly(['cevaplar'])
-      && n < 30 && yeni.size() == n + 1 && (n == 0 || yeni[0:n] == eski)
+    return n < 30 && yeni.size() == n + 1 && (n == 0 || yeni[0:n] == eski)
       && yeni[n].uid == request.auth.uid && yeni[n].metin is string && yeni[n].metin.size() <= 200;
    }
+   // Ana listeye herkes ekler; ana listeden yalnız ürünü yazan ve yönetici çıkarır.
    function eksikAna(){
-    return resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ana','anaUid','anaAd','anaAt'])
-      && request.resource.data.ana is bool && request.resource.data.anaUid == request.auth.uid && request.resource.data.anaAt == request.time;
+    return resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ana','anaUid','anaAd','anaAt','cevaplar'])
+      && (request.resource.data.cevaplar == resource.data.cevaplar || eksikCevapEklendi())   // "az var" cevabıyla birlikte geçer
+      && request.resource.data.ana is bool && (request.resource.data.ana == true || eksikSahibi()) && request.resource.data.anaUid == request.auth.uid && request.resource.data.anaAt == request.time;
    }
    // Ana listede alınan ürünün üstünü herkes çizer / geri açar; başka hiçbir şey değişmez, kayıt silinmez.
    function eksikCiz(){
@@ -148,8 +150,8 @@ service cloud.firestore {
    function eksikTamam(){
     return resource.data.durum in ['acik','yolda'] && request.resource.data.durum == 'tamam'
       && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen'])
-      // Yoldaki mal sayılmadan kapatılamaz: teslim alan okuttuğu ürünleri ve adetlerini yazar.
-      && (resource.data.durum == 'yolda' ? request.resource.data.gelen is list && request.resource.data.gelen.size() > 0 && request.resource.data.gelen.size() <= 60 : !('gelen' in request.resource.data))
+      // Sayılmadan kapatılamaz: teslim alan okuttuğu ürünleri ve adetlerini yazar.
+      && request.resource.data.gelen is list && request.resource.data.gelen.size() > 0 && request.resource.data.gelen.size() <= 60
       && request.resource.data.tamamUid == request.auth.uid && request.resource.data.tamamAt == request.time
       && ((resource.data.durum == 'yolda' && resource.data.gonderenUid != request.auth.uid) || eksikSahibi() && resource.data.get('gonderenUid', '') != request.auth.uid || isAdmin());
    }

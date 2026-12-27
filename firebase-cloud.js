@@ -898,10 +898,12 @@ function kovalardanUrunler(snap) {
 }
 
 /* ŞUBEYE ÖZEL ÜRÜN LİSTESİ
-   Liste kimliği: "" ortak liste, "hatip" / "osmangazi" o şubenin kendi listesi. Kendi Excel'i yüklenmemiş şube ortak listeyi kullanır.
+   Ana liste ("") Hatıp'ındır (ANA_SUBE); ekranda "Hatıp listesi" diye görünür. Osmangazi kendi Excel'i yüklenene kadar onu kullanır.
+   Liste kimliği: "" ana (ortak) liste, "hatip" / "osmangazi" o şubenin kendi listesi. Kendi Excel'i yüklenmemiş şube ortak listeyi kullanır.
    Şube listesinin ürünleri productBuckets/<şube>_kNN, fiyatları fiyatKovalari/<şube>_kNN belgelerindedir; ortak listeye dokunulmaz.
    meta/urunListesi → surum, birimEk (ortak) + subeListe {hatip: true}, subeSurum {hatip: 3}, subeBirimEk {hatip: {...}}.
    Şube sürümü hiç geri gitmez: ortak listeye dönülüp yeniden yüklense de cihazdaki eski kopya güncel sanılmaz. */
+const ANA_SUBE = "hatip";
 let urunListeId = "";        // şu an açık olan (urunler içindeki) liste
 let urunMeta = null;         // meta/urunListesi belgesinin son hali
 let listeSubesi = "";        // yalnız Tüm Şubeler yetkilisi: listesi açılan şube
@@ -920,7 +922,7 @@ function listeBelgeleri(koleksiyon, id) {
   const ad = firebase.firestore.FieldPath.documentId();
   return db.collection(koleksiyon).where(ad, ">=", listeBelgeId("k", id)).where(ad, "<", listeBelgeId("l", id));
 }
-function listeAdi(id) { return id ? subeAdi(id) + " listesi" : "Ortak liste"; }
+function listeAdi(id) { return subeAdi(id || ANA_SUBE) + " listesi"; }
 // Açık listeyi değiştirir; öncekini yönetici için bellekte tutar.
 function urunListesiniAc(id, harita, surum) {
   if (id !== urunListeId && urunHaritasiGecerli(urunler)) listeBellek[urunListeId] = { surum: urunSurum, urunler };
@@ -1687,18 +1689,18 @@ let urunDosyaKur = false;   // seçilen dosya şubenin kendi listesini kursun mu
 function urunListeSeciciCiz() {
   const el = $("urunListeSecici");
   if (!el || !aktifKullanici) return;
-  const admin = aktifKullanici.rol === "admin", sube = urunSubesi(), kendi = !!subeListeId(sube), ad = subeAdi(sube), hazir = istenenListe() === urunListeId;
+  const admin = aktifKullanici.rol === "admin", sube = urunSubesi(), kendi = !!subeListeId(sube), sahip = kendi || sube === ANA_SUBE, ad = subeAdi(sube), ana = subeAdi(ANA_SUBE), hazir = istenenListe() === urunListeId;
+  const bekleyen = !kendi && sahip && SUBE_IDLERI.find(x => x !== ANA_SUBE && !subeListeId(x));   // henüz bu listeyi kullanan öteki şube
   el.style.display = admin ? "block" : "none";
-  $("btnUrunExcel").innerText = admin ? "📊 Ortak Listeye Excel Ekle" : "📊 Excel'den Toplu Ekle";
-  $("btnUrunExcel").className = "btn " + (admin ? "btn-gray" : "btn-purple");
-  $("btnUrunExcel").style.display = admin && kendi ? "none" : "";   // şube listesinin yükleme düğmesi yukarıda
+  $("btnUrunExcel").style.display = admin ? "none" : "";   // yöneticinin yükleme düğmesi yukarıda
   if (!admin) return;
   el.innerHTML = (tumSube() ? '<label>Hangi şubenin listesi?</label><div class="tabs iki-sekme">' + SUBE_IDLERI.map(id =>
       '<button type="button" class="' + (id === sube ? "active" : "") + '" onclick="urunSubesiAyarla(\'' + id + '\')">' + esc(subeAdi(id)) + '</button>').join("") + '</div>' : "") +
-    '<div class="liste-durum' + (kendi ? " kendi" : "") + '"><b>' + esc(!hazir ? "⏳ " + listeAdi(istenenListe()) + " açılıyor…" : kendi ? "✅ " + ad + " kendi listesini kullanıyor" : "🔗 " + ad + " ortak listeyi kullanıyor") + '</b><span>' +
-      (hazir ? Object.keys(urunler).length.toLocaleString("tr-TR") + " ürün. " : "") + (kendi ? "Buradaki değişiklik yalnız bu şubede görünür." : "Bu şubenin Excel'ini yüklerseniz kendi listesi olur; ortak liste ve öteki şube değişmez.") + '</span></div>' +
-    '<button type="button" class="btn btn-purple" onclick="urunDosyaSec(' + !kendi + ')">📊 ' + esc(ad) + (kendi ? " Listesini Excel'le Güncelle" : " Şubesinin Excel'ini Yükle") + '</button>' +
-    (kendi ? '<button type="button" class="btn-inline btn-gray" onclick="ortakListeyeDon()">↩️ Ortak listeye dön</button>' : "");
+    '<div class="liste-durum' + (sahip ? " kendi" : "") + '"><b>' + esc(!hazir ? "⏳ " + listeAdi(istenenListe()) + " açılıyor…" : sahip ? "✅ " + ad + " listesi" : "⚠️ " + ad + " listesi henüz yüklenmedi") + '</b><span>' +
+      (hazir ? Object.keys(urunler).length.toLocaleString("tr-TR") + " ürün. " : "") + esc(bekleyen ? subeAdi(bekleyen) + " kendi Excel'i yüklenene kadar bu listeyi kullanır." : sahip ? "Buradaki değişiklik yalnız bu şubede görünür." :
+        "Şimdilik " + ana + " listesi kullanılıyor; burada yapılan değişiklik " + ana + " listesine yazılır. " + ad + " Excel'ini yükleyince iki liste ayrılır, " + ana + " listesi değişmez.") + '</span></div>' +
+    '<button type="button" class="btn btn-purple" onclick="urunDosyaSec(' + !sahip + ')">📊 ' + esc(ad) + (sahip ? " Listesini Excel'le Güncelle" : " Şubesinin Excel'ini Yükle") + '</button>' +
+    (kendi && sube !== ANA_SUBE ? '<button type="button" class="btn-inline btn-gray" onclick="ortakListeyeDon()">↩️ ' + esc(ana) + ' listesini kullan</button>' : "");
 }
 function urunDosyaSec(kur) { urunDosyaKur = kur; $("urunDosya").click(); }
 
@@ -1731,11 +1733,11 @@ async function subeListesiKur(sube, okunan, dosyaAdi) {
 async function ortakListeyeDon() {
   const sube = urunSubesi();
   if (!aktifKullanici || aktifKullanici.rol !== "admin" || !subeListeId(sube)) return;
-  if (!confirm(subeAdi(sube) + " şubesi yeniden ortak listeyi kullansın mı?\nŞubenin kendi listesi ve fiyatları kullanılmaz olur. Ortak liste değişmez.")) return;
+  if (!confirm(subeAdi(sube) + " şubesi yeniden " + listeAdi("") + "ni kullansın mı?\nŞubenin kendi listesi ve fiyatları kullanılmaz olur. " + listeAdi("") + " değişmez.")) return;
   try {
     await db.collection("meta").doc("urunListesi").set({ subeListe: { [sube]: false }, guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: aktifKullanici.ad }, { merge: true });
-    islemKaydet("urun_excel", subeAdi(sube) + " şubesi ortak listeye döndü", "", sube);
-    uyari("↩️ " + subeAdi(sube) + " artık ortak listeyi kullanıyor", false, 2500);
+    islemKaydet("urun_excel", subeAdi(sube) + " şubesi " + listeAdi("") + "ne döndü", "", sube);
+    uyari("↩️ " + subeAdi(sube) + " artık " + listeAdi("") + "ni kullanıyor", false, 2500);
   } catch (e) { alert("Yapılamadı: " + hataMetni(e)); }
 }
 
@@ -1771,7 +1773,7 @@ function urunDosyaYukle(i) {
       if (!toplam) { alert("Dosyada barkod ve ürün adı bulunamadı."); return; }
       if (sube !== urunSubesi() || istenenListe() !== urunListeId || !urunMeta) { alert("Ürün listesi henüz açılmadı. Birkaç saniye sonra yeniden deneyin."); return; }
       // Yanlış şubeye yükleme: dosya adında öteki şubenin adı geçiyorsa
-      const oteki = kur || urunListeId ? SUBE_IDLERI.find(x => x !== sube && manavSade(f.name).includes(manavSade(subeler[x]))) : "";
+      const oteki = kur || urunListeId || sube === ANA_SUBE ? SUBE_IDLERI.find(x => x !== sube && manavSade(f.name).includes(manavSade(subeler[x]))) : "";
       if (oteki && !confirm("⚠️ Dosyanın adında " + buyukAd(subeAdi(oteki)) + " yazıyor ama " + buyukAd(subeAdi(sube)) + " şubesine yükleniyor:\n" + f.name + "\nYine de devam edilsin mi?")) return;
       const guncel = Object.keys(yeni).filter(b => urunler[b] !== undefined && urunler[b] !== yeni[b]).length;
       const yeniSayi = Object.keys(yeni).filter(b => urunler[b] === undefined).length;
@@ -1779,10 +1781,10 @@ function urunDosyaYukle(i) {
       if (kur) {
         const olmayan = Object.keys(urunler).filter(b => yeni[b] === undefined).length;
         if (!confirm("🏬 " + buyukAd(subeAdi(sube)) + " ŞUBESİ\nBu dosyadaki " + toplam + " ürün bu şubenin kendi listesi olacak (" + (fiyatli ? fiyatli + " üründe fiyat var" : "⚠️ fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ").\n" +
-          (olmayan ? "Ortak listede olup dosyada olmayan " + olmayan + " ürün bu şubede KAYITSIZ görünür.\n" : "") + "Ortak liste ve öteki şube değişmez. Devam edilsin mi?")) return;
+          (olmayan ? listeAdi("") + "nde olup dosyada olmayan " + olmayan + " ürün bu şubede KAYITSIZ görünür.\n" : "") + listeAdi("") + " değişmez. Devam edilsin mi?")) return;
         await subeListesiKur(sube, okunan, f.name);
       } else {
-      if (!confirm((urunListeId ? "🏬 " + buyukAd(subeAdi(urunListeId)) + " ŞUBESİNİN LİSTESİ\n" : subeListesiVar() ? "ORTAK LİSTE\n" : "") + toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
+      if (!confirm("🏬 " + buyukAd(subeAdi(urunListeId || ANA_SUBE)) + " ŞUBESİNİN LİSTESİ\n" + toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
       await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi): " + f.name, birimFarki(okunan));
       }
       let fiyatSonuc = "";

@@ -116,13 +116,16 @@ function eksikRozetCiz() {
   const yazi = yeni ? yeni + " yeni" : eksikler.length + " eksik";
   $("tileEksikBadge").innerText = yazi;
   $("tileEksikBadge").style.display = eksikler.length ? "inline-block" : "none";
+  const yolda = eksikler.filter(x => x.durum === "yolda").length;
+  $("tileTransferBadge").innerText = yolda + " onay bekliyor";
+  $("tileTransferBadge").style.display = yolda ? "inline-block" : "none";
   $("navEksikBadge").innerText = yeni || eksikler.length;
   $("navEksikBadge").style.display = eksikler.length ? "inline-block" : "none";
 }
 
-function eksikAc() {
+function eksikAc(sekme) {
   if (eksikHata) canliAbonelikler.push(eksikDinle());   // kurallar sonradan yayınlandıysa sayfayı yenilemeden açılsın
-  eksikFiltre = "";
+  eksikFiltre = sekme || "";
   eksikCiz();
 }
 
@@ -157,7 +160,7 @@ function anaListeHtml(l) {
   return '<div class="not">Alınan ürüne dokunun, üstü çizilir.</div>' + anaGruplari(l).sort((a, b) => cizili(a) - cizili(b)).map(g => {
     const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), ids = esc(g.map(x => x.id).join(","));
     return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" aria-pressed="' + c + '" data-ids="' + ids + '" onclick="anaCiz(this.dataset.ids,' + !c + ')"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
-      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' +
+      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(azVarYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + azVarYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' +
       '<details data-id="' + esc(g[0].id) + '"' + (anaAcik.has(g[0].id) ? " open" : "") + ' ontoggle="this.open?anaAcik.add(this.dataset.id):anaAcik.delete(this.dataset.id)"><summary>Ayrıntı</summary>' + g.map(eksikKartHtml).join("") + '</details></div>';
   }).join("");
 }
@@ -179,22 +182,22 @@ function eksikKartHtml(x) {
     (eksikSahibi(x) || x.tamamUid === aktifKullanici.id ? dugme("↩️ Listeye geri al", "eksikGeriAc(this.dataset.id)") : "");
   else if (yolda) dugmeler = x.gonderenUid === aktifKullanici.id && aktifKullanici.rol !== "admin"
     ? '<span class="not">⏳ ' + esc(subeAdi(x.subeId)) + ' sayıp teslim alınca listeden kalkacak</span>' + dugme("Göndermekten vazgeç", "eksikGeriAc(this.dataset.id)")
-    : dugme("📷 Okut, say, teslim al", "eksikTeslimAc(this.dataset.id)", "btn-success") + dugme("❗ Gelmedi / yanlış", "eksikGeriAc(this.dataset.id)");
+    : dugme("📥 Teslim aldım", "eksikTeslimAc(this.dataset.id)", "btn-success") + dugme("❗ Gelmedi / yanlış", "eksikGeriAc(this.dataset.id)");
   else dugmeler = dugme("📦 " + otekiAd + "'dan gönder", "eksikGonderAc(this.dataset.id)", "btn-primary") +
-    (x.ana ? dugme("↩️ Ana listeden çıkar", "eksikAnaYaz(this.dataset.id,false)")
-      : dugme(otekiAd + ": var", "eksikCevapla(this.dataset.id,'Bizde var')") + dugme("❌ " + otekiAd + ": yok", "eksikAnaYaz(this.dataset.id,true)")) +
+    (x.ana ? (eksikSahibi(x) ? dugme("↩️ Ana listeden çıkar", "eksikAnaYaz(this.dataset.id,false)") : "")
+      : dugme(otekiAd + ": var", "eksikCevapla(this.dataset.id,'Bizde var')") + dugme("⚠️ " + otekiAd + ": az var", "eksikAzAc(this.dataset.id)") + dugme("❌ " + otekiAd + ": yok", "eksikAnaYaz(this.dataset.id,true)")) +
     dugme("💬 Yaz", "eksikCevapla(this.dataset.id)") +
-    (eksikSahibi(x) ? dugme("✅ Tamamlandı", "eksikTamam(this.dataset.id)", "btn-success") + dugme("Sil", "eksikSil(this.dataset.id)") : "");
+    (eksikSahibi(x) ? dugme("✅ Tamamlandı", "eksikBitirAc(this.dataset.id)", "btn-success") + dugme("Sil", "eksikSil(this.dataset.id)") : "");
   return '<div class="eksik-kart sube-' + esc(x.subeId) + (bitti ? " bitti" : "") + '">' +
     '<div class="eksik-sube">🏬 ' + esc(subeAdi(x.subeId)) + ' şubesinde eksik</div>' +
-    (x.ana && !yolda && !bitti ? '<div class="eksik-ana">📋 İki şubede de yok, alınacak' + (x.anaAd ? " · " + esc(x.anaAd) : "") + '</div>' : "") +
+    (x.ana && !yolda && !bitti ? '<div class="eksik-ana">📋 ' + (azVarYazi(x) ? otekiAd + ': ' + esc(azVarYazi(x).toLocaleLowerCase("tr-TR")) : 'İki şubede de yok') + ', alınacak' + (x.anaAd ? " · " + esc(x.anaAd) : "") + '</div>' : "") +
     '<b class="eksik-ad">' + esc(x.ad) + '</b>' +
     (x.not ? '<div class="eksik-not">' + esc(x.not) + '</div>' : "") +
     ((x.istenen || []).length ? '<div class="not">İstenen:</div>' + eksikUrunleri(x.istenen) : "") +
     '<div class="not">' + esc(x.personel || "") + " · " + esc(kisaZaman(zamanMs(x.createdAt))) + (x.barkod ? " · " + esc(x.barkod) : "") + '</div>' +
     ((x.gonderilen || []).length ? '<div class="eksik-yolda"><b>📦 ' + otekiAd + ' gönderdi</b> · ' + esc(x.gonderen || "") + ' <small>' + esc(kisaZaman(zamanMs(x.gonderAt))) + '</small>' + (yolda && x.gonderenUid !== aktifKullanici.id && aktifKullanici.rol !== "admin"
       ? '<div class="not">' + x.gonderilen.length + ' çeşit: ' + esc(x.gonderilen.map(k => k.ad).join(", ")) + '</div>' : eksikUrunleri(x.gonderilen)) + '</div>' : "") +   // teslim alan adedi görmeden sayar
-    ((x.gelen || []).length ? '<div class="eksik-yolda"><b>📥 Teslim alınan</b> · ' + esc(x.tamamlayan || "") + (koliFark(x.gonderilen || [], x.gelen).map(f => '<div class="koli-fark">⚠️ ' + esc(f) + '</div>').join("") || ' · ✅ adetler tuttu') + eksikUrunleri(x.gelen) + '</div>' : "") +
+    ((x.gelen || []).length ? '<div class="eksik-yolda"><b>📥 Teslim alınan</b> · ' + esc(x.tamamlayan || "") + (!(x.gonderilen || []).length ? "" : koliFark(x.gonderilen, x.gelen).map(f => '<div class="koli-fark">⚠️ ' + esc(f) + '</div>').join("") || ' · ✅ adetler tuttu') + eksikUrunleri(x.gelen) + '</div>' : "") +
     (x.cevaplar || []).map(c => '<div class="eksik-cevap"><b>' + esc(c.ad) + (c.sube === "tum" ? "" : " (" + esc(subeAdi(c.sube)) + ")") + ':</b> ' + esc(c.metin) + ' <small>' + esc(kisaZaman(+c.t)) + '</small></div>').join("") +
     '<div class="action-group">' + dugmeler + '</div></div>';
 }
@@ -258,6 +261,11 @@ function eksikGonderAc(id) {
   const x = eksikler.find(e => e.id === id);
   if (x) eksikKoliAc(id, "📦 " + subeAdi(otekiSube(x.subeId)) + " → " + subeAdi(x.subeId) + ": " + x.ad, [], "📦 Gönderdim");
 }
+// Tamamlandı: ürün başka yoldan geldi. Yine okutulup sayılmadan listeden kalkmaz.
+function eksikBitirAc(id) {
+  const x = eksikler.find(e => e.id === id);
+  if (x) eksikKoliAc(id, "✅ Tamamlandı: " + x.ad, [], "✅ Saydım, listeden kaldır", (x.istenen || []).length ? x.istenen : [{ b: x.barkod || "", ad: x.ad }], true);
+}
 function eksikTeslimAc(id) {
   const x = eksikler.find(e => e.id === id);
   if (x) eksikKoliAc(id, "📥 Gelen ürünleri okutup sayın: " + x.ad, [], "✅ Saydım, teslim aldım", x.gonderilen || []);
@@ -270,9 +278,9 @@ function koliFark(giden, gelen) {
   gelen.forEach(k => { if (!giden.some(g => koliAyni(g, k.b, k.ad))) f.push(k.ad + ": gönderilenlerde yok, " + sayiYaz(k.adet) + " geldi"); });
   return f;
 }
-function eksikKoliAc(id, baslik, l, yazi, beklenen) {   // beklenen: teslim almada gönderilen ürünler
+function eksikKoliAc(id, baslik, l, yazi, beklenen, bitir) {   // beklenen: okutulup sayılacak ürünler; bitir: gönderilmeden tamamlanan eksik
   bolumKameraKapat();
-  eksikKoli = { id, l, yazi, beklenen, b: "", ad: "" };
+  eksikKoli = { id, l, yazi, beklenen, bitir, b: "", ad: "" };
   $("koliBaslik").innerText = baslik;
   $("koliUrun").value = "";
   $("koliAdetAlani").style.display = "none";
@@ -346,17 +354,17 @@ function eksikIstenenCiz() {
 async function koliTamam() {
   if (!eksikKoli || eksikGidiyor) return;
   if ($("koliAdetAlani").style.display !== "none") { uyari("Önce adedi yazıp Ekle'ye basın", true); return; }
-  const { id, l, beklenen } = eksikKoli;
+  const { id, l, beklenen, bitir } = eksikKoli;
   if (!id) { eksikIstenen = l; koliKapat(); eksikIstenenCiz(); return; }
   if (!l.length) { uyari(beklenen ? "Gelen ürünleri okutup sayın" : "Gönderdiğiniz ürünleri okutun", true); return; }
-  if (beklenen) {
+  if (beklenen && !bitir) {
     if (!eksikler.some(x => x.id === id && x.durum === "yolda")) { alert("Bu ürün artık yolda görünmüyor: başkası teslim almış ya da gönderen vazgeçmiş."); koliKapat(); return; }
     const fark = koliFark(beklenen, l);
     if (fark.length && !confirm("⚠️ Sayı tutmuyor:\n" + fark.join("\n") + "\n\nBu haliyle teslim alınsın mı? Fark kayda geçer.\n(İptal: yeniden sayın)")) return;
   }
-  if (!beklenen && !eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
+  if ((!beklenen || bitir) && !eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
   eksikGidiyor = $("btnKoliTamam").disabled = true;
-  const oldu = beklenen ? await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "tamam", gelen: l, tamamlayan: aktifKullanici.ad || "", tamamUid: aktifKullanici.id, tamamAt: firebase.firestore.FieldValue.serverTimestamp() }), "✅ Teslim alındı, listeden kalktı")
+  const oldu = beklenen ? await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "tamam", gelen: l, tamamlayan: aktifKullanici.ad || "", tamamUid: aktifKullanici.id, tamamAt: firebase.firestore.FieldValue.serverTimestamp() }), bitir ? "✅ Tamamlandı, listeden kalktı" : "✅ Teslim alındı, listeden kalktı")
     : await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "yolda", gonderilen: l, gonderenUid: aktifKullanici.id, gonderen: aktifKullanici.ad || "", gonderAt: firebase.firestore.FieldValue.serverTimestamp() }), "📦 Gönderildi, Transfer Süreci'nde onay bekliyor");
   eksikGidiyor = $("btnKoliTamam").disabled = false;
   if (oldu) koliKapat();
@@ -403,12 +411,6 @@ async function eksikCevapla(id, hazir) {
   }), "💬 Cevap gönderildi");
 }
 
-async function eksikTamam(id) {
-  const x = eksikler.find(e => e.id === id);
-  if (!x || (x.durum === "acik" && !confirm(x.ad + " tamamlandı, listeden kalksın mı?"))) return;
-  const oldu = await eksikYaz(db.collection("eksikler").doc(id).update({ durum: "tamam", tamamlayan: aktifKullanici.ad || "", tamamUid: aktifKullanici.id, tamamAt: firebase.firestore.FieldValue.serverTimestamp() }), "✅ Listeden kalktı: " + x.ad);
-  if (oldu && eksikBitenler) eksikBitenleriYukle();
-}
 async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapatılan eksik yeniden listeye
   if (!confirm("Bu ürün yeniden eksik listesine dönsün mü?")) return;
   const sil = firebase.firestore.FieldValue.delete(), o = { durum: "acik" };
@@ -416,14 +418,47 @@ async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapat
   const oldu = await eksikYaz(db.collection("eksikler").doc(id).update(o), "↩️ Listeye döndü");
   if (oldu && eksikBitenler) eksikBitenleriYukle();
 }
-function eksikAnaYaz(id, ana) {
+/* "Az var": öteki şubede kaç tane kaldığı cevap olarak yazılır; 10'dan azsa ürün aynı anda Ana Eksik listesine geçer. */
+const AZ_SINIR = 10;
+let azIs = null;   // {id, kg}
+function azVarYazi(x) { const c = (x.cevaplar || []).filter(c => /^Az var: /.test(c.metin)).pop(); return c ? c.metin : ""; }
+function eksikAzAc(id) {
   const x = eksikler.find(e => e.id === id);
-  if (!x || (ana && !confirm(x.ad + ", " + subeAdi(otekiSube(x.subeId)) + " şubesinde de yok mu?\nAna Eksik listesine geçecek."))) return;
+  if (!x) return;
+  if ((x.cevaplar || []).length >= 30) { alert("Bu ürüne çok fazla cevap yazıldı. Tamamlayıp yeniden yazın."); return; }
+  azIs = { id, kg: false };
+  $("azBaslik").innerText = subeAdi(otekiSube(x.subeId)) + " şubesinde ne kadar var?";
+  $("azUrun").innerText = x.ad;
+  $("azMiktar").value = "";
+  $("eksikAzModal").style.display = "flex";
+  azBirimSec(kgMi(x.barkod, x.ad));
+}
+function azBirimSec(kg) {
+  azIs.kg = kg;
+  $("azBirimAdet").className = kg ? "" : "active";
+  $("azBirimKg").className = kg ? "active" : "";
+  $("azMiktarYazi").innerText = kg ? "Kaç KG?" : "Kaç adet?";
+  $("azMiktar").focus();
+}
+function azKapat() { azIs = null; $("eksikAzModal").style.display = "none"; }
+async function azKaydet() {
+  if (!azIs) return;
+  const { id, kg } = azIs, n = miktarCoz($("azMiktar").value, kg);
+  if (n === null) { uyari(kg ? "Ağırlığı yazın (örnek: 1,5)" : "Adedi tam sayı yazın", true); $("azMiktar").focus(); return; }
+  const x = eksikler.find(e => e.id === id && e.durum === "acik"), metin = "Az var: " + sayiYaz(n) + (kg ? " KG" : " adet");
+  azKapat();
+  if (!x) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); return; }
+  if (n < AZ_SINIR) await eksikAnaYaz(id, true, metin); else await eksikCevapla(id, metin);
+}
+function eksikAnaYaz(id, ana, cevap) {   // cevap: "Az var: 4 adet"; aynı yazmada eklenir
+  const x = eksikler.find(e => e.id === id);
+  if (!x || (ana && !cevap && !confirm(x.ad + ", " + subeAdi(otekiSube(x.subeId)) + " şubesinde de yok mu?\nAna Eksik listesine geçecek."))) return;
   // Aynı ürünü öteki şube de yazdıysa ikisi birlikte geçer
   const w = db.batch(), ts = firebase.firestore.FieldValue.serverTimestamp();
   (ana ? eksikler.filter(y => y.durum === "acik" && !y.ana && (y.id === id || eksikAyni(x, y))) : [x])
-    .forEach(y => w.update(db.collection("eksikler").doc(y.id), { ana, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: ts }));
-  return eksikYaz(w.commit(), ana ? "📋 Ana Eksik listesine geçti" : "↩️ Şube listesine döndü");
+    .forEach(y => w.update(db.collection("eksikler").doc(y.id), { ana, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: ts,
+      ...(cevap && y.id === id ? { cevaplar: firebase.firestore.FieldValue.arrayUnion({ uid: aktifKullanici.id, ad: aktifKullanici.ad || "", sube: otekiSube(x.subeId), metin: cevap, t: Date.now() }) } : {}) }));
+  return eksikYaz(w.commit(), ana ? "📋 " + (cevap ? cevap + "\n" : "") + "Ana Eksik listesine geçti" : "↩️ Şube listesine döndü");
 }
 
 async function eksikSil(id) {
