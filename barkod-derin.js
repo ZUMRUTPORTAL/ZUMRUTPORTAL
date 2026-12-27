@@ -268,9 +268,20 @@ function kodSec(T, H) {
   ad.sort((a, b) => a.t - b.t); return { kod: ad[0].s, t: ad[0].t * 12 / H, fark: ad[1].t - ad[0].t };
 }
 
+/* Kodun en zayıf rakamı: [o rakamın en yakın rakibine farkı, en kötü rakam hatası]. Farkın eksi olması, sağlama tutsun diye rakamın değiştirildiğini gösterir. */
+function rakamPayi(kod, T, H) {
+  const k = H === 12 ? kod.slice(1) : kod, dz = H === 12 ? DIZI[+kod[0]] : ""; let az = 1e9, cok = 0;
+  for (let i = 0; i < H; i++) {
+    const b = i * 20, y = b + (i < 6 && dz[i] === "G" ? 10 : 0) + +k[i]; let e = 1e9;
+    for (let q = b; q < b + (H === 12 && i < 6 ? 20 : 10); q++) if (q !== y && T[q] < e) e = T[q];
+    cok = Math.max(cok, T[y]); az = Math.min(az, e - T[y]);
+  }
+  return [az, cok];
+}
+
 let gecmis = [];
 // Ortalama hata büyüdükçe ikinci adayla aranan fark da büyür; bulanıklığın bütün şeritlerde aynı yanlışı yapmasına karşı.
-const guvenli = k => k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort);
+const guvenli = k => k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= -0.3;
 // Başka bir okuyucu (ZBar / telefonun kendisi) bağımsız olarak aynı kodu bulduysa daha küçük fark yeter.
 const teyitli = k => k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort);
 
@@ -282,16 +293,20 @@ function dokuPuani(bolgeler, W, H) {
   }, 0);
 }
 
+// Nişana en yakın barkod okunur. O okunamıyorsa yanındaki okunmaz: başka ürünün barkodu olabilir.
+function nisandaki(bolgeler, W, H) {
+  const yer = (b, v) => { const u = (b.u0 + b.u1) / 2, c = Math.cos(b.aci), d = Math.sin(b.aci); return [(u * c - v * d) / W - 0.5, (u * d + v * c) / H - 0.5]; };
+  const kenaraUzak = b => Math.min(...[0, 0.25, 0.5, 0.75, 1].map(o => Math.hypot(...yer(b, b.v0 + (b.v1 - b.v0) * o))));
+  return { yer, b: bolgeler.filter(b => b.puan > 1).sort((a, b) => kenaraUzak(a) - kenaraUzak(b))[0] };
+}
+
 /* Görüntüden EAN. Tek kare yetmezse son karelerin puanları birleştirilir.
    Emin olunamazsa null döner: yanlış okumaktansa okumamak yeğdir. */
 function derinEan(g, W, H, ayar, zaman) {
   const kareler = [], bolgeler = bolgeBul(g, W, H);
   derinEan.doku = dokuPuani(bolgeler, W, H);
   derinEan.son = null;
-  // Nişana en yakın barkod okunur. O okunamıyorsa yanındaki okunmaz: başka ürünün barkodu olabilir.
-  const yer = (b, v) => { const u = (b.u0 + b.u1) / 2, c = Math.cos(b.aci), d = Math.sin(b.aci); return [(u * c - v * d) / W - 0.5, (u * d + v * c) / H - 0.5]; };
-  const kenaraUzak = b => Math.min(...[0, 0.25, 0.5, 0.75, 1].map(o => Math.hypot(...yer(b, b.v0 + (b.v1 - b.v0) * o))));
-  const b = bolgeler.filter(b => b.puan > 1).sort((a, b) => kenaraUzak(a) - kenaraUzak(b))[0];
+  const { b, yer } = nisandaki(bolgeler, W, H);
   if (b) {
     const [x, y] = yer(b, (b.v0 + b.v1) / 2);
     if (Math.abs(x) < 0.38 && Math.abs(y) < 0.34) {
@@ -317,7 +332,7 @@ function derinEan(g, W, H, ayar, zaman) {
     const say = {}; for (const q of l) for (const y in q.say) say[y] = (say[y] || 0) + q.say[y];
     const y = Object.keys(say).reduce((a, b) => say[b] > say[a] ? b : a), H = parseInt(y, 10), T = new Float32Array(H * 20);
     for (const q of l) if (q.T[y]) for (let i = 0; i < T.length; i++) T[i] += q.T[y][i];
-    const r = kodSec(T, H); r.serit = say[y]; r.ort = r.t / say[y]; return r;
+    const r = kodSec(T, H); r.serit = say[y]; r.ort = r.t / say[y]; r.enaz = rakamPayi(r.kod, T, H)[0] / say[y]; return r;
   };
   gecmis = gecmis.filter(q => zaman - q.zaman < 1600).slice(-3); gecmis.push(k);
   derinEan.son = coz([k]);   // emin olunmasa da en iyi aday; başka okuyucu teyit ederse kullanılır
@@ -331,4 +346,4 @@ function derinTeyit(kodlar) {
   const r = derinEan.son;
   return r && kodlar.some(i => i.padStart(13, "0") === r.kod.padStart(13, "0")) && teyitli(r) ? r : null;
 }
-if (typeof module !== "undefined") module.exports = { bolgeBul, satirlar, VARS, derinEan, guvenli, teyitli };
+if (typeof module !== "undefined") module.exports = { bolgeBul, nisandaki, satirlar, VARS, derinEan, guvenli, teyitli };

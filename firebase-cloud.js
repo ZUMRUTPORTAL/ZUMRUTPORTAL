@@ -140,6 +140,7 @@ function subeSecildi(id) {
   Depo.yaz("zumrut_sayim_sube", id);
   taslakKaydet();
   subeSorKapat();
+  sayimListesiniAc();
   uyari("🏬 " + subeAdi(id) + " şubesi seçildi");
 }
 
@@ -317,6 +318,9 @@ auth.onAuthStateChanged(user => {
     urunSurum = 0;
     sonMetaSurum = -1;
     urunKovalarOturumdaCekildi = false;
+    urunListeId = listeSubesi = "";
+    urunMeta = null;
+    listeBellek = {};
     subeFiltre = "";
     aktifKalemler = [];
     kayitsizlar = [];
@@ -652,6 +656,7 @@ async function kayitsizUrunuEkle(id) {
   if (aktifKullanici?.rol !== "admin") return;
   const x = kayitsizlar.find(a => a.id === id);
   if (!x) return;
+  if (!await urunSubesiAyarla(x.subeId)) { alert(listeAdi(istenenListe()) + " açılamadı. İnterneti kontrol edip yeniden deneyin."); return; }   // bildirildiği şubenin listesine eklenir
   const barkod = barkodCoz(x.barkod), mevcut = urunAdi(barkod);
   const ad = prompt(barkod + (mevcut ? " listede zaten var: '" + mevcut + "'. Adı değişmeyecekse Tamam'a basın:" : " barkodu için ürün adını onaylayın veya düzenleyin:"), mevcut || x.not || "");
   if (ad === null || !ad.trim()) return;
@@ -892,6 +897,97 @@ function kovalardanUrunler(snap) {
   return o;
 }
 
+/* ŞUBEYE ÖZEL ÜRÜN LİSTESİ
+   Liste kimliği: "" ortak liste, "hatip" / "osmangazi" o şubenin kendi listesi. Kendi Excel'i yüklenmemiş şube ortak listeyi kullanır.
+   Şube listesinin ürünleri productBuckets/<şube>_kNN, fiyatları fiyatKovalari/<şube>_kNN belgelerindedir; ortak listeye dokunulmaz.
+   meta/urunListesi → surum, birimEk (ortak) + subeListe {hatip: true}, subeSurum {hatip: 3}, subeBirimEk {hatip: {...}}.
+   Şube sürümü hiç geri gitmez: ortak listeye dönülüp yeniden yüklense de cihazdaki eski kopya güncel sanılmaz. */
+let urunListeId = "";        // şu an açık olan (urunler içindeki) liste
+let urunMeta = null;         // meta/urunListesi belgesinin son hali
+let listeSubesi = "";        // yalnız Tüm Şubeler yetkilisi: listesi açılan şube
+let listeBellek = {};        // kimlik → {surum, urunler}: öteki şubenin listesi (yönetici faturalara bakarken)
+let subeListesiKuruluyor = false;
+function urunSubesi() { return tumSube() ? listeSubesi || aktifSayimSubesi() : (aktifKullanici ? aktifKullanici.subeId : ""); }
+function subeListeId(sube) { return urunMeta && urunMeta.subeListe && urunMeta.subeListe[sube] === true ? sube : ""; }
+function subeListesiVar() { return SUBE_IDLERI.some(subeListeId); }
+function istenenListe() { return subeListeId(urunSubesi()); }
+function metaSurumu(id) { return !urunMeta ? -1 : +(id ? (urunMeta.subeSurum || {})[id] : urunMeta.surum) || 0; }
+function metaBirim(id) { return (urunMeta && (id ? (urunMeta.subeBirimEk || {})[id] : urunMeta.birimEk)) || {}; }
+function listeBelgeId(kova, id) { return (id ? id + "_" : "") + kova; }
+function listeAnahtari(id) { return "urunListesi" + (id ? "_" + id : ""); }
+function urunKovaRef(b, id) { return db.collection("productBuckets").doc(listeBelgeId(urunKovaId(b), id === undefined ? urunListeId : id)); }
+function listeBelgeleri(koleksiyon, id) {
+  const ad = firebase.firestore.FieldPath.documentId();
+  return db.collection(koleksiyon).where(ad, ">=", listeBelgeId("k", id)).where(ad, "<", listeBelgeId("l", id));
+}
+function listeAdi(id) { return id ? subeAdi(id) + " listesi" : "Ortak liste"; }
+// Açık listeyi değiştirir; öncekini yönetici için bellekte tutar.
+function urunListesiniAc(id, harita, surum) {
+  if (id !== urunListeId && urunHaritasiGecerli(urunler)) listeBellek[urunListeId] = { surum: urunSurum, urunler };
+  delete listeBellek[id];
+  urunListeId = id;
+  urunler = harita;
+  urunSurum = surum;
+  birimEk = metaBirim(id);
+}
+// Açık liste şubenin listesi değilse ya da eskiyse: önce bellekten / cihazdan, sonra sunucudan. Yenisi gelene kadar eldeki liste durur.
+async function urunListesiniEsitle(yalnizCihaz) {
+  const id = istenenListe();
+  if (id !== urunListeId) {
+    const o = listeBellek[id] || await idbOku(listeAnahtari(id));
+    if (!aktifKullanici || id !== istenenListe()) return;
+    if (o && urunHaritasiGecerli(o.urunler)) { urunListesiniAc(id, o.urunler, +o.surum || 0); urunArayuziniYenile(); }
+  }
+  if (urunListeId === id && urunHaritasiGecerli(urunler) && (yalnizCihaz || urunSurum === sonMetaSurum)) return;
+  await urunKovalariCek(sonMetaSurum >= 0 ? sonMetaSurum : urunSurum, false);
+}
+// Tüm Şubeler yetkilisi: seçilen şubenin listesini açar. Liste hazırsa true döner.
+async function urunSubesiAyarla(sube) {
+  if (tumSube() && SUBE_IDLERI.includes(sube)) listeSubesi = sube;
+  const id = istenenListe();
+  sonMetaSurum = metaSurumu(id);
+  urunListeSeciciCiz();
+  if (id !== urunListeId) {
+    await urunListesiniEsitle();
+    for (let i = 0; i < 120 && urunListeId !== id && urunCekiliyor && istenenListe() === id; i++) await new Promise(r => setTimeout(r, 250));   // süren indirme
+    urunListeSeciciCiz();
+  }
+  return urunListeId === id;
+}
+// Mal Alım'da: düzenlenen faturanın ya da seçili şubenin listesi.
+function sayimListesiniAc() {
+  if (!tumSube()) return;
+  const f = duzenlenenFaturaId && tumFaturalar[duzenlenenFaturaId];
+  urunSubesiAyarla(f ? faturaSubeId(f) : aktifSayimSubesi());
+}
+// Yönetici iki şubenin faturasına da bakar: öteki şubenin listesi de cihaza alınır, "kayıtsız" işareti doğru şubeye göre konur.
+async function digerListeleriYukle() {
+  if (!tumSube() || aktifKullanici.rol !== "admin") return;
+  let degisti = false;
+  for (const id of new Set(SUBE_IDLERI.map(subeListeId))) {
+    const surum = metaSurumu(id);
+    if (id === urunListeId || (listeBellek[id] && listeBellek[id].surum === surum)) continue;
+    try {
+      let o = await idbOku(listeAnahtari(id));
+      if (!o || +o.surum !== surum || !urunHaritasiGecerli(o.urunler)) {
+        o = { surum, urunler: kovalardanUrunler(await listeBelgeleri("productBuckets", id).get()), zaman: Date.now() };
+        if (!urunHaritasiGecerli(o.urunler)) continue;
+        await idbYaz(listeAnahtari(id), o);
+      }
+      if (!aktifKullanici) return;
+      if (id !== urunListeId) { listeBellek[id] = { surum: +o.surum, urunler: o.urunler }; degisti = true; }
+    } catch (e) { /* bağlantı yoksa açık liste kullanılır */ }
+  }
+  if (degisti) { faturaDetayGoster(); if (typeof sigaraCiz === "function") sigaraCiz(); }
+}
+// Faturanın şubesindeki ürün adı. O şubenin listesi cihazda yoksa açık listeye bakılır.
+function subeUrunAdi(b, sube) {
+  const id = sube === undefined || !tumSube() ? urunListeId : subeListeId(sube), l = id === urunListeId ? null : (listeBellek[id] || {}).urunler;
+  if (!l) return urunAdi(b);
+  b = String(b == null ? "" : b).trim();
+  return l[b] || l[b.replace(/^0+/, "")] || l[b.padStart(13, "0")] || "";
+}
+
 /* ÜRÜN LİSTESİ SÜRÜMÜ VE YEREL ÖNBELLEK (IndexedDB)
    meta/urunListesi → { surum, guncelleme, guncelleyen }. Liste her değiştiğinde sürüm 1 artar.
    Açılışta yalnızca bu belge okunur (1 okuma); cihazdaki sürüm aynıysa 64 kova yeniden indirilmez. */
@@ -947,7 +1043,7 @@ function urunHaritasiGecerli(o) {
 let urunOnbellekZamanlayici = null;
 function urunOnbellegiKaydet() {
   clearTimeout(urunOnbellekZamanlayici);
-  urunOnbellekZamanlayici = setTimeout(() => idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() }), 800);
+  urunOnbellekZamanlayici = setTimeout(() => idbYaz(listeAnahtari(urunListeId), { surum: urunSurum, urunler, zaman: Date.now() }), 800);
 }
 function urunArayuziniYenile() {
   if (!aktifKullanici) return;
@@ -956,6 +1052,7 @@ function urunArayuziniYenile() {
   barkodOnizlemeGuncelle();
   portalOzetCiz();
   urunDurumuGuncelle();
+  urunListeSeciciCiz();
   if (typeof sigaraCiz === "function") sigaraCiz();   // sigara deposu açıkken liste sonradan yüklendiyse
 }
 
@@ -969,7 +1066,8 @@ function urunDurumuGuncelle() {
   if (!el) return;
   const sayi = Object.keys(urunler).length;
   let html = sayi > 0
-    ? '<span style="color:#137a5e;">Yüklü ürün: ' + sayi.toLocaleString("tr-TR") + '</span>'
+    ? '<span style="color:#137a5e;">Yüklü ürün: ' + sayi.toLocaleString("tr-TR") + (subeListesiVar() ? " · " + esc(listeAdi(urunListeId)) : "") + '</span>' +
+      (istenenListe() !== urunListeId ? '<br><span style="color:#b45309;">⏳ ' + esc(listeAdi(istenenListe())) + ' açılıyor' + (urunSebep && !urunCekiliyor ? ": " + esc(urunSebep) : "…") + '</span>' : "")
     : '<span style="color:#b91c1c;">Yüklü ürün: 0 — Sebep: ' + esc(urunSebep || "bilinmiyor") + '</span>';
   if (sonOkunanDurum && !sonOkunanDurum.bulundu) {
     html += '<br><span style="color:#b45309;">Okunan: ' + esc(sonOkunanDurum.ham) + ' (Listede bulunamadı)</span>';
@@ -990,6 +1088,7 @@ function urunDurumuGuncelle() {
 async function urunKovalariCek(surum, metaYok) {
   if (urunCekiliyor) { urunCekimTekrar = true; return { ok: false, sayi: 0, hata: "Başka bir indirme sürüyor" }; }
   urunCekiliyor = true;
+  const id = istenenListe();
   urunSebep = "Ürün listesi indiriliyor…";
   urunDurumuGuncelle();
   let sonuc = { ok: false, sayi: 0, hata: "" };
@@ -997,16 +1096,18 @@ async function urunKovalariCek(surum, metaYok) {
     const zamanAsimi = (s, ms) => Promise.race([s, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("Sunucu 30 sn içinde yanıt vermedi."), { code: "zaman-asimi" })), ms))]);
     let ks;
     try {
-      ks = await zamanAsimi(db.collection("productBuckets").get({ source: "server" }), 30000);
+      ks = await zamanAsimi(listeBelgeleri("productBuckets", id).get({ source: "server" }), 30000);
+      // Belge adı farklı yazılmış eski ortak liste
+      if (ks.empty && !id) { const d = (await db.collection("productBuckets").get()).docs.filter(x => !SUBE_IDLERI.some(s => x.id.startsWith(s + "_"))); ks = { empty: !d.length, size: d.length, forEach: f => d.forEach(f) }; }
     } catch (e) {
       // Sunucuya ulaşılamıyorsa Firestore'un cihazdaki önbelleği denenir (daha önce indirilmiş kovalar).
-      try { ks = await db.collection("productBuckets").get({ source: "cache" }); } catch (e2) { ks = null; }
+      try { ks = await listeBelgeleri("productBuckets", id).get({ source: "cache" }); } catch (e2) { ks = null; }
       if (!ks || ks.empty) throw e;
     }
     let yeni = ks.empty ? {} : kovalardanUrunler(ks);
     let kaynak = "productBuckets (" + ks.size + " belge)";
     // Kovalar boşsa eski düzen (products/{barkod}.ad) denenir; yalnızca yönetici okuyup kovalara taşıyabilir (22 bin okuma).
-    if (!urunHaritasiGecerli(yeni) && aktifKullanici && aktifKullanici.rol === "admin" && !eskiUrunlerSoruldu) {
+    if (!id && !urunHaritasiGecerli(yeni) && aktifKullanici && aktifKullanici.rol === "admin" && !eskiUrunlerSoruldu) {
       eskiUrunlerSoruldu = true;
       if (confirm("productBuckets koleksiyonunda ürün bulunamadı.\nEski 'products' koleksiyonundaki ürünler okunup yeni düzene taşınsın mı?\n(Ürün sayısı kadar okuma yapılır; Spark planda günlük 50 bin okuma sınırı vardır.)")) {
         const ps = await db.collection("products").get();
@@ -1016,8 +1117,8 @@ async function urunKovalariCek(surum, metaYok) {
           const kovalar = urunleriKovala(eski);
           await urunYaz(batch => {
             for (let i = 0; i < URUN_KOVA_SAYISI; i++) {
-              const id = "k" + String(i).padStart(2, "0");
-              batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+              const k = "k" + String(i).padStart(2, "0");
+              batch.set(db.collection("productBuckets").doc(k), { items: kovalar[k] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
             }
           }, "urun_tasima", "Eski products koleksiyonundan " + Object.keys(eski).length + " ürün kovalara taşındı", "");
           yeni = eski;
@@ -1029,21 +1130,23 @@ async function urunKovalariCek(surum, metaYok) {
       sonuc.hata = ks.empty
         ? "Firestore'da productBuckets boş" + (aktifKullanici && aktifKullanici.rol === "admin" ? "; ürün listesini Excel'den yükleyin." : "; yöneticinin ürün listesini yüklemesi gerekir.")
         : "productBuckets belgeleri var (" + ks.size + ") ama içlerinde okunabilir ürün yok (beklenen alan: items).";
+    } else if (id !== istenenListe()) {   // indirme sürerken şube değişti
+      urunCekimTekrar = true;
+      sonuc.hata = "Şube değişti";
     } else {
       {
-        urunler = yeni;
-        urunSurum = surum;
+        urunListesiniAc(id, yeni, surum);
         urunKovalarOturumdaCekildi = true;
         sonuc = { ok: true, sayi: Object.keys(yeni).length, hata: "" };
         urunArayuziniYenile();   // önce ekran: önbellek yazımı takılsa bile ürün adları görünür
         // Eski kurulumda metadata belgesi yoksa yönetici ilk girişte oluşturur (sürüm 1).
-        if (metaYok && aktifKullanici && aktifKullanici.rol === "admin") {
+        if (metaYok && !id && aktifKullanici && aktifKullanici.rol === "admin") {
           urunSurum = 1;
           try {
             await db.collection("meta").doc("urunListesi").set({ surum: 1, guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: aktifKullanici.ad });
           } catch (e) { urunSurum = 0; }
         }
-        await idbYaz("urunListesi", { surum: urunSurum, urunler, zaman: Date.now() });
+        await idbYaz(listeAnahtari(id), { surum: urunSurum, urunler: yeni, zaman: Date.now() });
       }
     }
   } catch (e) {
@@ -1053,30 +1156,34 @@ async function urunKovalariCek(surum, metaYok) {
     urunCekiliyor = false;
     urunSebep = sonuc.ok ? "" : sonuc.hata;
     urunDurumuGuncelle();
-    if (urunCekimTekrar) { urunCekimTekrar = false; if (sonMetaSurum >= 0 && sonMetaSurum !== urunSurum) urunKovalariCek(sonMetaSurum, false); }
+    if (urunCekimTekrar) { urunCekimTekrar = false; if (sonMetaSurum >= 0 && (sonMetaSurum !== urunSurum || istenenListe() !== urunListeId)) urunListesiniEsitle(); }
   }
   return sonuc;
 }
 
 // firebaseKaydet() içinden çağrılır; dinleyiciyi kapatacak fonksiyonu döndürür.
 function urunListesiBaslat() {
-  const onbellekHazir = idbOku("urunListesi").then(o => {
-    // Bozuk ya da boş önbellek kullanılmaz; sürüm aynı görünse bile kovalar yeniden indirilir.
-    if (o && urunHaritasiGecerli(o.urunler) && !Object.keys(urunler).length) {
-      urunler = o.urunler;
-      urunSurum = +o.surum || 0;
-      urunArayuziniYenile();
+  const onbellekHazir = (async () => {
+    // Bozuk ya da boş önbellek kullanılmaz; sürüm aynı görünse bile kovalar yeniden indirilir. Şubenin kendi listesi cihazdaysa önce o açılır.
+    for (const id of [urunSubesi(), ""]) {
+      const o = await idbOku(listeAnahtari(id));
+      if (!aktifKullanici || Object.keys(urunler).length) return;
+      if (o && urunHaritasiGecerli(o.urunler)) { urunListesiniAc(id, o.urunler, +o.surum || 0); urunArayuziniYenile(); return; }
     }
-  });
+  })();
   const kapat = db.collection("meta").doc("urunListesi").onSnapshot({ includeMetadataChanges: true }, async snap => {
     // includeMetadataChanges: sunucuyla doğrulama yalnızca "meta" değişikliği olduğundan, bu seçenek olmadan
     // önbellekten gelen ilk anlık görüntüden sonra sunucu onayı hiç iletilmeyebilir.
     await onbellekHazir;
     if (!aktifKullanici) return;
-    const surum = snap.exists ? (+snap.data().surum || 0) : 0;
+    urunMeta = (snap.exists && snap.data()) || {};
+    const surum = metaSurumu(istenenListe());
     sonMetaSurum = surum;
-    birimEk = (snap.exists && snap.data().birimEk) || {};
-    if (snap.metadata.hasPendingWrites) return;   // kendi yazımız: urunYaz() sürümü zaten ilerletir
+    birimEk = metaBirim(urunListeId);
+    urunListeSeciciCiz();
+    if (snap.metadata.hasPendingWrites || subeListesiKuruluyor) return;   // kendi yazımız: urunYaz() sürümü zaten ilerletir
+    if (!snap.metadata.fromCache) setTimeout(digerListeleriYukle, 1500);
+    if (istenenListe() !== urunListeId) { urunListesiniEsitle(snap.metadata.fromCache); return; }
     const onbellekVar = urunHaritasiGecerli(urunler);
     // Cihazda ürün yoksa sürüm ne olursa olsun (önbellekten gelen anlık görüntüde bile) indirmeyi dene.
     if (!onbellekVar) { urunKovalariCek(surum, !snap.exists); return; }
@@ -1103,7 +1210,7 @@ async function urunListesiniYenidenIndir() {
   dugmeler.forEach(b => { b.disabled = true; });
   try {
     for (let i = 0; i < 40 && urunCekiliyor; i++) await new Promise(r => setTimeout(r, 250));   // süren indirme bitsin
-    await idbYaz("urunListesi", null);
+    await idbYaz(listeAnahtari(istenenListe()), null);
     const onceki = Object.keys(urunler).length;
     uyari("⏳ Ürün listesi indiriliyor…");
     const s = await urunKovalariCek(sonMetaSurum >= 0 ? sonMetaSurum : urunSurum, false);
@@ -1116,12 +1223,13 @@ async function urunListesiniYenidenIndir() {
 
 // Yönetici/yetkili ürün yazımı: kova değişiklikleri ile sürüm artışı tek batch'te yazılır.
 async function urunYaz(batchDoldur, islem, ozet, hedef, metaEk) {
-  const senkron = urunSurum === sonMetaSurum;
+  const id = urunListeId;
+  if (istenenListe() !== id) throw new Error(listeAdi(istenenListe()) + " henüz açılmadı. Birkaç saniye sonra yeniden deneyin.");
+  const senkron = urunSurum === sonMetaSurum, artis = firebase.firestore.FieldValue.increment(1);
   const batch = db.batch();
   batchDoldur(batch);
   batch.set(db.collection("meta").doc("urunListesi"), {
-    ...metaEk,
-    surum: firebase.firestore.FieldValue.increment(1),
+    ...(id ? { subeSurum: { [id]: artis }, ...(metaEk && metaEk.birimEk ? { subeBirimEk: { [id]: metaEk.birimEk } } : {}) } : { ...metaEk, surum: artis }),
     guncelleme: firebase.firestore.FieldValue.serverTimestamp(),
     guncelleyen: aktifKullanici.ad
   }, { merge: true });
@@ -1152,7 +1260,7 @@ async function urunleriBirlestir(yeni, islem, ozet, metaEk) {
   if (!idler.length) return 0;
   await urunYaz(batch => {
     idler.forEach(id => {
-      batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      batch.set(db.collection("productBuckets").doc(listeBelgeId(id, urunListeId)), { items: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
     });
   }, islem || "urun_listesi", ozet || (Object.keys(yeni).length + " ürün eklendi / güncellendi"), "", metaEk);
   Object.assign(urunler, yeni);
@@ -1181,7 +1289,7 @@ async function urunSil(b) {
   try {
     const ad = urunler[b] || "";
     await urunYaz(batch => {
-      batch.update(db.collection("productBuckets").doc(urunKovaId(b)), new firebase.firestore.FieldPath("items", b), firebase.firestore.FieldValue.delete());
+      batch.update(urunKovaRef(b), new firebase.firestore.FieldPath("items", b), firebase.firestore.FieldValue.delete());
     }, "urun_sil", b + " — " + ad, "");
     delete urunler[b];
     urunIndeks = null;
@@ -1206,10 +1314,10 @@ async function urunDuzenle(eskiB) {
   if (barkodDegisti && urunler[yeniB] !== undefined && !confirm(yeniB + " zaten kayıtlı: '" + urunler[yeniB] + "'. Üzerine yazılsın mı?")) return;
   try {
     await urunYaz(batch => {
-      const yeniRef = db.collection("productBuckets").doc(urunKovaId(yeniB));
+      const yeniRef = urunKovaRef(yeniB);
       batch.set(yeniRef, { items: { [yeniB]: yeniAd }, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
       if (barkodDegisti) {
-        batch.update(db.collection("productBuckets").doc(urunKovaId(eskiB)), new firebase.firestore.FieldPath("items", eskiB), firebase.firestore.FieldValue.delete());
+        batch.update(urunKovaRef(eskiB), new firebase.firestore.FieldPath("items", eskiB), firebase.firestore.FieldValue.delete());
       }
     }, "urun_duzenle", eskiB + " — " + urunler[eskiB] + "  →  " + yeniB + " — " + yeniAd, "",
       // Dosyadan gelen birim bilgisi eski barkodda kalmasın
@@ -1219,7 +1327,7 @@ async function urunDuzenle(eskiB) {
     urunIndeks = null;   // ürün sayısı değişmediği için arama dizini kendiliğinden yenilenmez
     if (barkodDegisti && aktifKullanici.rol === "admin") {
       try {   // fiyat da yeni barkoda taşınır; yeni barkodun kendi fiyatı varsa ona dokunulmaz
-        const oku = async b => (((await db.collection("fiyatKovalari").doc(urunKovaId(b)).get()).data() || {}).fiyat || {})[b];
+        const oku = async b => (((await db.collection("fiyatKovalari").doc(listeBelgeId(urunKovaId(b), urunListeId)).get()).data() || {}).fiyat || {})[b];
         const f = await oku(eskiB);
         if (f && !(await oku(yeniB))) await fiyatlariKaydet({ [yeniB]: f });
       } catch (e) { alert("Barkod değişti ama fiyatı taşınamadı: " + hataMetni(e) + "\nStok dosyasını yeniden yükleyince düzelir."); }
@@ -1263,14 +1371,14 @@ async function urunleriKaydet() {
   if (!yeniSayi) { alert("Metinde hiç ürün yok. Liste değiştirilmedi."); return; }
   if (urunSurum !== sonMetaSurum) { alert("Ürün listesi henüz güncel değil. Liste yüklendikten sonra tekrar deneyin."); return; }
   const silinecek = Object.keys(urunler).filter(b => next[b] === undefined).length;
-  if (!confirm("Liste bu metinle değiştirilecek: " + eskiSayi + " ürün → " + yeniSayi + " ürün.\n" + silinecek + " ürün SİLİNECEK. Devam edilsin mi?")) return;
+  if (!confirm((subeListesiVar() ? listeAdi(urunListeId) + ". " : "") + "Liste bu metinle değiştirilecek: " + eskiSayi + " ürün → " + yeniSayi + " ürün.\n" + silinecek + " ürün SİLİNECEK. Devam edilsin mi?")) return;
   if (silinecek > 100 && prompt(silinecek + " ürün silinecek. Onaylamak için bu sayıyı yazın:") !== String(silinecek)) { alert("Onaylanmadı. Liste değiştirilmedi."); return; }
   try {
     const kovalar = urunleriKovala(next);
     await urunYaz(batch => {
       for (let i = 0; i < URUN_KOVA_SAYISI; i++) {
         const id = "k" + String(i).padStart(2, "0");
-        batch.set(db.collection("productBuckets").doc(id), { items: kovalar[id] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        batch.set(db.collection("productBuckets").doc(listeBelgeId(id, urunListeId)), { items: kovalar[id] || {}, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
       }
     }, "urun_liste_degistir", "Ürün listesi metinle değiştirildi (" + Object.keys(next).length + " ürün)", "");
     urunler = next;
@@ -1359,26 +1467,29 @@ function otomatikKdvAyikla(okunan, kayitli) {
 // Fiyatlar ürün listesinden ayrı tutulur: fiyatKovalari koleksiyonunu yalnızca yönetici okuyup yazabilir (firestore.rules).
 // Dosyada olmayan ürünün ya da boş hücrenin eski fiyatı korunur.
 // ekle(batch): aynı işlemde yazılacak başka kayıt varsa; ya hepsi yazılır ya hiçbiri.
-async function fiyatlariKaydet(fiyatlar, ekle) {
-  const kovalar = urunleriKovala(fiyatlar);
+async function fiyatlariKaydet(fiyatlar, ekle) {   // açık listenin (şubenin) fiyatları
+  const kovalar = urunleriKovala(fiyatlar), liste = urunListeId;
   const batch = db.batch();
   if (ekle) ekle(batch);
   Object.keys(kovalar).forEach(id => {
-    batch.set(db.collection("fiyatKovalari").doc(id), { fiyat: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    batch.set(db.collection("fiyatKovalari").doc(listeBelgeId(id, liste)), { fiyat: kovalar[id], updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
   });
   await batch.commit();
 }
 
 // İndirme anındaki güncel fiyatlar (yalnızca yönetici okuyabilir).
-async function fiyatlariOku() {
+async function fiyatlariOku(id = urunListeId) {
   const fiyat = {};
-  (await db.collection("fiyatKovalari").get()).forEach(d => Object.assign(fiyat, d.data().fiyat));
+  (await listeBelgeleri("fiyatKovalari", id).get()).forEach(d => Object.assign(fiyat, d.data().fiyat));
   return fiyat;
 }
 // Fatura dışa aktarımında fiyatlar okunamazsa dosya yine iner, fiyat sütunları boş kalır ve neden söylenir.
-async function faturaFiyatlari() {
-  try { return await fiyatlariOku(); }
-  catch (e) { alert("Fiyatlar okunamadı, dosya fiyatsız indirilecek: " + hataMetni(e)); return {}; }
+// Her faturaya kendi şubesinin fiyatları: dönen fonksiyon faturadan fiyat haritasını verir.
+async function faturaFiyatlari(faturalar) {
+  const m = {}, liste = f => subeListeId(faturaSubeId(f));
+  try { for (const id of new Set(faturalar.map(liste))) m[id] = await fiyatlariOku(id); }
+  catch (e) { alert("Fiyatlar okunamadı, dosya fiyatsız indirilecek: " + hataMetni(e)); }
+  return f => m[liste(f)] || {};
 }
 
 /* MANAV: halden dönünce fiyat girme ekranı (yalnızca yönetici). Ürünler, stok dosyasında grup adı MANAV olanlardır. */
@@ -1392,6 +1503,15 @@ async function manavCiz() {
   manavGirilen = {};
   $("manavAra").value = "";
   $("manavSube").innerHTML = '<option value="">Şube seçin</option>' + SUBE_IDLERI.map(id => '<option value="' + id + '">' + esc(subeler[id]) + '</option>').join("");
+  // Şubelerin listeleri ayrıysa ürünler ve fiyatlar seçilen şubenindir: şube değişince ekran yeniden kurulur.
+  if (subeListesiVar()) $("manavSube").value = urunSubesi();
+  $("manavSube").onchange = async e => {
+    const v = e.target.value;
+    if (!v || !subeListesiVar() || subeListeId(v) === urunListeId) { if (v && tumSube()) listeSubesi = v; return; }
+    if (Object.keys(manavGirilen).length && !confirm("Şube değişince yazdığınız manav fiyatları silinecek. Devam edilsin mi?")) { e.target.value = urunSubesi(); return; }
+    not.textContent = "Yükleniyor…";
+    if (await urunSubesiAyarla(v)) manavCiz(); else not.textContent = listeAdi(subeListeId(v)) + " açılamadı. İnterneti kontrol edin.";
+  };
   const sayi = manavUrunleri().length;
   $("manavSayac").innerText = sayi;
   not.textContent = sayi ? "" : "Manav ürünü yok: stok dosyasını Yönetim → Ürün Listesi → Excel'den Toplu Ekle ile bir kez daha yükleyin.";
@@ -1559,7 +1679,64 @@ async function stokListesiIndir() {
   ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 30 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
-  XLSX.writeFile(wb, "Stok_Listesi_" + tarihYmd(new Date()) + ".xlsx");
+  XLSX.writeFile(wb, "Stok_Listesi_" + (urunListeId ? buyukAd(subeAdi(urunListeId)) + "_" : "") + tarihYmd(new Date()) + ".xlsx");
+}
+
+/* ŞUBENİN KENDİ LİSTESİ: seçim, kurma, ortak listeye dönüş (yalnız yönetici) */
+let urunDosyaKur = false;   // seçilen dosya şubenin kendi listesini kursun mu, yoksa açık listeye eklensin mi
+function urunListeSeciciCiz() {
+  const el = $("urunListeSecici");
+  if (!el || !aktifKullanici) return;
+  const admin = aktifKullanici.rol === "admin", sube = urunSubesi(), kendi = !!subeListeId(sube), ad = subeAdi(sube), hazir = istenenListe() === urunListeId;
+  el.style.display = admin ? "block" : "none";
+  $("btnUrunExcel").innerText = admin ? "📊 Ortak Listeye Excel Ekle" : "📊 Excel'den Toplu Ekle";
+  $("btnUrunExcel").className = "btn " + (admin ? "btn-gray" : "btn-purple");
+  $("btnUrunExcel").style.display = admin && kendi ? "none" : "";   // şube listesinin yükleme düğmesi yukarıda
+  if (!admin) return;
+  el.innerHTML = (tumSube() ? '<label>Hangi şubenin listesi?</label><div class="tabs iki-sekme">' + SUBE_IDLERI.map(id =>
+      '<button type="button" class="' + (id === sube ? "active" : "") + '" onclick="urunSubesiAyarla(\'' + id + '\')">' + esc(subeAdi(id)) + '</button>').join("") + '</div>' : "") +
+    '<div class="liste-durum' + (kendi ? " kendi" : "") + '"><b>' + esc(!hazir ? "⏳ " + listeAdi(istenenListe()) + " açılıyor…" : kendi ? "✅ " + ad + " kendi listesini kullanıyor" : "🔗 " + ad + " ortak listeyi kullanıyor") + '</b><span>' +
+      (hazir ? Object.keys(urunler).length.toLocaleString("tr-TR") + " ürün. " : "") + (kendi ? "Buradaki değişiklik yalnız bu şubede görünür." : "Bu şubenin Excel'ini yüklerseniz kendi listesi olur; ortak liste ve öteki şube değişmez.") + '</span></div>' +
+    '<button type="button" class="btn btn-purple" onclick="urunDosyaSec(' + !kendi + ')">📊 ' + esc(ad) + (kendi ? " Listesini Excel'le Güncelle" : " Şubesinin Excel'ini Yükle") + '</button>' +
+    (kendi ? '<button type="button" class="btn-inline btn-gray" onclick="ortakListeyeDon()">↩️ Ortak listeye dön</button>' : "");
+}
+function urunDosyaSec(kur) { urunDosyaKur = kur; $("urunDosya").click(); }
+
+// Şubenin listesini dosyadaki ürünlerle sıfırdan kurar: 64 kova + sürüm tek işlemde yazılır, ortak listeye dokunulmaz.
+async function subeListesiKur(sube, okunan, dosyaAdi) {
+  const yeni = okunan.urunler, kovalar = urunleriKovala(yeni), ts = firebase.firestore.FieldValue.serverTimestamp(), eskiBirim = metaBirim(sube), ek = {}, sayi = Object.keys(yeni).length;
+  for (const b in eskiBirim) ek[b] = firebase.firestore.FieldValue.delete();
+  for (const b in okunan.birimler) if (okunan.birimler[b] !== (adKg(yeni[b]) ? "KG" : "Adet")) ek[b] = okunan.birimler[b];
+  const surum = metaSurumu(sube) + 1, batch = db.batch();
+  for (let i = 0; i < URUN_KOVA_SAYISI; i++) {
+    const k = "k" + String(i).padStart(2, "0");
+    batch.set(db.collection("productBuckets").doc(listeBelgeId(k, sube)), { items: kovalar[k] || {}, updatedAt: ts });
+  }
+  batch.set(db.collection("meta").doc("urunListesi"), { subeListe: { [sube]: true }, subeSurum: { [sube]: firebase.firestore.FieldValue.increment(1) }, subeBirimEk: { [sube]: ek }, guncelleme: ts, guncelleyen: aktifKullanici.ad }, { merge: true });
+  subeListesiKuruluyor = true;   // kendi yazdığımız listeyi sunucudan geri indirmeyelim
+  try {
+    await batch.commit();
+    if (!subeListeId(sube) || metaSurumu(sube) < surum) {
+      const birim = {}; for (const b in ek) if (typeof ek[b] === "string") birim[b] = ek[b];
+      urunMeta = Object.assign({}, urunMeta, { subeListe: Object.assign({}, urunMeta.subeListe, { [sube]: true }), subeSurum: Object.assign({}, urunMeta.subeSurum, { [sube]: surum }), subeBirimEk: Object.assign({}, urunMeta.subeBirimEk, { [sube]: birim }) });
+    }
+    sonMetaSurum = metaSurumu(sube);
+    urunListesiniAc(sube, Object.assign({}, yeni), sonMetaSurum);
+  } finally { subeListesiKuruluyor = false; }
+  urunOnbellegiKaydet();
+  urunArayuziniYenile();
+  islemKaydet("urun_excel", subeAdi(sube) + " şubesinin kendi listesi kuruldu: " + sayi + " ürün, " + dosyaAdi, "", sube);
+}
+
+async function ortakListeyeDon() {
+  const sube = urunSubesi();
+  if (!aktifKullanici || aktifKullanici.rol !== "admin" || !subeListeId(sube)) return;
+  if (!confirm(subeAdi(sube) + " şubesi yeniden ortak listeyi kullansın mı?\nŞubenin kendi listesi ve fiyatları kullanılmaz olur. Ortak liste değişmez.")) return;
+  try {
+    await db.collection("meta").doc("urunListesi").set({ subeListe: { [sube]: false }, guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: aktifKullanici.ad }, { merge: true });
+    islemKaydet("urun_excel", subeAdi(sube) + " şubesi ortak listeye döndü", "", sube);
+    uyari("↩️ " + subeAdi(sube) + " artık ortak listeyi kullanıyor", false, 2500);
+  } catch (e) { alert("Yapılamadı: " + hataMetni(e)); }
 }
 
 // Dosyadaki birimin üründen (adından) anlaşılanla çeliştiği ürünler; çelişki kalkmışsa eski kayıt silinir.
@@ -1576,6 +1753,8 @@ function urunDosyaYukle(i) {
   const f = i.files[0];
   if (!f) return;
   if (!aktifKullanici || !urunYetkisi()) { i.value = ""; return; }
+  const sube = urunSubesi(), kur = urunDosyaKur && aktifKullanici.rol === "admin" && !subeListeId(sube);
+  urunDosyaKur = false;
   const excelMi = /\.(xlsx|xlsm|xls)$/i.test(f.name);
   const r = new FileReader();
   r.onerror = () => { alert("Dosya okunamadı."); i.value = ""; };
@@ -1590,11 +1769,22 @@ function urunDosyaYukle(i) {
       const toplam = Object.keys(yeni).length, fiyatli = Object.keys(okunan.fiyatlar).length;
       const admin = aktifKullanici.rol === "admin";
       if (!toplam) { alert("Dosyada barkod ve ürün adı bulunamadı."); return; }
+      if (sube !== urunSubesi() || istenenListe() !== urunListeId || !urunMeta) { alert("Ürün listesi henüz açılmadı. Birkaç saniye sonra yeniden deneyin."); return; }
+      // Yanlış şubeye yükleme: dosya adında öteki şubenin adı geçiyorsa
+      const oteki = kur || urunListeId ? SUBE_IDLERI.find(x => x !== sube && manavSade(f.name).includes(manavSade(subeler[x]))) : "";
+      if (oteki && !confirm("⚠️ Dosyanın adında " + buyukAd(subeAdi(oteki)) + " yazıyor ama " + buyukAd(subeAdi(sube)) + " şubesine yükleniyor:\n" + f.name + "\nYine de devam edilsin mi?")) return;
       const guncel = Object.keys(yeni).filter(b => urunler[b] !== undefined && urunler[b] !== yeni[b]).length;
       const yeniSayi = Object.keys(yeni).filter(b => urunler[b] === undefined).length;
       const kgSayi = Object.keys(yeni).filter(b => (okunan.birimler[b] || (kgMi(b, yeni[b]) ? "KG" : "Adet")) === "KG");
-      if (!confirm(toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
+      if (kur) {
+        const olmayan = Object.keys(urunler).filter(b => yeni[b] === undefined).length;
+        if (!confirm("🏬 " + buyukAd(subeAdi(sube)) + " ŞUBESİ\nBu dosyadaki " + toplam + " ürün bu şubenin kendi listesi olacak (" + (fiyatli ? fiyatli + " üründe fiyat var" : "⚠️ fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ").\n" +
+          (olmayan ? "Ortak listede olup dosyada olmayan " + olmayan + " ürün bu şubede KAYITSIZ görünür.\n" : "") + "Ortak liste ve öteki şube değişmez. Devam edilsin mi?")) return;
+        await subeListesiKur(sube, okunan, f.name);
+      } else {
+      if (!confirm((urunListeId ? "🏬 " + buyukAd(subeAdi(urunListeId)) + " ŞUBESİNİN LİSTESİ\n" : subeListesiVar() ? "ORTAK LİSTE\n" : "") + toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
       await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi): " + f.name, birimFarki(okunan));
+      }
       let fiyatSonuc = "";
       if (fiyatli && admin) {
         try {
@@ -1612,7 +1802,7 @@ function urunDosyaYukle(i) {
       }
       if (fiyatSonuc) alert("✅ " + toplam + " ürün ve " + fiyatli + " ürünün fiyatı kaydedildi.");
       else if (!fiyatli) alert("⚠️ " + toplam + " ürün kaydedildi ama dosyada fiyat sütunu bulunamadı; fiyat kaydedilmedi.");
-      uyari("💾 " + toplam + " ürün eklendi/güncellendi" + fiyatSonuc + ".\n⚡ Hızlı tarama açıldı");
+      uyari("💾 " + (kur ? subeAdi(sube) + " listesi hazır: " + toplam + " ürün" : toplam + " ürün eklendi/güncellendi") + fiyatSonuc + ".\n⚡ Hızlı tarama açıldı", false, kur ? 3500 : undefined);
     } catch (e) {
       alert("Dosya işlenemedi: " + hataMetni(e));
     } finally {
@@ -1741,8 +1931,8 @@ function urunAdi(b) {
 // EAN-8 / UPC-A / EAN-13 sağlama hanesi; bozuk kamera okumalarını eler. Diğer biçimlerde hep true.
 /* KAYITSIZ KALEM: listede olmayan barkod; adını personel yazar (k.urun), faturada "KAYITSIZ" işaretiyle görünür.
    Ürün sonradan listeye girerse işaret kendiliğinden kalkar ve listedeki ad gösterilir. */
-function kalemAdi(k) { return (k.kayitsiz ? urunAdi(k.barkod) || k.urun : k.urun || urunAdi(k.barkod)) || altAd(k.barkod) || (kayitsizBildirimi(k.barkod) || {}).not || ""; }
-function kalemKayitsiz(k) { return !(k.urun || urunAdi(k.barkod)) || (!!k.kayitsiz && !urunAdi(k.barkod)); }
+function kalemAdi(k, sube) { return (k.kayitsiz ? subeUrunAdi(k.barkod, sube) || k.urun : k.urun || subeUrunAdi(k.barkod, sube)) || altAd(k.barkod) || (kayitsizBildirimi(k.barkod) || {}).not || ""; }
+function kalemKayitsiz(k, sube) { return !(k.urun || subeUrunAdi(k.barkod, sube)) || (!!k.kayitsiz && !subeUrunAdi(k.barkod, sube)); }
 // Aynı barkod için fotoğraflı "Ürün Bildir" kaydı (yalnız yöneticide yüklüdür): adı ve fotoğrafı faturada da gösterilir.
 function kayitsizBildirimi(b) { return kayitsizlar.find(x => x.barkod === b && x.not) || kayitsizlar.find(x => x.barkod === b); }
 function okutulanKg(b, ad, kalem) { return kgMi(b, urunAdi(b) || ad || (kalem && kalem.urun)); }
@@ -1973,7 +2163,7 @@ function kameraAc() {
 
     adetSor(text);
   };
-  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: () => kilit, cekildi: () => { sonOkunan = ""; }, qr: qrModu }).then(acildi => {
+  okuyucu.start(okundu, { listede: t => urunAdi(barkodCoz(t)) !== "", liste: () => Object.keys(urunler), beklet: () => kilit, cekildi: () => { sonOkunan = ""; }, qr: qrModu }).then(acildi => {
     if (!acildi) return;
     kameraAcik = true;
     $("btnKamera").innerText = "⏹️ Kamerayı Durdur";
@@ -2301,6 +2491,7 @@ function faturayiDuzenlemeyeYukle(id) {
   if (aktifKullanici.rol !== "admin" && !izinVar("faturaDuzenle")) { alert("Kayıtlı faturayı düzenleme yetkiniz yok."); return; }
   if (aktifKalemler.length && !confirm("Aktif sayım listesinde kaydedilmemiş kalemler var. Seçili faturayı düzenlemek için üzerlerine yazılsın mı?")) return;
   duzenlenenFaturaId = id;
+  sayimListesiniAc();
   duzenlenenFaturaOwnerUid = f.ownerUid || aktifKullanici.id;
   duzenlenenFaturaPersonel = f.personel || aktifKullanici.ad;
   $("faturaBaslik").value = f.baslik || "";
@@ -2349,6 +2540,7 @@ async function taslakYukle() {
   // Başka şubeye ait taslak (personelin şubesi değişmişse) bu kullanıcıya gösterilmez.
   if (t && t.subeId && !tumSube() && t.subeId !== aktifKullanici.subeId) t = null;
   if (t && t.subeId && tumSube() && $("sayimSube") && SUBE_IDLERI.includes(t.subeId)) $("sayimSube").value = t.subeId;
+  sayimListesiniAc();
   aktifKalemler = (t && t.kalemler) || [];
   $("faturaBaslik").value = (t && t.baslik) || "";
   $("siraNo").value = (t && t.sira) || (aktifKalemler.length + 1);
@@ -2626,7 +2818,7 @@ function oncekiHaliYukle(id) {
 function faturaSatirlariHtml(f) {
   const duzeltebilir = !!f.id && (aktifKullanici.rol === "admin" || izinVar("faturaDuzenle"));
   return (f.kalemler || []).map(k => {
-    const ad = kalemAdi(k), kayitsiz = kalemKayitsiz(k), foto = kayitsiz && (kayitsizBildirimi(k.barkod) || {}).fotoBase64;
+    const sube = faturaSubeId(f), ad = kalemAdi(k, sube), kayitsiz = kalemKayitsiz(k, sube), foto = kayitsiz && (kayitsizBildirimi(k.barkod) || {}).fotoBase64;
     return '<tr' + (kayitsiz ? ' class="kayitsiz-tr"' : "") + '>' +
       '<td><span class="badge">#' + esc(k.sira) + '</span></td>' +
       '<td><b>' + esc(barkodGoster(k.barkod)) + '</b>' + (!kayitsiz ? '<span class="urun-ad">' + esc(ad) + '</span>' + renkEtiketi(k.barkod) :
@@ -2644,7 +2836,7 @@ function faturaSatirlariHtml(f) {
 async function faturaKalemAdYaz(id, barkod) {
   const f = tumFaturalar[id], k = f && (f.kalemler || []).find(x => x.barkod === barkod);
   if (!k) return;
-  const ad = kayitsizAdSor(barkodGoster(barkod), kalemAdi(k));
+  const ad = kayitsizAdSor(barkodGoster(barkod), kalemAdi(k, faturaSubeId(f)));
   if (!ad) return;
   const ref = db.collection("invoices").doc(id);
   try {
@@ -2994,8 +3186,9 @@ function excelBilgisi(ad, f, barkod) {
 }
 
 function satirlariHazirla(f, fiyatlar) {
+  if (typeof fiyatlar === "function") fiyatlar = fiyatlar(f);
   return (f.kalemler || []).map(k => {
-    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(kalemAdi(k), fy, k.barkod);
+    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(kalemAdi(k, faturaSubeId(f)), fy, k.barkod);
     return [
     k.sira,
     barkodGoster(k.barkod),
@@ -3014,7 +3207,7 @@ function satirlariHazirla(f, fiyatlar) {
     kalemKg(k) ? "KG" : "Adet",
     kt.marka,
     kt.grup,
-    kalemKayitsiz(k) ? "KAYITSIZ" : ""
+    kalemKayitsiz(k, faturaSubeId(f)) ? "KAYITSIZ" : ""
     ];
   });
 }
@@ -3025,7 +3218,7 @@ async function excelIndir(ozelId) {
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
-  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari())));
+  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari([f]))));
   ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }, { wch: 11 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Fatura");
@@ -3038,7 +3231,7 @@ async function csvIndir(ozelId) {
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f, await faturaFiyatlari()).map(a => a.map(q).join(";")).join("\n") + "\n";
+  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f, await faturaFiyatlari([f])).map(a => a.map(q).join(";")).join("\n") + "\n";
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   link.download = (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".csv";
@@ -3060,7 +3253,7 @@ async function topluExcelIndir() {
   });
 
   const tumKalemSatirlar = [];
-  const fiyatlar = await faturaFiyatlari();
+  const fiyatlar = await faturaFiyatlari(rows);
   rows.forEach(f => {
     satirlariHazirla(f, fiyatlar).forEach(s => tumKalemSatirlar.push(s));
   });
@@ -3525,7 +3718,7 @@ async function pdfFaturaIndir(ozelId) {
       { text: "ZÜMRÜT GROSS — Fatura / İrsaliye Raporu", fontSize: 14, bold: true, margin: [0, 0, 0, 6] },
       { text: [{ text: "Fatura: ", bold: true }, f.baslik || "-", "\n", { text: "Personel: ", bold: true }, f.personel || "-", "   ", { text: "Şube: ", bold: true }, subeAdi(faturaSubeId(f)), "\n", { text: "Tarih: ", bold: true }, f.tarih || "-", "   ", { text: "Kalem / Toplam: ", bold: true }, kalemler.length + " kalem / " + toplamYaz(kalemler)], margin: [0, 0, 0, 8] },
       { table: { headerRows: 1, widths: [26, 95, "*", 50, 48], body: [[baslik("Sıra"), baslik("Barkod"), baslik("Ürün"), baslik("Miktar"), baslik("Saat")]].concat(
-        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(barkodGoster(k.barkod || "")), (kalemAdi(k) + (kalemKayitsiz(k) ? " (KAYITSIZ)" : "")).trim(), { text: miktarYaz(k), alignment: "right" }, String(k.saat || "")])) },
+        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(barkodGoster(k.barkod || "")), (kalemAdi(k, faturaSubeId(f)) + (kalemKayitsiz(k, faturaSubeId(f)) ? " (KAYITSIZ)" : "")).trim(), { text: miktarYaz(k), alignment: "right" }, String(k.saat || "")])) },
         layout: "lightHorizontalLines" },
       { text: "Toplam: " + kalemler.length + " kalem / " + toplamYaz(kalemler), bold: true, alignment: "right", margin: [0, 8, 0, 0] }
     ], f.baslik || "fatura");

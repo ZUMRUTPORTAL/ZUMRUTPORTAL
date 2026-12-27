@@ -915,7 +915,7 @@ td {
   margin-top: 6px;
 }
 
-#kayitsizReader, #eksikReader, #altReader, #sigaraReader {
+#kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader {
   width: 100%;
   border-radius: 10px;
   overflow: hidden;
@@ -925,8 +925,8 @@ td {
   display: none;
 }
 
-#reader, #kayitsizReader, #eksikReader, #altReader, #sigaraReader { position: relative; }
-#reader video, #kayitsizReader video, #eksikReader video, #altReader video, #sigaraReader video {
+#reader, #kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader { position: relative; }
+#reader video, #kayitsizReader video, #eksikReader video, #altReader video, #koliReader video, #sigaraReader video {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -953,6 +953,14 @@ td {
 .kalem-barkod { color: #64748b; font-size: 12px; }
 .badge, .btn-del { white-space: nowrap; }
 .barkod-duzelt { width: auto; padding: 0 8px; }
+
+.liste-durum { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: #f1f5f9; border-left: 4px solid #94a3b8; font-size: 14px; }
+.liste-durum.kendi { background: #ecfdf5; border-left-color: #178968; }
+.liste-durum b, .liste-durum span { display: block; }
+.liste-durum span { margin-top: 3px; color: #475569; font-size: 13px; }
+.kamera-ust { position: absolute; top: 8px; right: 8px; display: flex; gap: 8px; }
+.kamera-ust button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: rgba(15, 23, 42, 0.78); color: #fff; font-family: inherit; font-size: 15px; font-weight: 700; }
+.kamera-ust button.acik { background: #facc15; color: #1e293b; }
 
 .barkod-ipucu {
   position: absolute;
@@ -1139,6 +1147,8 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
+#eksikSubeModal,
+#eksikKoliModal,
 #sifreModal {
   position: fixed;
   inset: 0;
@@ -1200,7 +1210,7 @@ td {
 #adetModal .btn, #altModal .btn, #sigaraAdetModal .btn, #sigaraAdimSube .btn { min-height: 54px; font-size: 17px; }
 #sigaraAdet, #sigaraAd { text-align: center; font-weight: 700; padding: 12px; margin-top: 10px; font-size: 18px; }
 #sigaraAdet { font-size: 30px; }
-@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
+@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
 
 #modalAd { text-align: center; font-size: 18px; font-weight: 700; padding: 14px; margin-top: 10px; }
 #modalSira,
@@ -1402,6 +1412,16 @@ td {
 .eksik-not { font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
 .eksik-kart .not { margin: 4px 0 0; }
 .eksik-cevap { margin-top: 8px; padding: 8px 10px; background: #f1f5f9; border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.eksik-ana { margin-bottom: 8px; padding: 6px 10px; border-radius: 8px; background: #fff3e0; color: #9a3412; font-size: 14px; font-weight: 700; }
+.eksik-yolda { margin-top: 8px; padding: 10px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; font-size: 14px; }
+.eksik-urunler { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+.eksik-urunler small { color: #64748b; }
+.koli-satir { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e2e7eb; }
+.koli-bekler { padding: 9px 12px; margin-top: 6px; border: 1px dashed #94a3b8; border-radius: 10px; font-size: 14px; text-align: left; }
+.koli-fark { margin-top: 5px; color: #b91c1c; font-weight: 700; }
+.koli-satir span { text-align: left; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.koli-satir small { display: block; color: #64748b; }
+#koliAdetAlani { margin: 10px 0; padding: 12px; border: 2px solid #178968; border-radius: 12px; }
 .eksik-cevap small { color: #64748b; white-space: nowrap; }
 .eksik-kart .action-group { margin-top: 10px; align-items: center; }
 .eksik-kart .btn-inline { min-height: 42px; margin-top: 0; }
@@ -1627,23 +1647,21 @@ td {
     <div id="eksikHata" class="bolum-hata" role="status"></div>
     <div class="card">
       <h3>Eksik ürün yaz</h3>
-      <div id="eksikSubeAlani" style="display:none;">
-        <label for="eksikSube">Şube</label>
-        <select id="eksikSube"></select>
-      </div>
       <label for="eksikUrun">Ürün</label>
       <div class="barkodlu-kutu">
-        <input type="text" id="eksikUrun" maxlength="120" autocomplete="off" placeholder="Ürün adı yazın ya da okutun" oninput="eksikAraYaz()" onkeydown="if(event.key==='Enter'){event.preventDefault();eksikEkle();}">
+        <input type="text" id="eksikUrun" maxlength="120" autocomplete="off" placeholder="Örn: SAÇ BOYASI ÇEŞİTLERİ" oninput="eksikAraYaz()" onkeydown="if(event.key==='Enter'){event.preventDefault();eksikEkle();}">
         <button type="button" class="btn-inline btn-primary" onclick="eksikKamera()">📷 Okut</button>
       </div>
       <div id="eksikReader"></div>
       <div id="eksikOneriler" class="oneri-liste"></div>
       <label for="eksikNot">Kaç tane / not (isteğe bağlı)</label>
       <input type="text" id="eksikNot" maxlength="200" autocomplete="off" placeholder="Örn: 3 koli, acil" onkeydown="if(event.key==='Enter'){event.preventDefault();eksikEkle();}">
+      <button type="button" class="btn btn-gray" onclick="eksikIstenenAc()">🧾 Birden çok barkod / çeşit ekle</button>
+      <div id="eksikIstenenListe"></div>
       <button class="btn btn-success" onclick="eksikEkle()">➕ Listeye Yaz</button>
     </div>
     <div class="card">
-      <div class="tabs uc-sekme" id="eksikSekmeler"></div>
+      <div class="tabs iki-sekme" id="eksikSekmeler"></div>
       <div id="eksikListe"></div>
       <button class="btn btn-gray" onclick="eksikBitenlerDegistir()">✅ Tamamlananları göster / gizle</button>
       <div id="eksikBitenListe"></div>
@@ -1748,7 +1766,7 @@ td {
           </div>
           <div id="sayimSubeAlani" style="display:none;">
             <label>Şube (yeni kayıtlar bu şubeye yazılır)</label>
-            <select id="sayimSube" onchange="Depo.yaz('zumrut_sayim_sube', this.value); taslakKaydet()"></select>
+            <select id="sayimSube" onchange="Depo.yaz('zumrut_sayim_sube', this.value); taslakKaydet(); sayimListesiniAc()"></select>
           </div>
         </div>
       </div>
@@ -1961,13 +1979,14 @@ td {
     <!-- ÜRÜNLER -->
     <div id="adminSekmeUrunler" class="card" style="display:none;">
       <h3><span>🏷️ Ürün Listesi (<span id="urunSayac">0</span> ürün)</span></h3>
+      <div id="urunListeSecici" style="display:none;"></div>
       <div class="row" style="align-items:end;">
         <div><label>Barkod</label><input type="text" id="yeniUrunBarkod" inputmode="numeric" placeholder="8690000000011" onkeydown="if(event.key==='Enter')document.getElementById('yeniUrunAd').focus()"></div>
         <div><label>Ürün adı</label><input type="text" id="yeniUrunAd" placeholder="Çay 500 gr" onkeydown="if(event.key==='Enter')urunTekEkle()"></div>
       </div>
       <div class="row">
         <button class="btn btn-success" onclick="urunTekEkle()">➕ Ürünü Ekle / Güncelle</button>
-        <button class="btn btn-purple" onclick="document.getElementById('urunDosya').click()">📊 Excel'den Toplu Ekle</button>
+        <button class="btn btn-purple" id="btnUrunExcel" onclick="urunDosyaSec(false)">📊 Excel'den Toplu Ekle</button>
         <button class="btn btn-gray" id="btnUrunYenidenIndir" onclick="urunListesiniYenidenIndir()">🔄 Ürün Listesini Yeniden İndir (Önbelleği Temizle)</button>
       </div>
       <button class="btn btn-info" id="btnStokIndir" onclick="stokListesiIndir()">📥 Stok Listesini Fiyatlı İndir (Excel)</button>
@@ -2115,6 +2134,39 @@ td {
     <input type="text" id="altFotoAd" maxlength="120" autocomplete="off" placeholder="Ürünün adı (biliyorsanız)" aria-label="Ürünün adı (isteğe bağlı)">
     <button class="btn btn-success" id="btnAltFotoKaydet" onclick="altFotoKaydet()">✔️ Kaydet</button>
     <button class="btn btn-gray" onclick="altFotoKapat()">✖️ Vazgeç</button>
+  </div>
+</div>
+
+<!-- EKSİK: hangi şube + çoklu ürün penceresi -->
+<div id="eksikSubeModal" role="dialog" aria-modal="true">
+  <div class="modal-kutu">
+    <h2>Hangi şubenin eksiği?</h2>
+    <p id="eksikSubeAd" style="font-weight:700;"></p>
+    <div id="eksikSubeDugmeler"></div>
+    <button class="btn btn-gray" onclick="eksikSubeSec('')">Vazgeç</button>
+  </div>
+</div>
+<div id="eksikKoliModal" role="dialog" aria-modal="true">
+  <div class="modal-kutu" style="max-width:440px;">
+    <h2 id="koliBaslik"></h2>
+    <div class="barkodlu-kutu">
+      <input type="text" id="koliUrun" maxlength="120" autocomplete="off" placeholder="Barkod ya da ürün adı" aria-label="Barkod ya da ürün adı" oninput="koliOner()" onkeydown="if(event.key==='Enter'){event.preventDefault();koliYazildi();}">
+      <button type="button" class="btn-inline btn-primary" onclick="koliKamera()">📷 Okut</button>
+    </div>
+    <div id="koliReader"></div>
+    <div id="koliOneriler" class="oneri-liste"></div>
+    <div id="koliAdetAlani" style="display:none;">
+      <b id="koliSecilen"></b>
+      <div class="not" id="koliSecilenBarkod"></div>
+      <input type="text" id="koliAd" maxlength="120" autocomplete="off" placeholder="Ürünün adı" aria-label="Ürünün adı">
+      <label for="koliAdet" id="koliAdetYazi">Kaç adet?</label>
+      <input type="text" id="koliAdet" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();koliAdetTamam();}">
+      <button type="button" class="btn btn-success" onclick="koliAdetTamam()">➕ Ekle</button>
+      <button type="button" class="btn btn-gray" onclick="koliAdetIptal()">Vazgeç</button>
+    </div>
+    <div id="koliListe"></div>
+    <button class="btn btn-success" id="btnKoliTamam" onclick="koliTamam()"></button>
+    <button class="btn btn-gray" onclick="koliKapat()">Kapat</button>
   </div>
 </div>
 
@@ -2300,14 +2352,14 @@ function portalBolumAc(bolum, altSekme) {
   }
   if (bolum === 'sayim' && typeof sayimSekmeDegis === 'function') {
     sayimSekmeDegis(altSekme || 'aktif');
-    if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') subeSor();
+    if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') { sayimListesiniAc(); subeSor(); }
   }
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261227-3"></script>
-<script src="katalog.js?v=20261227-3"></script>
-<script src="firebase-cloud.js?v=20261227-3"></script>
-<script src="bolumler.js?v=20261227-3"></script>
+<script src="barkod-okuyucu.js?v=20261227-4"></script>
+<script src="katalog.js?v=20261227-4"></script>
+<script src="firebase-cloud.js?v=20261227-4"></script>
+<script src="bolumler.js?v=20261227-4"></script>
 </body>
 </html>
