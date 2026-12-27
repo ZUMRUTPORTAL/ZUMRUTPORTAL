@@ -137,11 +137,35 @@ function eksikCiz() {
   const sekme = id => eksikler.filter(x => id === "yolda" ? x.durum === "yolda" : x.durum !== "yolda" && (id === "ana" ? x.ana : !x.ana && (!id || x.subeId === id)));
   $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI, "yolda", "ana"].map(id =>
     '<button type="button" class="' + (eksikFiltre === id ? "active" : "") + '" onclick="eksikFiltreSec(\'' + id + '\')">' +
-      esc(!id ? "Tümü" : id === "yolda" ? "🚚 Transfer Süreci" : id === "ana" ? "📋 Ana Eksik" : subeler[id]) + " (" + sekme(id).length + ")</button>").join("");
+      esc(!id ? "Tümü" : id === "yolda" ? "🚚 Transfer Süreci" : id === "ana" ? "📋 Ana Eksik" : subeler[id]) + " (" + (id === "ana" ? anaGruplari(sekme(id)).filter(g => !g.every(x => x.alindi)).length : sekme(id).length) + ")</button>").join("");
   const goster = sekme(eksikFiltre);
-  $("eksikListe").innerHTML = goster.length ? goster.map(eksikKartHtml).join("")
+  $("eksikListe").innerHTML = goster.length ? (eksikFiltre === "ana" ? anaListeHtml(goster) : goster.map(eksikKartHtml).join(""))
     : '<div class="not">' + (eksikHata ? "" : eksikFiltre === "yolda" ? "Onay bekleyen transfer yok." : "Yazılmış eksik yok.") + '</div>';
   $("eksikBitenListe").innerHTML = !eksikBitenler ? "" : eksikBitenler.length ? eksikBitenler.map(eksikKartHtml).join("") : '<div class="not">Tamamlanan yok.</div>';
+}
+
+/* Ana Eksik: alışveriş listesi. Aynı ürünü iki şube de istiyorsa tek satırda yanında 2 yazar. Dokununca üstü çizilir (alındı); silme yine yalnız yazan ve yöneticide. */
+const eksikAyni = (x, y) => x.barkod && y.barkod ? x.barkod === y.barkod : aramaSade(x.ad).trim() === aramaSade(y.ad).trim();
+function anaGruplari(l) {
+  const g = [];
+  l.forEach(x => { const v = g.find(q => q.some(y => eksikAyni(x, y))); v ? v.push(x) : g.push([x]); });
+  return g;
+}
+let anaAcik = new Set();   // ayrıntısı açık satırlar; liste canlı yenilenince kapanmasın
+function anaListeHtml(l) {
+  const cizili = g => g.every(x => x.alindi);
+  return '<div class="not">Alınan ürüne dokunun, üstü çizilir.</div>' + anaGruplari(l).sort((a, b) => cizili(a) - cizili(b)).map(g => {
+    const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), ids = esc(g.map(x => x.id).join(","));
+    return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" aria-pressed="' + c + '" data-ids="' + ids + '" onclick="anaCiz(this.dataset.ids,' + !c + ')"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
+      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' +
+      '<details data-id="' + esc(g[0].id) + '"' + (anaAcik.has(g[0].id) ? " open" : "") + ' ontoggle="this.open?anaAcik.add(this.dataset.id):anaAcik.delete(this.dataset.id)"><summary>Ayrıntı</summary>' + g.map(eksikKartHtml).join("") + '</details></div>';
+  }).join("");
+}
+async function anaCiz(ids, alindi) {
+  const w = db.batch(), ts = firebase.firestore.FieldValue.serverTimestamp(), l = ids.split(",").filter(id => eksikler.some(x => x.id === id && x.durum === "acik" && x.ana && !!x.alindi !== alindi));
+  if (!l.length) return;
+  l.forEach(id => w.update(db.collection("eksikler").doc(id), { alindi, alanUid: aktifKullanici.id, alan: aktifKullanici.ad || "", alinAt: ts }));
+  await eksikYaz(w.commit(), alindi ? "✓ Alındı, üstü çizildi" : "Çizgi kaldırıldı");
 }
 
 const eksikUrunleri = l => '<ul class="eksik-urunler">' + l.map(k => '<li><b>' + esc(miktarYaz({ barkod: k.b, urun: k.ad, adet: k.adet, birim: k.birim })) + (k.birim === "KG" ? "" : " adet") + '</b> ' + esc(k.ad) + (k.b ? ' <small>' + esc(barkodGoster(k.b)) + '</small>' : "") + '</li>').join("") + '</ul>';
@@ -395,7 +419,11 @@ async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapat
 function eksikAnaYaz(id, ana) {
   const x = eksikler.find(e => e.id === id);
   if (!x || (ana && !confirm(x.ad + ", " + subeAdi(otekiSube(x.subeId)) + " şubesinde de yok mu?\nAna Eksik listesine geçecek."))) return;
-  return eksikYaz(db.collection("eksikler").doc(id).update({ ana, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: firebase.firestore.FieldValue.serverTimestamp() }), ana ? "📋 Ana Eksik listesine geçti" : "↩️ Şube listesine döndü");
+  // Aynı ürünü öteki şube de yazdıysa ikisi birlikte geçer
+  const w = db.batch(), ts = firebase.firestore.FieldValue.serverTimestamp();
+  (ana ? eksikler.filter(y => y.durum === "acik" && !y.ana && (y.id === id || eksikAyni(x, y))) : [x])
+    .forEach(y => w.update(db.collection("eksikler").doc(y.id), { ana, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: ts }));
+  return eksikYaz(w.commit(), ana ? "📋 Ana Eksik listesine geçti" : "↩️ Şube listesine döndü");
 }
 
 async function eksikSil(id) {

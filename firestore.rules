@@ -112,7 +112,7 @@ service cloud.firestore {
      && request.resource.data.get('istenen', []) is list && request.resource.data.get('istenen', []).size() <= 60
      && request.resource.data.durum == 'acik' && request.resource.data.cevaplar == []
      && request.resource.data.createdAt == request.time;
-   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikGonder() || eksikDonus() || eksikTamam());
+   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam());
    allow delete: if activeUser() && eksikSahibi();
    function eksikSahibi(){return resource.data.uid == request.auth.uid || (isAdmin() && (tumSube() || resource.data.subeId == mySube()));}
    function eksikDegisen(){return request.resource.data.diff(resource.data).affectedKeys();}
@@ -126,6 +126,11 @@ service cloud.firestore {
    function eksikAna(){
     return resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ana','anaUid','anaAd','anaAt'])
       && request.resource.data.ana is bool && request.resource.data.anaUid == request.auth.uid && request.resource.data.anaAt == request.time;
+   }
+   // Ana listede alınan ürünün üstünü herkes çizer / geri açar; başka hiçbir şey değişmez, kayıt silinmez.
+   function eksikCiz(){
+    return resource.data.durum == 'acik' && resource.data.get('ana', false) == true && eksikDegisen().hasOnly(['alindi','alanUid','alan','alinAt'])
+      && request.resource.data.alindi is bool && request.resource.data.alanUid == request.auth.uid && request.resource.data.alinAt == request.time;
    }
    function eksikGonder(){
     return resource.data.durum == 'acik' && request.resource.data.durum == 'yolda'
