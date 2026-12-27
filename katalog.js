@@ -1610,11 +1610,12 @@ const katalogKesinAlt = new Set(["BERE", "SAPKA", "ATKI KASKOL BOYUNLUK", "PANTO
 const katalogOnbellek = new Map();
 /* { marka, grup, kdv }: marka bulunamazsa MARKASIZ, grup bulunamazsa DIGER, oran kesin değilse kdv null. ana: genel grup, grup: ayrıntılı grup. */
 function urunCozumle(ad, barkod) {
-  const onek = /^\d{13}$/.test(barkod || "") && !/^2|^000/.test(barkod) ? barkod.slice(0, 9) : "", anahtar = onek + "|" + ad;
+  const onek = /^\d{13}$/.test(barkod || "") && !/^2|^000/.test(barkod) ? barkod.slice(0, 9) : "", kisa = /^\d{8}$/.test(barkod || ""), anahtar = (kisa ? "8" : onek) + "|" + ad;
   let r = katalogOnbellek.get(anahtar);
   if (r) return r;
   const K = katalogHazirla(), s = katalogSade(ad).replace(/ [A-Z0-9]+ HEDIYELI(?= |$)/g, " ").replace(/(\d)(YP|WATT|NUMARA|GB)(?= |$)/g, "$1 $2").replace(/ +/g, " ").trim(), w = s.split(" ");
-  let marka = "", grup = null, zayif = false;
+  // 8 haneli barkodlu KENT şekerleme değil sigaradır (KENT WHITE, KENT DARK BLUE); öbürlerinin adından cinsi anlaşılmıyor.
+  let marka = "", grup = kisa && /^(KENT|ESSE|GLAM(OU|O|U)R|VICOREY|ANADOLU)( |$)/.test(s) ? K.grup.find(g => g.ad === "SIGARA TUTUN") : null, zayif = false;
   for (let i = 0; i < w.length && !marka; i++) for (let n = Math.min(4, w.length - i); n > 0 && !marka; n--) {
     const m = K.marka.get(w.slice(i, i + n).join(" "));
     if (m && (!m.ilk || i === 0)) marka = m.ad;

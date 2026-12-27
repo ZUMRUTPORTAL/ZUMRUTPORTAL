@@ -575,7 +575,9 @@ let sigaraDepo = [];
 let sigaraHareketler = [];
 let sigaraDinleniyor = false;
 let sigaraHata = "";
-let sigara = null;            // süren işlem: {tur: "giris"|"cikis", subeId, barkod, ad}
+let sigara = null;            // süren işlem: {tur: "giris"|"cikis", subeId, barkod, ad, tek, marka}
+let sigaraStok = { kaynak: null, l: [] };   // stok listesindeki sigaralar: [{b, ad, marka}]
+let sigaraAcik = new Set();   // açık bırakılan markalar
 let sigaraKayitta = false;
 
 function paketYaz(n) {
@@ -584,6 +586,37 @@ function paketYaz(n) {
   return !n ? "0" : [k ? sayiYaz(k) + " karton" : "", p ? p + " paket" : ""].filter(Boolean).join(" ");
 }
 const sigaraMevcut = b => (sigaraDepo.find(x => x.id === b) || {}).adet || 0;
+
+/* Stok listesindeki sigaralar. Önce barkoda bakılır (sigaralar 8 haneli ya da bu firmaların numarasıyla başlar), sonra ürün cinsine:
+   böylece 22 bin ürünün hepsi incelenmez, "Parliament" parfümü ya da "LM" seti sigara sayılmaz. */
+const SIGARA_BARKOD = /^(\d{8}|(4030600|8690101|8692055|8684184|8697530|8698562)\d+)$/;
+const sigaraMarkasi = (ad, b) => { const m = typeof urunCozumle === "function" ? urunCozumle(ad, b).marka : ""; return !m || m === "MARKASIZ" ? "DİĞER" : m; };
+function sigaraStokListesi() {
+  if (sigaraStok.kaynak !== urunler) {
+    const l = [];
+    if (typeof urunCozumle === "function") for (const b in urunler) {
+      if (!SIGARA_BARKOD.test(b)) continue;
+      const u = urunCozumle(urunler[b], b);
+      if (u.ana === "SIGARA TUTUN") l.push({ b, ad: urunAdiSade(urunler[b]), marka: u.marka === "MARKASIZ" ? "DİĞER" : u.marka });
+    }
+    sigaraStok = { kaynak: urunler, l };
+  }
+  return sigaraStok.l;
+}
+// Stok listesi + depoda olup listede olmayanlar, her biri eldeki miktarıyla, ada göre sıralı.
+function sigaraHepsi() {
+  const depo = new Map(sigaraDepo.map(x => [x.id, x]));
+  const l = sigaraStokListesi().map(x => { const v = depo.get(x.b); depo.delete(x.b); return { b: x.b, ad: x.ad, marka: x.marka, adet: (v && +v.adet) || 0, vardi: !!v }; });
+  depo.forEach(x => l.push({ b: x.id, ad: x.ad, marka: sigaraMarkasi(x.ad, x.id), adet: +x.adet || 0, vardi: true }));
+  return l.sort((a, b) => (b.adet > 0) - (a.adet > 0) || a.ad.localeCompare(b.ad, "tr"));   // elde olanlar üstte
+}
+function sigaraMarkalar(l) {   // marka → ürünler; DİĞER en sonda
+  const m = new Map();
+  l.forEach(x => m.has(x.marka) ? m.get(x.marka).push(x) : m.set(x.marka, [x]));
+  return [...m].sort((a, b) => (a[0] === "DİĞER") - (b[0] === "DİĞER") || a[0].localeCompare(b[0], "tr"));
+}
+const sigaraTopla = l => l.reduce((t, x) => t + x.adet, 0);
+function sigaraUyan(l, q) { const kel = q.split(/\s+/).filter(Boolean); return l.filter(x => kel.every(k => kucukHarf(x.ad).includes(k) || kucukHarf(x.marka).includes(k) || x.b.includes(k))); }
 
 function sigaraAc() {
   if (!sigaraDinleniyor) {
@@ -607,24 +640,38 @@ function sigaraCiz() {
   $("sigaraHata").innerText = sigaraHata;
   $("sigaraHata").style.display = sigaraHata ? "block" : "none";
   $("sigaraToplam").innerText = paketYaz(sigaraDepo.reduce((t, x) => t + (+x.adet || 0), 0));
-  const q = aramaSade($("sigaraAra").value).trim(), uyan = sigaraDepo.filter(x => !q || kucukHarf(x.ad).includes(q) || x.id.includes(q));
-  const dolu = uyan.filter(x => x.adet > 0), biten = uyan.filter(x => !(x.adet > 0));
-  const satir = x => '<div class="sigara-satir"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.id)) + '</span></div><strong>' + esc(x.adet > 0 ? paketYaz(x.adet) : "bitti") + '</strong>' +
-    '<button type="button" class="qty-btn" data-b="' + esc(x.id) + '" onclick="sigaraBaslat(\'cikis\',this.dataset.b)" aria-label="Çıkar"' + (x.adet > 0 ? "" : " disabled") + '>−</button>' +
-    '<button type="button" class="qty-btn" data-b="' + esc(x.id) + '" onclick="sigaraBaslat(\'giris\',this.dataset.b)" aria-label="Ekle">+</button></div>';
-  $("sigaraListe").innerHTML = (dolu.map(satir).join("") || '<div class="not">' + (sigaraHata ? "" : q ? "Eşleşen ürün yok." : "Depoda ürün yok. Stok Ekle ile başlayın.") + '</div>') +
-    (biten.length ? '<details class="sigara-biten"><summary>Bitenler (' + biten.length + ')</summary>' + biten.map(satir).join("") + '</details>' : "");
+  if ($("sigaraEkrani").style.display !== "block") return;
+  const q = aramaSade($("sigaraAra").value).trim(), hepsi = sigaraHepsi();
+  const satir = x => '<div class="sigara-satir' + (x.adet > 0 ? " var" : "") + '"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + '</span></div><strong>' + esc(x.adet > 0 ? paketYaz(x.adet) : x.vardi ? "bitti" : "yok") + '</strong>' +
+    '<button type="button" class="qty-btn" data-b="' + esc(x.b) + '" onclick="sigaraBaslat(\'cikis\',this.dataset.b)" aria-label="Çıkar"' + (x.adet > 0 ? "" : " disabled") + '>−</button>' +
+    '<button type="button" class="qty-btn" data-b="' + esc(x.b) + '" onclick="sigaraBaslat(\'giris\',this.dataset.b)" aria-label="Ekle">+</button></div>';
+  if (q) {
+    const l = sigaraUyan(hepsi, q);
+    $("sigaraListe").innerHTML = l.slice(0, 100).map(satir).join("") + (l.length > 100 ? '<div class="not">İlk 100 sonuç. Aramayı daraltın.</div>' : "") || '<div class="not">Eşleşen sigara yok.</div>';
+  } else {
+    const elde = hepsi.filter(x => x.adet > 0);
+    $("sigaraListe").innerHTML = '<h4 class="sigara-baslik">Elimdekiler (' + elde.length + ' çeşit)</h4>' +
+      (elde.map(satir).join("") || '<div class="not">' + (sigaraHata ? "" : "Depo şu an boş. Sigara gelince Stok Ekle'ye basın ya da aşağıdan markayı açıp + ile ekleyin.") + '</div>') +
+      '<h4 class="sigara-baslik">Stok listemdeki sigaralar (' + hepsi.length + ')</h4>' +
+      (sigaraMarkalar(hepsi).map(([m, l]) => {
+        const acik = sigaraAcik.has(m), t = sigaraTopla(l);
+        return '<button type="button" class="sigara-marka' + (acik ? " acik" : "") + '" data-m="' + esc(m) + '" aria-expanded="' + acik + '" onclick="sigaraMarkaAc(this.dataset.m)"><span>' + (acik ? "▾ " : "▸ ") + esc(m) + ' <small>' + l.length + ' çeşit</small></span>' + (t ? '<strong>' + esc(paketYaz(t)) + '</strong>' : '<strong class="yok">yok</strong>') + '</button>' +
+          (acik ? l.map(satir).join("") : "");
+      }).join("") || '<div class="not">Stok listesi henüz yüklenmedi.</div>');
+  }
   $("sigaraHareketListe").innerHTML = sigaraHareketler.map(h =>
     '<div class="sigara-hareket' + (h.iptal ? " iptal" : "") + '"><div><b>' + (h.tur === "giris" ? "📥 Eklendi" : "📤 " + esc(subeAdi(h.subeId))) + " · " + esc(paketYaz(h.adet)) + '</b><span>' + esc(h.ad) + '</span>' +
       '<small>' + esc(kisaZaman(zamanMs(h.createdAt))) + " · " + esc(h.personel || "") + (h.iptal ? " · geri alındı" : "") + '</small></div>' +
       (h.iptal ? "" : '<button type="button" class="btn-inline btn-gray" onclick="sigaraGeriAl(\'' + esc(h.id) + '\')">Geri al</button>') + '</div>').join("") || '<div class="not">Henüz hareket yok.</div>';
 }
 
-// Çıkışta ilk soru her zaman şubedir. barkod verilirse ürün sorulmaz.
+function sigaraMarkaAc(m) { sigaraAcik.has(m) ? sigaraAcik.delete(m) : sigaraAcik.add(m); sigaraCiz(); }
+
+// Çıkışta ilk soru her zaman şubedir. barkod verilirse ürün sorulmaz, kaydedince listeye dönülür.
 function sigaraBaslat(tur, barkod) {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
   if (sigaraHata) { alert(sigaraHata); return; }
-  sigara = { tur, subeId: "", barkod: barkod || "", ad: "" };
+  sigara = { tur, subeId: "", barkod: barkod || "", ad: "", tek: !!barkod, marka: "" };
   $("sigaraUrun").value = "";
   $("sigaraModal").style.display = "flex";
   if (tur === "cikis") {
@@ -651,16 +698,24 @@ function sigaraKamera() {
   bolumKameraDegistir("sigaraReader", sigaraUrunSec, () => $("sigaraAdetModal").style.display === "flex");
 }
 
-// Çıkışta yalnız depoda olan ürünler, eklemede önce depodakiler sonra ürün listesi önerilir.
+// Çıkışta yalnız elde olanlar; eklemede stok listesindeki sigaralar marka marka, aramada diğer ürünler de önerilir.
 function sigaraOneriCiz() {
-  const q = aramaSade($("sigaraUrun").value).trim();
-  const depo = sigaraDepo.filter(x => (sigara.tur === "giris" || x.adet > 0) && q.split(/\s+/).every(k => kucukHarf(x.ad).includes(k) || x.id.includes(k)));
-  const liste = depo.slice(0, 30).map(x => [x.id, x.ad, paketYaz(x.adet)]);
-  if (sigara.tur === "giris" && q.length >= 2) urunBulListe(q, 12).forEach(([b, a]) => { if (!liste.some(x => x[0] === b)) liste.push([b, a, barkodGoster(b)]); });
-  $("sigaraOneriler").innerHTML = liste.map(([b, a, alt]) =>
-    '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="sigaraUrunSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(alt) + '</span></button>').join("") ||
-    (q ? '<div class="oneri-bos">' + (sigara.tur === "giris" ? "Eşleşen yok. Barkodunu yazıp Devam'a basın." : "Depoda böyle bir ürün yok") + '</div>' : "");
+  const q = aramaSade($("sigaraUrun").value).trim(), giris = sigara.tur === "giris", hepsi = sigaraHepsi().filter(x => giris || x.adet > 0);
+  const oneri = (b, a, alt) => '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="sigaraUrunSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(alt) + '</span></button>';
+  const urun = x => oneri(x.b, x.ad, "Elde: " + (x.adet > 0 ? paketYaz(x.adet) : "yok") + " · " + barkodGoster(x.b));
+  let h;
+  if (giris && !q && !sigara.marka) {
+    h = '<div class="renk-sec">' + sigaraMarkalar(hepsi).map(([m, l]) => '<button type="button" data-m="' + esc(m) + '" onclick="sigaraMarkaSec(this.dataset.m)">' + esc(m) + ' (' + l.length + ')</button>').join("") + '</div>';
+  } else if (giris && !q) {
+    h = '<button type="button" class="btn-inline btn-gray" onclick="sigaraMarkaSec(\'\')">⬅️ Bütün markalar</button>' + hepsi.filter(x => x.marka === sigara.marka).map(urun).join("");
+  } else {
+    const l = sigaraUyan(hepsi, q).slice(0, 60), olan = new Set(l.map(x => x.b));
+    h = l.map(urun).join("") + (giris && q.length >= 2 ? urunBulListe(q, 12).filter(([b]) => !olan.has(b)).map(([b, a]) => oneri(b, a, barkodGoster(b))).join("") : "") ||
+      '<div class="oneri-bos">' + (giris ? "Eşleşen yok. Barkodunu yazıp Devam'a basın." : q ? "Depoda böyle bir ürün yok" : "Depoda ürün yok") + '</div>';
+  }
+  $("sigaraOneriler").innerHTML = h;
 }
+function sigaraMarkaSec(m) { sigara.marka = m; sigaraOneriCiz(); $("sigaraOneriler").scrollTop = 0; }
 function sigaraUrunYazildi() {   // Enter / Devam: barkod yazıldıysa seçilir, tek öneri varsa o seçilir
   const v = barkodTemizle($("sigaraUrun").value), oneri = $("sigaraOneriler").querySelectorAll(".oneri");
   if (/^\d{6,14}$/.test(v)) sigaraUrunSec(barkodCoz(v));
@@ -673,12 +728,12 @@ function sigaraUrunSec(b) {
   const depoda = sigaraDepo.find(x => x.id === b);
   if (sigara.tur === "cikis" && !(depoda && depoda.adet > 0)) { bip(true); uyari("Bu ürün depoda yok:\n" + (urunAdi(b) || b), true, 3000); return; }
   sigara.barkod = b;
-  sigara.ad = (depoda && depoda.ad) || urunAdi(b) || altAd(b);
+  sigara.ad = (depoda && depoda.ad) || urunAdiSade(urunAdi(b)) || altAd(b);
   const adVar = !!sigara.ad;
   $("sigaraAdetSoru").innerText = sigara.tur === "giris" ? "Kaç tane eklenecek?" : subeAdi(sigara.subeId) + " şubesine kaç tane?";
   $("sigaraAdetUrun").innerText = sigara.ad || "Bu ürün listede yok, adını yazın";
   $("sigaraAdetBarkod").innerText = barkodGoster(b);
-  $("sigaraAdetMevcut").innerText = "Depoda: " + paketYaz(sigaraMevcut(b));
+  $("sigaraAdetMevcut").innerText = "Elde: " + paketYaz(sigaraMevcut(b));
   $("sigaraAd").style.display = adVar ? "none" : "block";
   $("sigaraAd").value = "";
   $("sigaraAdet").value = 1;
@@ -687,7 +742,11 @@ function sigaraUrunSec(b) {
   g.focus();
   g.select();
 }
-function sigaraAdetIptal() { $("sigaraAdetModal").style.display = "none"; if (sigara) sigara.barkod = ""; }
+function sigaraAdetIptal() {
+  if (!sigara || sigara.tek) { sigaraModalKapat(); return; }   // listeden + / − ile açıldıysa listeye dönülür
+  $("sigaraAdetModal").style.display = "none";
+  sigara.barkod = "";
+}
 
 async function sigaraKaydet() {
   if (!sigara || sigaraKayitta) return;
@@ -700,7 +759,7 @@ async function sigaraKaydet() {
   try {
     const kalan = await sigaraIsle({ tur: is.tur, barkod: is.barkod, ad, adet: paket, subeId: is.subeId });
     bip();
-    uyari((eksi ? "📤 " + subeAdi(is.subeId) + ": " : "📥 Eklendi: ") + paketYaz(paket) + "\n" + ad + "\nDepoda kalan: " + paketYaz(kalan), false, 3500);
+    uyari((eksi ? "📤 " + subeAdi(is.subeId) + ": " : "📥 Eklendi: ") + paketYaz(paket) + "\n" + ad + "\nElde kalan: " + paketYaz(kalan), false, 3500);
     sigaraAdetIptal();
     if (sigara) { $("sigaraUrun").value = ""; sigaraOneriCiz(); }
   } catch (e) {
@@ -750,7 +809,7 @@ function bolumleriSifirla() {
   bolumKameraKapat();
   eksikler = []; eksikBitenler = null; eksikSecilen = null; eksikHata = "";
   altKat = {}; altHata = ""; altDevam = ""; altIs = null; altFotolar = null; altFotoSon = null;
-  sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null;
+  sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null; sigaraStok = { kaynak: null, l: [] }; sigaraAcik = new Set();
   $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = $("altFotoModal").style.display = "none";
 }
 function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı yenilenince

@@ -956,6 +956,7 @@ function urunArayuziniYenile() {
   barkodOnizlemeGuncelle();
   portalOzetCiz();
   urunDurumuGuncelle();
+  if (typeof sigaraCiz === "function") sigaraCiz();   // sigara deposu açıkken liste sonradan yüklendiyse
 }
 
 let urunCekiliyor = false, urunCekimTekrar = false, eskiUrunlerSoruldu = false;
