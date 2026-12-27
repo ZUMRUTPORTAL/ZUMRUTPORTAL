@@ -98,6 +98,66 @@ service cloud.firestore {
    allow update, delete: if false;
   }
 
+  // Eksik listesi: iki şube de yazar, herkes görür. Başkasının yazdığı ürün değiştirilemez; yalnızca cevap eklenir ya da tamamlandı işaretlenir.
+  match /eksikler/{id} {
+   allow read: if activeUser();
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt'])
+     && gecerliSube(request.resource.data.subeId) && subeYazimiUygun()
+     && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
+     && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64
+     && request.resource.data.not is string && request.resource.data.not.size() <= 200
+     && request.resource.data.personel is string && request.resource.data.personel.size() <= 120
+     && request.resource.data.durum == 'acik' && request.resource.data.cevaplar == []
+     && request.resource.data.createdAt == request.time;
+   allow update: if activeUser() && (eksikCevabi() || eksikDurumu());
+   allow delete: if activeUser() && (resource.data.uid == request.auth.uid
+     || (isAdmin() && (tumSube() || resource.data.subeId == mySube())));
+   // Sona tek cevap eklenir, önceki cevaplar aynen kalır, cevap kendi adına yazılır.
+   function eksikCevabi(){
+    let eski = resource.data.cevaplar; let yeni = request.resource.data.cevaplar; let n = eski.size();
+    return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cevaplar'])
+      && n < 30 && yeni.size() == n + 1 && (n == 0 || yeni[0:n] == eski)
+      && yeni[n].uid == request.auth.uid && yeni[n].metin is string && yeni[n].metin.size() <= 200;
+   }
+   function eksikDurumu(){
+    return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['durum','tamamlayan','tamamUid','tamamAt'])
+      && ((request.resource.data.durum == 'tamam' && request.resource.data.tamamUid == request.auth.uid && request.resource.data.tamamAt == request.time)
+       || (request.resource.data.durum == 'acik' && !('tamamAt' in request.resource.data)));
+   }
+  }
+
+  // Aşağı kat barkod takibi: barkod → ürün adı + renk. Herkes okur ve yazar; kayıt kendi adına yazılır, belge silinmez (silindi işareti konur).
+  match /altKat/{barkod} {
+   allow read: if activeUser();
+   allow create, update: if activeUser() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['ad','renk','tamam','eskiBarkod','yeniBarkod','silindi','subeId','uid','personel','updatedAt'])
+     && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
+     && request.resource.data.renk is string && request.resource.data.renk.size() <= 40
+     && request.resource.data.eskiBarkod is string && request.resource.data.eskiBarkod.size() <= 64
+     && request.resource.data.yeniBarkod is string && request.resource.data.yeniBarkod.size() <= 64
+     && gecerliSube(request.resource.data.subeId) && request.resource.data.updatedAt == request.time
+     && (request.resource.data.silindi == false || isAdmin() || resource.data.uid == request.auth.uid);
+   allow delete: if false;
+  }
+
+  // Evdeki sigara deposu: yalnızca yönetici. Miktarlar paket olarak tutulur, eksiye düşemez; hareket silinemez, yalnızca "geri alındı" işaretlenir.
+  match /sigaraDepo/{barkod} {
+   allow read: if isAdmin();
+   allow create, update: if isAdmin() && request.resource.data.ad is string && request.resource.data.adet is int && request.resource.data.adet >= 0;
+   allow delete: if false;
+  }
+  match /sigaraHareket/{id} {
+   allow read: if isAdmin();
+   allow create: if isAdmin() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.adet is int && request.resource.data.adet > 0
+     && (request.resource.data.tur == 'giris' || (request.resource.data.tur == 'cikis' && gecerliSube(request.resource.data.subeId)))
+     && !('iptal' in request.resource.data) && request.resource.data.createdAt == request.time;
+   allow update: if isAdmin() && !('iptal' in resource.data)
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iptal','iptalEden','iptalAt']) && request.resource.data.iptal == true;
+   allow delete: if false;
+  }
+
   match /{document=**} { allow read, write: if false; }
  }
 }

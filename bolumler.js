@@ -1,0 +1,667 @@
+/* EKSİK LİSTESİ, AŞAĞI KAT (RENKLİ) BARKOD TAKİBİ ve EVDEKİ SİGARA DEPOSU. firebase-cloud.js'ten sonra yüklenir; oturum, ürün listesi ve yardımcıları oradan kullanır.
+   Firestore: eksikler ve altKat (herkes okur/yazar), sigaraDepo + sigaraHareket (yalnız yönetici). Kurallar: firestore.rules */
+
+const KURAL_YOK = "Bu bölüm henüz açılmadı: yeni güvenlik kuralları Firebase'e yapıştırılınca çalışacak.";
+function bolumHatasi(e) { return e && e.code === "permission-denied" ? KURAL_YOK : hataMetni(e); }
+function kisaZaman(ms) {
+  if (!ms) return "şimdi";
+  const t = new Date(ms), saat = t.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  return tarihYmd(t) === tarihYmd(new Date()) ? "bugün " + saat : t.toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit" }) + " " + saat;
+}
+
+/* Bu bölümlerin kamerası. Telefonda iki kamera aynı anda açılamaz: önce Mal Alım kamerası kapanır. */
+let bolumOkuyucu = null;
+async function bolumKameraKapat() {
+  const o = bolumOkuyucu;
+  bolumOkuyucu = null;
+  if (!o) return;
+  try { await o.stop(); o.clear(); } catch (e) {}
+  o.kutu.style.display = "none";
+}
+async function bolumKameraDegistir(kutuId, okundu, beklet) {
+  if (bolumOkuyucu) { await bolumKameraKapat(); return; }
+  await kameraKapat();
+  const o = bolumOkuyucu = new BarkodOkuyucu(kutuId);
+  let son = "", sonZaman = 0;
+  $(kutuId).style.display = "block";
+  try {
+    await o.start(metin => {
+      const b = barkodCoz(metin), n = Date.now();
+      if (!b) return;
+      // Kameranın önünde duran aynı ürün yeniden sorulmaz; ürün çekilince hemen okunur.
+      if (b === son && n - sonZaman < 3000) { sonZaman = n; return; }
+      son = b;
+      sonZaman = n;
+      bip();
+      if (navigator.vibrate) navigator.vibrate(100);
+      okundu(b);
+    }, { listede: t => urunAdi(barkodCoz(t)) !== "", beklet: beklet || (() => false), cekildi: () => { son = ""; } });
+    surekliOdakDene("#" + kutuId);
+  } catch (e) {
+    if (bolumOkuyucu === o) bolumOkuyucu = null;
+    $(kutuId).style.display = "none";
+    alert("Kamera açılamadı: " + e);
+  }
+}
+
+/* ---------- EKSİK LİSTESİ ---------- */
+let eksikler = [];            // açık (tamamlanmamış) eksikler, canlı
+let eksikBitenler = null;     // düğmeye basılınca bir kez yüklenir
+let eksikFiltre = "";
+let eksikSecilen = null;      // öneriden ya da kameradan seçilen ürün {b, ad}
+let eksikHata = "";
+
+const eksikZaman = x => zamanMs(x.createdAt) || 9e15;   // sunucu saati gelene kadar en üstte
+const eksikSonHareket = x => Math.max(zamanMs(x.createdAt), 0, ...(x.cevaplar || []).map(c => +c.t || 0));
+const eksikGorulenAnahtar = () => "zumrut_eksik_gorulen_" + aktifKullanici.id;
+const eksikEkraniAcik = () => $("eksikEkrani").style.display === "block";
+
+function eksikDinle() {
+  let ilk = true;
+  return db.collection("eksikler").where("durum", "==", "acik").onSnapshot(s => {
+    const eski = new Map(eksikler.map(x => [x.id, x]));
+    eksikHata = "";
+    eksikler = s.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => eksikZaman(b) - eksikZaman(a));
+    if (!ilk) eksikHaberVer(eski);
+    ilk = false;
+    eksikCiz();
+  }, e => { eksikHata = bolumHatasi(e); eksikCiz(); });
+}
+
+// Uygulama açıkken başkasının yazdığı eksik ya da cevap, hangi ekranda olunursa olunsun üstte görünür.
+function eksikHaberVer(eski) {
+  if (!aktifKullanici) return;
+  const yeni = eksikler.filter(x => !eski.has(x.id) && x.uid !== aktifKullanici.id);
+  const cevapli = eksikler.filter(x => {
+    const e = eski.get(x.id), c = x.cevaplar || [];
+    return e && c.length > (e.cevaplar || []).length && c[c.length - 1].uid !== aktifKullanici.id;
+  });
+  if (!yeni.length && !cevapli.length) return;
+  const c = cevapli.length && cevapli[0].cevaplar[cevapli[0].cevaplar.length - 1];
+  bip();
+  if (navigator.vibrate) navigator.vibrate(200);
+  uyari(yeni.length > 1 ? "🛒 " + yeni.length + " yeni eksik yazıldı"
+    : yeni.length ? "🛒 " + subeAdi(yeni[0].subeId) + " eksik yazdı:\n" + yeni[0].ad
+    : "💬 " + c.ad + ": " + c.metin + "\n" + cevapli[0].ad, false, 5000);
+}
+
+function eksikRozetCiz() {
+  if (!aktifKullanici) return;
+  const son = eksikler.reduce((m, x) => Math.max(m, eksikSonHareket(x)), 0);
+  if (eksikEkraniAcik() && son > Depo.oku(eksikGorulenAnahtar(), 0)) try { Depo.yaz(eksikGorulenAnahtar(), son); } catch (e) { /* gizli sekme */ }
+  const gorulen = Depo.oku(eksikGorulenAnahtar(), 0);
+  const yeni = eksikler.filter(x => {
+    const c = x.cevaplar || [], sahip = c.length ? c[c.length - 1].uid : x.uid;
+    return eksikSonHareket(x) > gorulen && sahip !== aktifKullanici.id;
+  }).length;
+  const yazi = yeni ? yeni + " yeni" : eksikler.length + " eksik";
+  $("tileEksikBadge").innerText = yazi;
+  $("tileEksikBadge").style.display = eksikler.length ? "inline-block" : "none";
+  $("navEksikBadge").innerText = yeni || eksikler.length;
+  $("navEksikBadge").style.display = eksikler.length ? "inline-block" : "none";
+}
+
+function eksikAc() {
+  if (eksikHata) canliAbonelikler.push(eksikDinle());   // kurallar sonradan yayınlandıysa sayfayı yenilemeden açılsın
+  $("eksikSubeAlani").style.display = tumSube() ? "block" : "none";
+  if (tumSube()) {
+    $("eksikSube").innerHTML = SUBE_IDLERI.map(id => '<option value="' + id + '">' + esc(subeler[id]) + '</option>').join("");
+    $("eksikSube").value = aktifSayimSubesi();
+  }
+  eksikFiltre = "";
+  eksikCiz();
+}
+
+function eksikFiltreSec(id) { eksikFiltre = id; eksikCiz(); }
+
+function eksikCiz() {
+  eksikRozetCiz();
+  if (!aktifKullanici || !eksikEkraniAcik()) return;
+  $("eksikHata").innerText = eksikHata;
+  $("eksikHata").style.display = eksikHata ? "block" : "none";
+  $("eksikSekmeler").innerHTML = [""].concat(SUBE_IDLERI).map(id =>
+    '<button type="button" class="' + (eksikFiltre === id ? "active" : "") + '" onclick="eksikFiltreSec(\'' + id + '\')">' +
+      esc(id ? subeler[id] : "Hepsi") + " (" + eksikler.filter(x => !id || x.subeId === id).length + ")</button>").join("");
+  const goster = eksikler.filter(x => !eksikFiltre || x.subeId === eksikFiltre);
+  $("eksikListe").innerHTML = goster.length ? goster.map(eksikKartHtml).join("")
+    : '<div class="not">' + (eksikHata ? "" : "Yazılmış eksik yok.") + '</div>';
+  $("eksikBitenListe").innerHTML = !eksikBitenler ? "" : eksikBitenler.length ? eksikBitenler.map(eksikKartHtml).join("") : '<div class="not">Tamamlanan yok.</div>';
+}
+
+function eksikKartHtml(x) {
+  const bitti = x.durum === "tamam", id = esc(x.id), benimSubem = !tumSube() && x.subeId === aktifKullanici.subeId;
+  const cevap = m => '<button type="button" class="btn-inline btn-gray" data-id="' + id + '" onclick="eksikCevapla(this.dataset.id,\'' + m + '\')">' + m + '</button>';
+  return '<div class="eksik-kart sube-' + esc(x.subeId) + (bitti ? " bitti" : "") + '">' +
+    '<div class="eksik-sube">🏬 ' + esc(subeAdi(x.subeId)) + ' şubesinde eksik</div>' +
+    '<b class="eksik-ad">' + esc(x.ad) + '</b>' +
+    (x.not ? '<div class="eksik-not">' + esc(x.not) + '</div>' : "") +
+    '<div class="not">' + esc(x.personel || "") + " · " + esc(kisaZaman(zamanMs(x.createdAt))) + (x.barkod ? " · " + esc(x.barkod) : "") + '</div>' +
+    (x.cevaplar || []).map(c => '<div class="eksik-cevap"><b>' + esc(c.ad) + (c.sube === "tum" ? "" : " (" + esc(subeAdi(c.sube)) + ")") + ':</b> ' + esc(c.metin) + ' <small>' + esc(kisaZaman(+c.t)) + '</small></div>').join("") +
+    '<div class="action-group">' + (bitti
+      ? '<span class="not">✅ ' + esc(x.tamamlayan || "") + " · " + esc(kisaZaman(zamanMs(x.tamamAt))) + '</span><button type="button" class="btn-inline btn-gray" data-id="' + id + '" onclick="eksikTamam(this.dataset.id,false)">↩️ Listeye geri al</button>'
+      : (benimSubem ? "" : cevap("Bizde var") + cevap("Gönderiyorum")) +
+        '<button type="button" class="btn-inline btn-gray" data-id="' + id + '" onclick="eksikCevapla(this.dataset.id)">💬 Yaz</button>' +
+        '<button type="button" class="btn-inline btn-success" data-id="' + id + '" onclick="eksikTamam(this.dataset.id,true)">✅ Tamamlandı</button>' +
+        (x.uid === aktifKullanici.id || aktifKullanici.rol === "admin" ? '<button type="button" class="btn-inline btn-gray" data-id="' + id + '" onclick="eksikSil(this.dataset.id)">Sil</button>' : "")) +
+    '</div></div>';
+}
+
+let eksikAraZamanlayici = null;
+function eksikAraYaz() {
+  eksikSecilen = null;
+  clearTimeout(eksikAraZamanlayici);
+  eksikAraZamanlayici = setTimeout(() => {
+    const q = $("eksikUrun").value.trim(), r = q.length < 2 ? [] : urunBulListe(q, 6);
+    $("eksikOneriler").innerHTML = r.map(([b, a]) =>
+      '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="eksikUrunSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(barkodGoster(b)) + '</span></button>').join("");
+  }, 150);
+}
+function eksikUrunSec(b) {   // listeden, kameradan ya da yazılan barkoddan
+  let ad = urunAdi(b) || altAd(b);
+  if (!ad) {
+    ad = kayitsizAdSor(b);
+    if (ad === null) return false;
+    if (!ad) { uyari("Ürünün adını yazın", true); return false; }
+  }
+  clearTimeout(eksikAraZamanlayici);
+  eksikSecilen = { b, ad };
+  $("eksikUrun").value = ad;
+  $("eksikOneriler").innerHTML = "";
+  $("eksikNot").focus();
+  return true;
+}
+function eksikKamera() {
+  bolumKameraDegistir("eksikReader", async b => {
+    await bolumKameraKapat();
+    eksikUrunSec(b);
+  });
+}
+
+// Yazma sunucuya ulaşmadan ekran kilitlenmesin; internet gelince Firestore kendisi gönderir.
+async function eksikYaz(is, tamam) {
+  try {
+    const s = await sureliBekle(is, 8000);
+    uyari(s === "tamam" ? tamam : "📴 İnternet yavaş. Bağlantı gelince gönderilecek.", s !== "tamam");
+    return true;
+  } catch (e) { alert("Yapılamadı: " + (eksikHata || hataMetni(e))); return false; }
+}
+
+let eksikYaziliyor = false;
+async function eksikEkle() {
+  if (!aktifKullanici || eksikYaziliyor) return;
+  const yazilan = urunAdiSade($("eksikUrun").value);
+  if (!yazilan) { uyari("Eksik ürünün adını yazın ya da barkodunu okutun", true); $("eksikUrun").focus(); return; }
+  // Kutuya barkod yazıldıysa listedeki adı bulunur; listede yoksa adı sorulur.
+  if (!eksikSecilen && (/^\d{6,14}$/.test(yazilan) || urunAdi(yazilan)) && !eksikUrunSec(barkodCoz(yazilan))) return;
+  const ad = eksikSecilen ? eksikSecilen.ad : yazilan, barkod = eksikSecilen && !eksikSecilen.b.startsWith("BZ-") ? eksikSecilen.b : "";
+  const subeId = tumSube() ? $("eksikSube").value : aktifKullanici.subeId;
+  if (eksikler.some(x => x.subeId === subeId && (barkod ? x.barkod === barkod : kucukHarf(x.ad) === kucukHarf(ad))) &&
+    !confirm(ad + " bu şubenin listesinde zaten var. Yine de yazılsın mı?")) return;
+  eksikYaziliyor = true;
+  const oldu = await eksikYaz(db.collection("eksikler").add({
+    ad, barkod, not: $("eksikNot").value.trim().slice(0, 200), subeId,
+    uid: aktifKullanici.id, personel: aktifKullanici.ad || "", durum: "acik", cevaplar: [],
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  }), "🛒 Listeye yazıldı: " + ad);
+  eksikYaziliyor = false;
+  if (!oldu) return;
+  eksikSecilen = null;
+  $("eksikUrun").value = $("eksikNot").value = "";
+  $("eksikOneriler").innerHTML = "";
+  $("eksikUrun").focus();
+}
+
+async function eksikCevapla(id, hazir) {
+  const x = eksikler.find(e => e.id === id);
+  if (!x) return;
+  const metin = String(hazir || prompt(x.ad + " için cevabınız:") || "").trim().slice(0, 200);
+  if (!metin) return;
+  if ((x.cevaplar || []).length >= 30) { alert("Bu ürüne çok fazla cevap yazıldı. Tamamlayıp yeniden yazın."); return; }
+  await eksikYaz(db.collection("eksikler").doc(id).update({
+    cevaplar: firebase.firestore.FieldValue.arrayUnion({ uid: aktifKullanici.id, ad: aktifKullanici.ad || "", sube: aktifKullanici.subeId, metin, t: Date.now() })
+  }), "💬 Cevap gönderildi");
+}
+
+async function eksikTamam(id, bitti) {
+  const FV = firebase.firestore.FieldValue;
+  const oldu = await eksikYaz(db.collection("eksikler").doc(id).update(bitti
+    ? { durum: "tamam", tamamlayan: aktifKullanici.ad || "", tamamUid: aktifKullanici.id, tamamAt: FV.serverTimestamp() }
+    : { durum: "acik", tamamlayan: FV.delete(), tamamUid: FV.delete(), tamamAt: FV.delete() }), bitti ? "✅ Tamamlandı" : "↩️ Listeye geri alındı");
+  if (oldu && eksikBitenler) eksikBitenleriYukle();
+}
+
+async function eksikSil(id) {
+  const x = eksikler.find(e => e.id === id);
+  if (!x || !confirm(x.ad + " eksik listesinden silinsin mi?")) return;
+  await eksikYaz(db.collection("eksikler").doc(id).delete(), "Silindi: " + x.ad);
+}
+
+async function eksikBitenleriYukle() {
+  try {
+    const s = await db.collection("eksikler").orderBy("tamamAt", "desc").limit(30).get();
+    eksikBitenler = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    eksikCiz();
+  } catch (e) { alert("Yüklenemedi: " + bolumHatasi(e)); }
+}
+function eksikBitenlerDegistir() {
+  if (eksikBitenler) { eksikBitenler = null; eksikCiz(); return; }
+  eksikBitenleriYukle();
+}
+
+/* ---------- AŞAĞI KAT BARKOD TAKİBİ ----------
+   Aynı ürünün her renginin barkodu ayrıdır: her barkod ürün adı + renkle kaydedilir, renkler ürünün altında toplanır.
+   Sorular: barkod doğru mu → adı → rengi → (aynı renk varsa) barkodu mu değişti → başka rengi var mı.
+   Kayıtlar cihazda saklanır; açılışta yalnız son görülenden sonra değişenler okunur (Firebase okuma kotası için). */
+const ALT_DEPO = "zumrut_altkat";
+const RENKLER = [["SIYAH", "#111827"], ["BEYAZ", "#ffffff"], ["GRI", "#9ca3af"], ["KIRMIZI", "#dc2626"], ["BORDO", "#7f1d1d"], ["PEMBE", "#f472b6"], ["MOR", "#7c3aed"], ["LACIVERT", "#1e3a8a"],
+  ["MAVI", "#2563eb"], ["TURKUAZ", "#14b8a6"], ["YESIL", "#16a34a"], ["SARI", "#facc15"], ["TURUNCU", "#f97316"], ["KAHVERENGI", "#78350f"], ["BEJ", "#e7d3b1"], ["KREM", "#fff4d6"]];
+let altHata = "";
+let altIs = null;             // süren kayıt: {b, ad, renk, eski, duzelt}
+let altDevam = "";            // "başka rengi var" denen ürün: sıradaki okutmada adı sorulmaz
+let altSuruyor = false;
+
+function altDinle() {
+  const o = Depo.oku(ALT_DEPO, null);
+  let son = (o && o.son) || 0;
+  altKat = (o && o.k) || {};
+  return db.collection("altKat").where("updatedAt", ">", firebase.firestore.Timestamp.fromDate(new Date(son))).onSnapshot(s => {
+    altHata = "";
+    s.docs.forEach(d => {
+      const x = d.data();
+      if (x.silindi) delete altKat[d.id];
+      else altKat[d.id] = { ad: x.ad, renk: x.renk || "", tamam: !!x.tamam, eskiBarkod: x.eskiBarkod || "", yeniBarkod: x.yeniBarkod || "", personel: x.personel || "", uid: x.uid || "", subeId: x.subeId || "", t: zamanMs(x.updatedAt) };
+      son = Math.max(son, zamanMs(x.updatedAt));
+    });
+    try { Depo.yaz(ALT_DEPO, { son, k: altKat }); } catch (e) { Depo.sil(ALT_DEPO); }   // hafıza doluysa her açılışta baştan okunur
+    altCiz();
+    if (aktifKalemler.length) tabloCiz();
+  }, e => { altHata = bolumHatasi(e); altCiz(); });
+}
+
+function altAc() {
+  if (altHata) canliAbonelikler.push(altDinle());
+  altDevam = "";
+  altCiz();
+}
+const renkNokta = r => '<i class="renk-nokta" style="background:' + ((RENKLER.find(x => x[0] === r) || [])[1] || "repeating-linear-gradient(45deg,#cbd5e1 0 4px,#fff 4px 8px)") + '"></i>';
+
+function altUrunler() {   // ad → barkodlar
+  const m = new Map();
+  for (const b in altKat) { const a = altKat[b].ad; m.has(a) ? m.get(a).push(b) : m.set(a, [b]); }
+  return m;
+}
+// Renkli ürünün "başka rengi yok" denmeden bırakılması: atlanan renk olabilir.
+const altEksikMi = l => l.some(b => altKat[b].renk) && !l.some(b => altKat[b].tamam);
+
+function altCiz() {
+  if (!aktifKullanici || $("altEkrani").style.display !== "block") return;
+  $("altHata").innerText = altHata;
+  $("altHata").style.display = altHata ? "block" : "none";
+  $("altDevamBilgi").style.display = altDevam ? "flex" : "none";
+  $("altDevamAd").innerText = altDevam;
+  $("btnAltExcel").style.display = aktifKullanici.rol === "admin" ? "" : "none";
+  const q = aramaSade($("altAra").value).trim(), hepsi = [...altUrunler()];
+  const uyan = hepsi.filter(([a, l]) => !q || kucukHarf(a).includes(q) || l.some(b => b.includes(q) || kucukHarf(altKat[b].renk).includes(q)))
+    .sort((x, y) => altEksikMi(y[1]) - altEksikMi(x[1]) || Math.max(...y[1].map(b => altKat[b].t || 9e15)) - Math.max(...x[1].map(b => altKat[b].t || 9e15)));
+  $("altSayac").innerText = hepsi.length + " ürün / " + Object.keys(altKat).length + " barkod";
+  $("altListe").innerHTML = uyan.slice(0, 100).map(([a, l]) =>
+    '<div class="alt-kart"><b>' + esc(a) + '</b>' +
+      (altEksikMi(l) ? '<button type="button" class="alt-eksik" data-a="' + esc(a) + '" onclick="altRenkEkle(this.dataset.a)">⚠️ Renkleri bitmedi. Devam et ➜</button>' : "") +
+      l.sort((x, y) => altKat[x].renk.localeCompare(altKat[y].renk, "tr")).map(b => {
+        const x = altKat[b];
+        return '<button type="button" class="alt-satir' + (x.yeniBarkod ? " eski" : "") + '" data-b="' + esc(b) + '" onclick="altOkundu(this.dataset.b)">' + renkNokta(x.renk) +
+          '<span>' + esc(x.renk || "Tek çeşit") + '</span><small>' + esc(barkodGoster(b)) + (x.yeniBarkod ? " → " + esc(x.yeniBarkod) : "") + '</small></button>';
+      }).join("") + '</div>').join("") + (uyan.length > 100 ? '<div class="not">İlk 100 ürün gösteriliyor. Aramayı daraltın.</div>' : "") ||
+    '<div class="not">' + (altHata ? "" : q ? "Eşleşen ürün yok." : "Henüz kayıt yok. İlk ürünü okutun.") + '</div>';
+}
+
+function altRenkEkle(ad) { altDevam = ad; altCiz(); window.scrollTo(0, 0); uyari("🎨 " + ad + "\nSıradaki rengi okutun", false, 3000); }
+function altDevamBirak() { altDevam = ""; altCiz(); }
+function altKamera() { bolumKameraDegistir("altReader", altOkundu, () => $("altModal").style.display === "flex"); }
+function altYazildi() {
+  const b = barkodCoz($("altBarkod").value);
+  if (!/^\d{4,}$/.test(b) && !altKat[b] && !urunAdi(b)) { uyari("Barkodu okutun ya da rakamlarını yazın", true); return; }
+  $("altBarkod").value = "";
+  altOkundu(b);
+}
+
+// "TENCERE 24 CM KIRMIZI" → ad: TENCERE 24 CM, renk: KIRMIZI. İlk sözcük renkse (BEYAZ PEYNIR) ürünün kendi adıdır, ayrılmaz.
+function renkAyir(ad) {
+  const k = urunAdiSade(ad).split(" "), i = k.findIndex((x, j) => j > 0 && RENKLER.some(r => r[0] === x));
+  return i < 0 ? { ad: k.join(" "), renk: "" } : { ad: k.filter((x, j) => j !== i).join(" "), renk: k[i] };
+}
+
+function altOkundu(b) {   // b "": üstünde hiç barkod olmayan ürün
+  if (altHata) { alert(altHata); return; }
+  if (b && !gecerliBarkod(b)) return;
+  const x = b && altKat[b];
+  const liste = renkAyir(b && !x ? urunAdi(b) : "");
+  altIs = { b, ad: x ? x.ad : altDevam || liste.ad, renk: x ? x.renk : liste.renk, eski: "" };
+  $("altModal").style.display = "flex";
+  if (document.activeElement) document.activeElement.blur();
+  altAdim(x ? "kayitli" : b ? "barkod" : altIs.ad ? "renk" : "ad");
+}
+function altKapat() { $("altModal").style.display = "none"; altIs = null; }
+
+function altAdim(a) {
+  const is = altIs, x = altKat[is.b], dugme = (yazi, is_, sinif) => '<button type="button" class="btn ' + (sinif || "btn-gray") + '" onclick="' + is_ + '">' + yazi + '</button>';
+  const SORU = { kayitli: "Bu barkod kayıtlı", barkod: "Barkod doğru mu?", ad: "Ürünün adı ne?", renk: "Rengi ne?", cakisma: "Bu renk zaten kayıtlı!", baska: "Başka rengi var mı?" };
+  $("altSoru").innerText = a === "cakisma" && !is.renk ? "Bu ürün zaten kayıtlı!" : SORU[a];
+  $("altUrunAd").innerText = a === "ad" ? "" : is.ad;
+  $("altBarkodYazi").innerText = is.b ? barkodGoster(is.b) : a === "baska" ? "" : "Barkodsuz";
+  $("altAdAlani").style.display = a === "ad" ? "block" : "none";
+  let h = "";
+  if (a === "kayitli") {
+    h = renkUyarisi(is.b) + '<div class="not">Kaydeden: ' + esc(x.personel || "-") + '</div>' +
+      dugme("✔️ Doğru, sıradaki", "altKapat()", "btn-success") + (x.renk ? dugme("🎨 Başka rengini ekle", "altBaskaVar()") : "") + dugme("✏️ Adını ya da rengini düzelt", "altAdim('ad')") +
+      (aktifKullanici.rol === "admin" || x.uid === aktifKullanici.id ? dugme("🗑️ Kaydı sil", "altSil()") : "");
+  } else if (a === "barkod") {
+    h = dugme("✔️ Evet, doğru", "altAdim('" + (is.ad ? "renk" : "ad") + "')", "btn-success") + dugme("🔄 Hayır, tekrar okut", "altKapat()");
+  } else if (a === "ad") {
+    $("altAd").value = is.ad;
+    altAdOnerCiz();
+    h = dugme("Devam ➜", "altAdOnayla()", "btn-success") + dugme("✖️ Vazgeç", "altKapat()");
+  } else if (a === "renk") {
+    const olan = new Set(Object.keys(altKat).filter(k => k !== is.b && altKat[k].ad === is.ad && !altKat[k].yeniBarkod).map(k => altKat[k].renk));
+    const ek = [...olan, is.renk].filter(r => r && !RENKLER.some(q => q[0] === r));
+    h = (olan.size && [...olan].some(Boolean) ? '<div class="renk-uyari">Kayıtlı renkleri: ' + esc([...olan].filter(Boolean).join(", ")) + '</div>' : "") +
+      '<div class="renk-sec">' + RENKLER.map(r => r[0]).concat([...new Set(ek)]).map(r =>
+        '<button type="button" class="' + (olan.has(r) ? "var" : "") + (r === is.renk ? " secili" : "") + '" data-r="' + esc(r) + '" onclick="altRenkSec(this.dataset.r)">' + renkNokta(r) + esc(r) + (olan.has(r) ? " ✓" : "") + '</button>').join("") + '</div>' +
+      dugme("✏️ Başka renk / desen yaz", "altRenkYaz()") + dugme("Rengi yok, tek çeşit", "altRenkSec('')") + dugme("⬅️ Ürünün adı yanlış", "altAdim('ad')");
+  } else if (a === "cakisma") {
+    h = '<div class="renk-uyari"><b>' + esc(is.ad + (is.renk ? " " + is.renk : "")) + '</b> şu barkodla kayıtlı: <b>' + esc(barkodGoster(is.eski)) + '</b><br>Elinizdeki barkod farklı. Hangisi?</div>' +
+      dugme("🔁 Barkodu değişmiş, yenisi bu", "altKaydet('degisti')", "btn-success") + dugme("İki barkod da geçerli", "altKaydet('ikisi')") + dugme("🎨 Rengi yanlış seçtim", "altAdim('renk')") + dugme("⬅️ Bu başka ürün, adını düzelt", "altAdim('ad')");
+  } else if (a === "baska") {
+    const l = Object.keys(altKat).filter(k => altKat[k].ad === is.ad && altKat[k].renk && !altKat[k].yeniBarkod);
+    h = '<div class="renk-uyari">✅ Kaydedildi. Bu ürünün kayıtlı renkleri:</div><div class="renk-sec">' + l.map(k => '<span>' + renkNokta(altKat[k].renk) + esc(altKat[k].renk) + '</span>').join("") + '</div>' +
+      '<div class="not">Rafa bir daha bakın: okutulmayan renk kaldı mı?</div>' +
+      dugme("Evet var, sıradaki rengi okut", "altBaskaVar()", "btn-primary") + dugme("Hayır, hepsi okutuldu", "altBitti()", "btn-success");
+  }
+  $("altIcerik").innerHTML = h;
+  if (a === "ad") { $("altAd").focus(); $("altAd").select(); }
+}
+
+function altAdOnerCiz() {   // aynı ürün farklı yazılmasın: önce kayıtlı adlar önerilir
+  const kel = aramaSade($("altAd").value).split(/\s+/).filter(Boolean);
+  const l = kel.length ? [...altUrunler().keys()].filter(a => kel.every(k => kucukHarf(a).includes(k))).slice(0, 5) : [];
+  $("altAdOneri").innerHTML = l.map(a => '<button type="button" class="oneri" data-a="' + esc(a) + '" onclick="$(\'altAd\').value=this.dataset.a;altAdOnayla()"><b>' + esc(a) + '</b><span>' + esc(altUrunler().get(a).map(b => altKat[b].renk).filter(Boolean).join(", ") || "Tek çeşit") + '</span></button>').join("");
+}
+function altAdOnayla() {
+  const v = urunAdiSade($("altAd").value);
+  if (v.length < 2) { uyari("Ürünün adını yazın", true); $("altAd").focus(); return; }
+  const a = renkAyir(v);
+  altIs.ad = a.ad;
+  if (a.renk) altIs.renk = a.renk;
+  altAdim("renk");
+}
+function altRenkYaz() {
+  const v = prompt("Rengi ya da deseni yazın (örnek: AÇIK MAVİ, ÇİÇEKLİ):", altIs.renk);
+  if (v !== null && v.trim()) altRenkSec(urunAdiSade(v).slice(0, 40));
+}
+function altRenkSec(r) {
+  const is = altIs;
+  is.renk = r;
+  is.eski = Object.keys(altKat).find(k => k !== is.b && altKat[k].ad === is.ad && altKat[k].renk === r && !altKat[k].yeniBarkod) || "";
+  // Barkodsuz üründe aynı ad + renk zaten aynı kayıttır; barkodluda karar personele sorulur.
+  if (is.eski && is.b && !is.eski.startsWith("BZ-")) altAdim("cakisma"); else altKaydet();
+}
+
+async function altKaydet(cakisma) {
+  const is = altIs;
+  if (!is || altSuruyor) return;
+  const b = is.b || barkodsuzAnahtar(is.ad + "|" + is.renk), once = altKat[b], degisti = cakisma === "degisti" || (is.b && is.eski.startsWith("BZ-"));
+  const ts = firebase.firestore.FieldValue.serverTimestamp(), kim = { uid: aktifKullanici.id, personel: aktifKullanici.ad || "", updatedAt: ts };
+  const kayit = Object.assign({ ad: is.ad, renk: is.renk, tamam: false, eskiBarkod: degisti ? is.eski : (once && once.eskiBarkod) || "", yeniBarkod: "", silindi: false, subeId: aktifSayimSubesi() }, kim);
+  const w = db.batch();
+  w.set(db.collection("altKat").doc(b), kayit);
+  if (degisti) w.update(db.collection("altKat").doc(is.eski), Object.assign({ yeniBarkod: b }, kim));
+  // Adı düzeltilen ürünün öteki renkleri eski adda kalıp ikiye bölünmesin.
+  const kardes = once && once.ad !== is.ad ? Object.keys(altKat).filter(k => k !== b && k !== is.eski && altKat[k].ad === once.ad).slice(0, 400) : [];
+  const hepsi = kardes.length > 0 && confirm(once.ad + " ürününün diğer " + kardes.length + " barkodunun adı da " + is.ad + " olsun mu?");
+  if (hepsi) kardes.forEach(k => w.update(db.collection("altKat").doc(k), Object.assign({ ad: is.ad }, kim)));
+  altSuruyor = true;
+  try {
+    const s = await sureliBekle(w.commit(), 8000);
+    if (s !== "tamam") uyari("📴 İnternet yavaş. Bağlantı gelince gönderilecek.", true, 3000);
+    // Canlı dinleyici birazdan aynısını getirir; soru ekranı beklemesin.
+    altKat[b] = Object.assign({ t: Date.now() }, kayit);
+    if (degisti && altKat[is.eski]) altKat[is.eski].yeniBarkod = b;
+    if (hepsi) kardes.forEach(k => { if (altKat[k]) altKat[k].ad = is.ad; });
+    bip();
+    is.b = b;
+    altCiz();
+    if (is.renk) altAdim("baska"); else { altKapat(); altDevam = ""; altCiz(); uyari("✅ Kaydedildi: " + kayit.ad + "\nSıradaki ürünü okutun", false, 2500); }
+  } catch (e) {
+    if (once) altKat[b] = once; else delete altKat[b];
+    Depo.sil(ALT_DEPO);   // reddedilen kayıt cihazda kalmasın: sonraki açılışta sunucudan okunur
+    alert("Kaydedilemedi: " + (altHata || hataMetni(e)));
+  } finally { altSuruyor = false; }
+}
+function altBaskaVar() { altDevam = altIs.ad; altKapat(); altCiz(); uyari("🎨 " + altDevam + "\nSıradaki rengi okutun", false, 3000); }
+async function altBitti() {
+  const is = altIs;
+  altKapat();
+  altDevam = "";
+  try {
+    await sureliBekle(db.collection("altKat").doc(is.b).update({ tamam: true, uid: aktifKullanici.id, personel: aktifKullanici.ad || "", updatedAt: firebase.firestore.FieldValue.serverTimestamp() }), 8000);
+    if (altKat[is.b]) altKat[is.b].tamam = true;
+    uyari("✅ " + is.ad + " tamam\nSıradaki ürünü okutun", false, 2500);
+  } catch (e) { alert("Kaydedilemedi: " + hataMetni(e)); }
+  altCiz();
+}
+async function altSil() {
+  const is = altIs;
+  if (!confirm(is.ad + (is.renk ? " " + is.renk : "") + " kaydı silinsin mi?")) return;
+  try {
+    await db.collection("altKat").doc(is.b).update({ silindi: true, uid: aktifKullanici.id, personel: aktifKullanici.ad || "", updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    delete altKat[is.b];
+    altKapat();
+    altCiz();
+    uyari("Silindi: " + is.ad);
+  } catch (e) { alert("Silinemedi: " + hataMetni(e)); }
+}
+
+function altExcel() {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const l = Object.keys(altKat).sort((a, b) => altKat[a].ad.localeCompare(altKat[b].ad, "tr") || altKat[a].renk.localeCompare(altKat[b].renk, "tr"));
+  if (!l.length) { alert("Henüz kayıt yok."); return; }
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "Ürün", "Renk", "Ürün Listesinde", "Barkod Durumu", "Eski Barkod", "Kaydeden", "Şube", "Tarih"]].concat(l.map(b => {
+    const x = altKat[b];
+    return [barkodGoster(b), altAd(b), x.ad, x.renk, urunAdi(b) ? "VAR" : "KAYITSIZ", x.yeniBarkod ? "DEGISTI, YENISI: " + x.yeniBarkod : "", x.eskiBarkod ? barkodGoster(x.eskiBarkod) : "", x.personel, subeAdi(x.subeId), x.t ? new Date(x.t).toLocaleString("tr-TR") : ""];
+  })));
+  ws["!cols"] = [18, 36, 30, 14, 16, 30, 18, 18, 12, 18].map(wch => ({ wch }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Aşağı Kat");
+  XLSX.writeFile(wb, "Zumrut_Asagi_Kat_" + tarihYmd(new Date()) + ".xlsx");
+}
+
+/* ---------- EVDEKİ SİGARA DEPOSU (yalnız yönetici) ----------
+   Miktar her yerde PAKET olarak saklanır, ekranda karton + paket yazılır. */
+const KARTON = 10;
+let sigaraDepo = [];
+let sigaraHareketler = [];
+let sigaraDinleniyor = false;
+let sigaraHata = "";
+let sigara = null;            // süren işlem: {tur: "giris"|"cikis", subeId, barkod, ad}
+let sigaraKayitta = false;
+
+function paketYaz(n) {
+  n = Math.max(0, +n || 0);
+  const k = Math.floor(n / KARTON), p = n % KARTON;
+  return !n ? "0" : [k ? sayiYaz(k) + " karton" : "", p ? p + " paket" : ""].filter(Boolean).join(" ");
+}
+const sigaraMevcut = b => (sigaraDepo.find(x => x.id === b) || {}).adet || 0;
+
+function sigaraAc() {
+  if (!sigaraDinleniyor) {
+    sigaraDinleniyor = true;
+    const hata = e => { sigaraDinleniyor = false; sigaraHata = bolumHatasi(e); sigaraCiz(); };
+    canliAbonelikler.push(
+      db.collection("sigaraDepo").onSnapshot(s => {
+        sigaraHata = "";
+        sigaraDepo = s.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => String(a.ad).localeCompare(String(b.ad), "tr"));
+        sigaraCiz();
+      }, hata),
+      db.collection("sigaraHareket").orderBy("createdAt", "desc").limit(50).onSnapshot(s => {
+        sigaraHareketler = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
+        sigaraCiz();
+      }, hata));
+  }
+  sigaraCiz();
+}
+
+function sigaraCiz() {
+  $("sigaraHata").innerText = sigaraHata;
+  $("sigaraHata").style.display = sigaraHata ? "block" : "none";
+  $("sigaraToplam").innerText = paketYaz(sigaraDepo.reduce((t, x) => t + (+x.adet || 0), 0));
+  const q = aramaSade($("sigaraAra").value).trim(), uyan = sigaraDepo.filter(x => !q || kucukHarf(x.ad).includes(q) || x.id.includes(q));
+  const dolu = uyan.filter(x => x.adet > 0), biten = uyan.filter(x => !(x.adet > 0));
+  const satir = x => '<div class="sigara-satir"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.id)) + '</span></div><strong>' + esc(x.adet > 0 ? paketYaz(x.adet) : "bitti") + '</strong>' +
+    '<button type="button" class="qty-btn" data-b="' + esc(x.id) + '" onclick="sigaraBaslat(\'cikis\',this.dataset.b)" aria-label="Çıkar"' + (x.adet > 0 ? "" : " disabled") + '>−</button>' +
+    '<button type="button" class="qty-btn" data-b="' + esc(x.id) + '" onclick="sigaraBaslat(\'giris\',this.dataset.b)" aria-label="Ekle">+</button></div>';
+  $("sigaraListe").innerHTML = (dolu.map(satir).join("") || '<div class="not">' + (sigaraHata ? "" : q ? "Eşleşen ürün yok." : "Depoda ürün yok. Stok Ekle ile başlayın.") + '</div>') +
+    (biten.length ? '<details class="sigara-biten"><summary>Bitenler (' + biten.length + ')</summary>' + biten.map(satir).join("") + '</details>' : "");
+  $("sigaraHareketListe").innerHTML = sigaraHareketler.map(h =>
+    '<div class="sigara-hareket' + (h.iptal ? " iptal" : "") + '"><div><b>' + (h.tur === "giris" ? "📥 Eklendi" : "📤 " + esc(subeAdi(h.subeId))) + " · " + esc(paketYaz(h.adet)) + '</b><span>' + esc(h.ad) + '</span>' +
+      '<small>' + esc(kisaZaman(zamanMs(h.createdAt))) + " · " + esc(h.personel || "") + (h.iptal ? " · geri alındı" : "") + '</small></div>' +
+      (h.iptal ? "" : '<button type="button" class="btn-inline btn-gray" onclick="sigaraGeriAl(\'' + esc(h.id) + '\')">Geri al</button>') + '</div>').join("") || '<div class="not">Henüz hareket yok.</div>';
+}
+
+// Çıkışta ilk soru her zaman şubedir. barkod verilirse ürün sorulmaz.
+function sigaraBaslat(tur, barkod) {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  if (sigaraHata) { alert(sigaraHata); return; }
+  sigara = { tur, subeId: "", barkod: barkod || "", ad: "" };
+  $("sigaraUrun").value = "";
+  $("sigaraModal").style.display = "flex";
+  if (tur === "cikis") {
+    $("sigaraSoru").innerText = "Hangi şubeye?";
+    $("sigaraAdimSube").innerHTML = SUBE_IDLERI.map(id => '<button type="button" class="btn btn-primary" onclick="sigaraSubeSec(\'' + id + '\')">' + esc(subeler[id]) + '</button>').join("");
+    $("sigaraAdimSube").style.display = "block";
+    $("sigaraAdimUrun").style.display = "none";
+  } else sigaraUrunAdimi();
+}
+function sigaraSubeSec(id) { sigara.subeId = id; sigaraUrunAdimi(); }
+function sigaraUrunAdimi() {
+  $("sigaraAdimSube").style.display = "none";
+  $("sigaraAdimUrun").style.display = "block";
+  $("sigaraSoru").innerText = sigara.tur === "giris" ? "➕ Depoya ekleniyor" : "➖ " + subeAdi(sigara.subeId) + " şubesine çıkıyor";
+  sigaraOneriCiz();
+  if (sigara.barkod) sigaraUrunSec(sigara.barkod);
+}
+function sigaraModalKapat() {
+  bolumKameraKapat();
+  sigara = null;
+  $("sigaraModal").style.display = $("sigaraAdetModal").style.display = "none";
+}
+function sigaraKamera() {
+  bolumKameraDegistir("sigaraReader", sigaraUrunSec, () => $("sigaraAdetModal").style.display === "flex");
+}
+
+// Çıkışta yalnız depoda olan ürünler, eklemede önce depodakiler sonra ürün listesi önerilir.
+function sigaraOneriCiz() {
+  const q = aramaSade($("sigaraUrun").value).trim();
+  const depo = sigaraDepo.filter(x => (sigara.tur === "giris" || x.adet > 0) && q.split(/\s+/).every(k => kucukHarf(x.ad).includes(k) || x.id.includes(k)));
+  const liste = depo.slice(0, 30).map(x => [x.id, x.ad, paketYaz(x.adet)]);
+  if (sigara.tur === "giris" && q.length >= 2) urunBulListe(q, 12).forEach(([b, a]) => { if (!liste.some(x => x[0] === b)) liste.push([b, a, barkodGoster(b)]); });
+  $("sigaraOneriler").innerHTML = liste.map(([b, a, alt]) =>
+    '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="sigaraUrunSec(this.dataset.b)"><b>' + esc(a) + '</b><span>' + esc(alt) + '</span></button>').join("") ||
+    (q ? '<div class="oneri-bos">' + (sigara.tur === "giris" ? "Eşleşen yok. Barkodunu yazıp Devam'a basın." : "Depoda böyle bir ürün yok") + '</div>' : "");
+}
+function sigaraUrunYazildi() {   // Enter / Devam: barkod yazıldıysa seçilir, tek öneri varsa o seçilir
+  const v = barkodTemizle($("sigaraUrun").value), oneri = $("sigaraOneriler").querySelectorAll(".oneri");
+  if (/^\d{6,14}$/.test(v)) sigaraUrunSec(barkodCoz(v));
+  else if (oneri.length === 1) sigaraUrunSec(oneri[0].dataset.b);
+  else uyari("Ürünü listeden seçin ya da barkodunu okutun", true);
+}
+
+function sigaraUrunSec(b) {
+  if (!sigara || !gecerliBarkod(b)) return;
+  const depoda = sigaraDepo.find(x => x.id === b);
+  if (sigara.tur === "cikis" && !(depoda && depoda.adet > 0)) { bip(true); uyari("Bu ürün depoda yok:\n" + (urunAdi(b) || b), true, 3000); return; }
+  sigara.barkod = b;
+  sigara.ad = (depoda && depoda.ad) || urunAdi(b) || altAd(b);
+  const adVar = !!sigara.ad;
+  $("sigaraAdetSoru").innerText = sigara.tur === "giris" ? "Kaç tane eklenecek?" : subeAdi(sigara.subeId) + " şubesine kaç tane?";
+  $("sigaraAdetUrun").innerText = sigara.ad || "Bu ürün listede yok, adını yazın";
+  $("sigaraAdetBarkod").innerText = barkodGoster(b);
+  $("sigaraAdetMevcut").innerText = "Depoda: " + paketYaz(sigaraMevcut(b));
+  $("sigaraAd").style.display = adVar ? "none" : "block";
+  $("sigaraAd").value = "";
+  $("sigaraAdet").value = 1;
+  $("sigaraAdetModal").style.display = "flex";
+  const g = $(adVar ? "sigaraAdet" : "sigaraAd");
+  g.focus();
+  g.select();
+}
+function sigaraAdetIptal() { $("sigaraAdetModal").style.display = "none"; if (sigara) sigara.barkod = ""; }
+
+async function sigaraKaydet() {
+  if (!sigara || sigaraKayitta) return;
+  const v = $("sigaraAdet").value.trim(), ad = sigara.ad || urunAdiSade($("sigaraAd").value);
+  const uyar = (m, g) => { $("sigaraAdetMevcut").innerText = "⚠️ " + m; $(g).focus(); };
+  if (ad.length < 2) { uyar("Ürünün adını yazın.", "sigaraAd"); return; }
+  if (!/^[1-9]\d{0,4}$/.test(v)) { uyar("Kaç tane olduğunu yazın (1, 2, 3...).", "sigaraAdet"); return; }
+  const paket = +v * ($("sigaraKarton").checked ? KARTON : 1), is = Object.assign({}, sigara), eksi = is.tur === "cikis";
+  sigaraKayitta = $("btnSigaraKaydet").disabled = true;
+  try {
+    const kalan = await sigaraIsle({ tur: is.tur, barkod: is.barkod, ad, adet: paket, subeId: is.subeId });
+    bip();
+    uyari((eksi ? "📤 " + subeAdi(is.subeId) + ": " : "📥 Eklendi: ") + paketYaz(paket) + "\n" + ad + "\nDepoda kalan: " + paketYaz(kalan), false, 3500);
+    sigaraAdetIptal();
+    if (sigara) { $("sigaraUrun").value = ""; sigaraOneriCiz(); }
+  } catch (e) {
+    uyar(e.yetersiz === undefined ? sigaraHataMetni(e) : "Depoda yalnız " + paketYaz(e.yetersiz) + " var.", "sigaraAdet");
+  } finally { sigaraKayitta = $("btnSigaraKaydet").disabled = false; }
+}
+function sigaraHataMetni(e) {
+  return (typeof navigator !== "undefined" && navigator.onLine === false) || (e && e.code === "unavailable") ? "İnternet yok. Stok değişmedi, bağlantı gelince yeniden deneyin." : sigaraHata || hataMetni(e);
+}
+
+// Stok ve hareket tek işlemde yazılır: iki telefon aynı anda çıkış yapsa da sayı şaşmaz, eksiye düşmez.
+function sigaraIsle(h) {
+  const depoRef = db.collection("sigaraDepo").doc(h.barkod), hRef = db.collection("sigaraHareket").doc(), ts = firebase.firestore.FieldValue.serverTimestamp();
+  return db.runTransaction(async t => {
+    const s = await t.get(depoRef), var_ = (s.exists && +s.data().adet) || 0, yeni = var_ + (h.tur === "giris" ? h.adet : -h.adet);
+    if (yeni < 0) throw Object.assign(new Error("yetersiz"), { yetersiz: var_ });
+    t.set(depoRef, { ad: h.ad, adet: yeni, updatedAt: ts });
+    const kayit = { tur: h.tur, barkod: h.barkod, ad: h.ad, adet: h.adet, uid: aktifKullanici.id, personel: aktifKullanici.ad || "", createdAt: ts };
+    if (h.tur === "cikis") kayit.subeId = h.subeId;
+    t.set(hRef, kayit);
+    return yeni;
+  });
+}
+
+async function sigaraGeriAl(id) {
+  const h = sigaraHareketler.find(x => x.id === id);
+  if (!h || sigaraKayitta || !confirm((h.tur === "giris" ? "Eklenen " : subeAdi(h.subeId) + " şubesine çıkan ") + paketYaz(h.adet) + " " + h.ad + " geri alınsın mı?")) return;
+  const hRef = db.collection("sigaraHareket").doc(id), depoRef = db.collection("sigaraDepo").doc(h.barkod), ts = firebase.firestore.FieldValue.serverTimestamp();
+  sigaraKayitta = true;
+  try {
+    const kalan = await db.runTransaction(async t => {
+      const x = await t.get(hRef), s = await t.get(depoRef);
+      if (!x.exists || x.data().iptal) throw new Error("Bu hareket zaten geri alınmış.");
+      const var_ = (s.exists && +s.data().adet) || 0, yeni = var_ + (h.tur === "giris" ? -h.adet : h.adet);
+      if (yeni < 0) throw new Error("Eklenen maldan çıkış yapılmış; depoda yalnız " + paketYaz(var_) + " var. Önce çıkışı geri alın.");
+      t.set(depoRef, { ad: h.ad, adet: yeni, updatedAt: ts });
+      t.update(hRef, { iptal: true, iptalEden: aktifKullanici.ad || "", iptalAt: ts });
+      return yeni;
+    });
+    uyari("↩️ Geri alındı. Depoda: " + paketYaz(kalan), false, 3000);
+  } catch (e) { alert("Geri alınamadı: " + sigaraHataMetni(e)); }
+  finally { sigaraKayitta = false; }
+}
+
+/* ---------- AÇILIŞ / KAPANIŞ ---------- */
+function bolumleriSifirla() {
+  bolumKameraKapat();
+  eksikler = []; eksikBitenler = null; eksikSecilen = null; eksikHata = "";
+  altKat = {}; altHata = ""; altDevam = ""; altIs = null;
+  sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null;
+  $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = "none";
+}
+function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı yenilenince
+  bolumleriSifirla();
+  canliAbonelikler.push(eksikDinle(), altDinle());
+}

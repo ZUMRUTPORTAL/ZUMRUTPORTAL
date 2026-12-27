@@ -73,6 +73,7 @@ let kayitsizlar = [];
 let kayitsizQr = null;
 let kayitsizFotoData = "";
 let bekleyenBarkod = "";
+let bekleyenAd = null;        // okutulan kayıtsız ürünün yazılan adı (null: henüz sorulmadı)
 
 /* SÜRÜM, ŞUBE VE YETKİ ALTYAPISI */
 // Sürüm numarası, bu dosyayı yükleyen <script src="firebase-cloud.js?v=..."> etiketinden okunur; tek kaynak index.html'dir.
@@ -186,6 +187,7 @@ function hataMetni(e) {
     "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
     "auth/network-request-failed": "İnternet bağlantısını kontrol edin.",
     "permission-denied": "Firestore güvenlik kuralları veya kullanıcı yetkileri eksik.",
+    "unavailable": "İnternet bağlantısı yok ya da sunucuya ulaşılamıyor.",
     "resource-exhausted": "Firebase günlük ücretsiz kotası doldu. Kota her gün gece yarısı (Pasifik saati, Türkiye'de yaklaşık 11:00) sıfırlanır; sonra tekrar deneyin."
   };
   return m[e && e.code] || (e && e.message) || "İşlem tamamlanamadı.";
@@ -318,6 +320,7 @@ auth.onAuthStateChanged(user => {
     subeFiltre = "";
     aktifKalemler = [];
     kayitsizlar = [];
+    if (typeof bolumleriSifirla === "function") bolumleriSifirla();
     duzenlemeDurumTemizle();
     kayitKilidi(false);
     $("anaUygulama").style.display = "none";
@@ -361,6 +364,7 @@ function firebaseKaydet() {
   canliAbonelikler.push(p, i, g);
   bekleyenCiz();
   bekleyenleriGonder();
+  if (typeof bolumleriBaslat === "function") bolumleriBaslat();   // bolumler.js: eksik listesi, sigara deposu
 
   if (aktifKullanici.rol === "admin") {
     const u = db.collection("profiles").onSnapshot(s => {
@@ -384,6 +388,7 @@ function firebaseKaydet() {
       kayitsizlar = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
       if (!tumSube()) kayitsizlar.sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
       kayitsizlariCiz();
+      faturaDetayGoster();   // faturadaki kayıtsız satırlarda ad ve fotoğraf görünsün
       portalOzetCiz();
     }, e => { $("bulutDurum").innerText = "Bildirim eşitleme hatası: " + hataMetni(e); });
 
@@ -542,6 +547,7 @@ function kayitsizlariCiz() {
 }
 
 function kayitsizModalAc() {
+  if (typeof bolumKameraKapat === "function") bolumKameraKapat();
   kayitsizFotoData = "";
   // Az önce okunan ya da kutuda yazan ürün listede yoksa barkodu hazır gelir.
   const yazili = barkodTemizle($("barkodGiris").value), son = sonOkunanDurum && !sonOkunanDurum.bulundu ? sonOkunanDurum.ham : "";
@@ -1227,7 +1233,7 @@ async function urunDuzenle(eskiB) {
 function urunListesiCiz() {
   const tb = $("urunTablosu");
   if (!tb) return;
-  const q = ($("urunAra").value || "").trim().toLocaleLowerCase("tr-TR");
+  const q = aramaSade($("urunAra").value).trim();
   const hepsi = Object.entries(urunler).filter(([b, a]) => !q || b.includes(q) || kucukHarf(a).includes(q));
   const goster = hepsi.slice(0, 50);
   tb.innerHTML = goster.map(([b, a]) => '<tr><td>' + esc(barkodGoster(b)) + '</td><td>' + esc(a) + '</td><td><div class="action-group" style="margin-top:0;"><button class="btn-del" style="background:#1d6fd6" data-b="' + esc(b) + '" onclick="urunDuzenle(this.dataset.b)">✏️ Düzenle</button><button class="btn-del" data-b="' + esc(b) + '" onclick="urunSil(this.dataset.b)">Sil</button></div></td></tr>').join("");
@@ -1644,13 +1650,13 @@ function bip(err) {
   } catch (e) {}
 }
 
-function uyari(m, h) {
+function uyari(m, h, ms) {
   const e = $("okunduUyari");
   e.innerText = m;
   e.className = h ? "hata" : "";
   e.style.display = "block";
   clearTimeout(uyari.t);
-  uyari.t = setTimeout(() => { e.style.display = "none"; }, 1600);
+  uyari.t = setTimeout(() => { e.style.display = "none"; }, ms || 1600);
 }
 
 /* BARKOD ÇÖZME, EAN SAĞLAMA VE HIZLI ÜRÜN ARAMA */
@@ -1732,6 +1738,39 @@ function urunAdi(b) {
 }
 
 // EAN-8 / UPC-A / EAN-13 sağlama hanesi; bozuk kamera okumalarını eler. Diğer biçimlerde hep true.
+/* KAYITSIZ KALEM: listede olmayan barkod; adını personel yazar (k.urun), faturada "KAYITSIZ" işaretiyle görünür.
+   Ürün sonradan listeye girerse işaret kendiliğinden kalkar ve listedeki ad gösterilir. */
+function kalemAdi(k) { return (k.kayitsiz ? urunAdi(k.barkod) || k.urun : k.urun || urunAdi(k.barkod)) || altAd(k.barkod) || (kayitsizBildirimi(k.barkod) || {}).not || ""; }
+function kalemKayitsiz(k) { return !(k.urun || urunAdi(k.barkod)) || (!!k.kayitsiz && !urunAdi(k.barkod)); }
+// Aynı barkod için fotoğraflı "Ürün Bildir" kaydı (yalnız yöneticide yüklüdür): adı ve fotoğrafı faturada da gösterilir.
+function kayitsizBildirimi(b) { return kayitsizlar.find(x => x.barkod === b && x.not) || kayitsizlar.find(x => x.barkod === b); }
+function okutulanKg(b, ad, kalem) { return kgMi(b, urunAdi(b) || ad || (kalem && kalem.urun)); }
+// Elle yazılan ürün adı: büyük harf, Türkçe karaktersiz (ürün listesindeki ve Excel'deki yazımla aynı).
+function urunAdiSade(v) {
+  const t = String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, 120);
+  return typeof buyukAd === "function" ? buyukAd(t) : t;
+}
+/* RENKLİ / AŞAĞI KAT ÜRÜNLERİ (bolumler.js doldurur): barkod → {ad, renk, yeniBarkod...}. Aynı ürünün her renginin barkodu ayrıdır. */
+let altKat = {};
+function altAd(b) { const x = altKat[b]; return x ? x.ad + (x.renk ? " " + x.renk : "") : ""; }
+function renkDigerleri(b) {   // aynı ürünün öteki renkleri (barkodu değişmiş eskiler sayılmaz)
+  const x = altKat[b];
+  return x ? Object.keys(altKat).filter(k => k !== b && altKat[k].ad === x.ad && altKat[k].renk && !altKat[k].yeniBarkod) : [];
+}
+function renkEtiketi(b) { const x = altKat[b]; return x && x.renk ? '<span class="renk-etiket">🎨 ' + esc(x.renk) + '</span>' : ""; }
+function renkUyarisi(b) {
+  const x = altKat[b];
+  if (!x) return "";
+  const diger = [...new Set(renkDigerleri(b).map(k => altKat[k].renk))].filter(r => r !== x.renk);
+  return (x.yeniBarkod ? '<div class="renk-uyari">⚠️ Bu ürünün barkodu değişti. Yeni barkodu: <b>' + esc(x.yeniBarkod) + '</b></div>' : "") +
+    (x.renk ? '<div class="renk-buyuk">🎨 ' + esc(x.renk) + '</div>' : "") +
+    (x.renk && diger.length ? '<div class="renk-uyari">Diğer renklerinin barkodu ayrı: ' + esc(diger.join(", ")) + '. Elinizdeki ' + esc(x.renk) + ' mı?</div>' : "");
+}
+const KAYITSIZ_ISARET = '<span class="kayitsiz-isaret">⚠️ KAYITSIZ</span>';
+function kayitsizAdSor(b, eski) {   // null: vazgeçildi, "": adı bilinmiyor
+  const v = prompt(b + " ürün listesinde yok.\nÜrünün adını yazın (bilmiyorsanız boş bırakın):", eski || "");
+  return v === null ? null : urunAdiSade(v);
+}
 function barkodSagMi(b) {
   if (!/^\d+$/.test(b) || ![8, 12, 13].includes(b.length)) return true;
   let t = 0;
@@ -1739,16 +1778,19 @@ function barkodSagMi(b) {
   return (10 - (t % 10)) % 10 === Number(b[b.length - 1]);
 }
 
+// Aramada büyük/küçük harf ve Türkçe karakter farkı sayılmaz: "rize", "RİZE" ve "RIZE" aynı ürünü bulur.
+const ARAMA_HARF = { "ı": "i", "ğ": "g", "ü": "u", "ş": "s", "ö": "o", "ç": "c", "â": "a", "î": "i", "û": "u", "\u0307": "" };
+function aramaSade(s) { return String(s == null ? "" : s).toLocaleLowerCase("tr-TR").replace(/[ığüşöçâîû\u0307]/g, h => ARAMA_HARF[h]); }
 const kucukAdOnbellek = new Map();
 function kucukHarf(s) {
   let k = kucukAdOnbellek.get(s);
-  if (k === undefined) { k = String(s).toLocaleLowerCase("tr-TR"); kucukAdOnbellek.set(s, k); }
+  if (k === undefined) { k = aramaSade(s); kucukAdOnbellek.set(s, k); }
   return k;
 }
 
 // Boşlukla ayrılan her kelime ürün adında ya da barkodda geçmeli.
 function urunBulListe(q, limit) {
-  const kel = q.toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
+  const kel = aramaSade(q).split(/\s+/).filter(Boolean);
   const out = [];
   if (!kel.length) return out;
   for (const b in urunler) {
@@ -1922,7 +1964,7 @@ function kameraAc() {
       if (ok) {
         bip();
         if (navigator.vibrate) navigator.vibrate(100);
-        uyari("⚡ +1 EKLENDİ: " + text + (ad ? "\n" + ad : "\n(Listede bulunamadı)"));
+        uyari("⚡ +1 EKLENDİ: " + text + (ad ? "\n" + ad : "\n(Listede bulunamadı)") + (altKat[text] && altKat[text].renk ? "\n🎨 " + altKat[text].renk : ""));
       }
       setTimeout(() => { kilit = false; }, 250);
       return;
@@ -1945,11 +1987,13 @@ function kameraAc() {
 }
 
 /* Okutulan ürün için sorular tek pencerede sırayla gelir; ekranı kaydırmak gerekmez.
-   1: barkod doğru mu, 2: fatura sıra no (ürün listede varsa sırası bellidir, sorulmaz), 3: miktar. Sonra listeye eklenir. */
+   1: barkod doğru mu, (listede yoksa) ürünün adı, 2: fatura sıra no (ürün listede varsa sırası bellidir, sorulmaz), 3: miktar. Sonra listeye eklenir. */
 function adetSor(b) {
   bekleyenBarkod = b;
+  bekleyenAd = altAd(b) || null;   // aşağı katta kaydedildiyse adı bellidir, sorulmaz
   $("modalBarkod").innerText = b;
-  $("modalUrun").innerText = urunAdi(b) || "Kayıtsız barkod";
+  $("modalRenk").innerHTML = renkUyarisi(b);
+  $("modalUrun").innerText = urunAdi(b) || (altKat[b] ? altKat[b].ad + " (kayıtsız)" : "Kayıtsız barkod");
   $("modalUrun").className = "modal-urun" + (urunAdi(b) ? "" : " yok");
   $("okunduUyari").style.display = "none";   // önceki ürünün bildirimi soruyu kapatmasın
   $("adetModal").style.display = "flex";
@@ -1959,12 +2003,22 @@ function adetSor(b) {
 }
 
 function adimGit(n) {
-  const b = bekleyenBarkod, kg = kgMi(b), m = aktifKalemler.find(x => x.barkod === b);
-  if (n === 2 && m) n = 3;
+  const b = bekleyenBarkod, m = aktifKalemler.find(x => x.barkod === b), kg = okutulanKg(b, bekleyenAd, m);
+  // Liste hiç yüklenmediyse her barkod "kayıtsız" görünür: ad sorulmaz.
+  const adSor = n === 2 && bekleyenAd === null && !urunAdi(b) && !(m && m.urun) && Object.keys(urunler).length > 0;
+  if (n === 2 && m && !adSor) n = 3;
+  $("adimAd").style.display = adSor ? "block" : "none";
   [1, 2, 3].forEach(i => {
-    $("adim" + i).style.display = i === n ? "block" : "none";
-    $("adimCubuk" + i).className = i <= n ? "dolu" : "";
+    $("adim" + i).style.display = i === n && !adSor ? "block" : "none";
+    $("adimCubuk" + i).className = i <= n - (adSor ? 1 : 0) ? "dolu" : "";
   });
+  if (adSor) {
+    $("modalSoru").innerText = "Ürünün adı ne?";
+    $("modalMevcut").innerText = "Bu ürün listede yok. Faturaya yazdığınız adla, KAYITSIZ olarak eklenir.";
+    $("modalAd").value = "";
+    $("modalAd").focus();
+    return;
+  }
   $("modalSoru").innerText = n === 1 ? "Barkod doğru mu?" : n === 2 ? "Fatura sıra no kaç?" : kg ? "Kaç KG? (örnek: 1,5)" : "Kaç adet?";
   $("modalMevcut").innerText = m && n !== 2 ? "Listede #" + m.sira + " sırada " + miktarYaz(m) + (kg ? "" : " adet") + " var, üzerine eklenir." : "";
   if (n === 1) return;
@@ -1975,13 +2029,21 @@ function adimGit(n) {
   g.select();
 }
 
+function adimAdOnayla(bilinmiyor) {
+  const v = bilinmiyor ? "" : urunAdiSade($("modalAd").value);
+  if (!bilinmiyor && v.length < 2) { $("modalMevcut").innerText = "⚠️ Ürünün üstünde yazan adı yazın."; $("modalAd").focus(); return; }
+  bekleyenAd = v;
+  $("modalUrun").innerText = v ? v + " (kayıtsız)" : "Kayıtsız barkod";
+  adimGit(2);
+}
+
 function adimSiraOnayla() {
   const g = $("modalSira"), v = g.value.trim();
   if (!/^[1-9]\d{0,5}$/.test(v)) { $("modalMevcut").innerText = "⚠️ Faturadaki sıra numarasını yazın (1, 2, 3...)."; g.focus(); return; }
   const x = aktifKalemler.find(k => String(k.sira) === v);
   if (x && g.dataset.uyarilan !== v) {   // ikinci basışta kabul edilir
     g.dataset.uyarilan = v;
-    $("modalMevcut").innerText = "⚠️ #" + v + " sırada zaten " + (urunAdi(x.barkod) || x.barkod) + " var. Doğruysa yine Devam'a basın.";
+    $("modalMevcut").innerText = "⚠️ #" + v + " sırada zaten " + (kalemAdi(x) || x.barkod) + " var. Doğruysa yine Devam'a basın.";
     g.focus();
     g.select();
     return;
@@ -1993,23 +2055,24 @@ function adimSiraOnayla() {
 function adetModalKapat() {
   $("adetModal").style.display = "none";
   bekleyenBarkod = "";
+  bekleyenAd = null;
   if (document.activeElement) document.activeElement.blur();   // klavye kapansın, kamera görünsün
   sonOkunanZaman = Date.now();
   kilit = false;
 }
 
 function adetOnayla() {
-  const b = bekleyenBarkod, a = miktarCoz($("modalAdet").value, kgMi(b));
+  const b = bekleyenBarkod, ad = bekleyenAd || "", kg = okutulanKg(b, ad, aktifKalemler.find(x => x.barkod === b)), a = miktarCoz($("modalAdet").value, kg);
   if (!b) return;
-  if (a === null) { $("modalMevcut").innerText = "⚠️ " + miktarUyari(kgMi(b)); $("modalAdet").focus(); return; }
+  if (a === null) { $("modalMevcut").innerText = "⚠️ " + miktarUyari(kg); $("modalAdet").focus(); return; }
   $("barkodGiris").value = b;
   $("adet").value = a;
-  const ok = kalemEkle(true);
+  const ok = kalemEkle(true, ad);
   const s = (aktifKalemler.find(x => x.barkod === b) || {}).sira;
   adetModalKapat();
   if (ok) {
     bip();
-    uyari("✅ #" + s + " EKLENDİ: " + (urunAdi(b) || b) + " × " + sayiYaz(a) + (kgMi(b) ? " KG" : "") + "\nSıradaki barkodu okutun");
+    uyari("✅ #" + s + " EKLENDİ: " + (urunAdi(b) || ad || b) + " × " + sayiYaz(a) + (kg ? " KG" : "") + "\nSıradaki barkodu okutun");
   }
 }
 
@@ -2053,7 +2116,8 @@ async function fenerDegistir() {
 }
 
 /* KALEM EKLEME VE YERİNDE ADET DÜZENLEME */
-function kalemEkle(auto) {
+// ad: listede olmayan barkod için personelin yazdığı ürün adı. Elle eklemede burada sorulur.
+function kalemEkle(auto, ad) {
   if (kayitSuruyor) { uyari("⏳ Fatura kaydediliyor, biraz bekleyin", true); return false; }
   if (!$("faturaBaslik").value.trim()) {
     uyari("⚠️ Önce Fatura / İrsaliye adını yazın!", true);
@@ -2062,19 +2126,25 @@ function kalemEkle(auto) {
   }
   const b = barkodCoz($("barkodGiris").value);
   if (!b) { alert("Lütfen barkod okutun veya yazın!"); return false; }
-  const kg = kgMi(b), a = miktarCoz($("adet").value || (kg ? "" : 1), kg);
+  const m = aktifKalemler.find(x => x.barkod === b), kayitsiz = !urunAdi(b) && Object.keys(urunler).length > 0;
+  if (!auto && kayitsiz && !(m && m.urun)) {
+    ad = altAd(b) || kayitsizAdSor(b);
+    if (ad === null) return false;
+  }
+  const kg = okutulanKg(b, ad, m), a = miktarCoz($("adet").value || (kg ? "" : 1), kg);
   if (a === null) { alert(miktarUyari(kg)); $("adet").focus(); return false; }
   sonOkunanDurum = { ham: barkodTemizle($("barkodGiris").value), bulundu: urunAdi(b) !== "" };
   urunDurumuGuncelle();
 
-  const m = aktifKalemler.find(x => x.barkod === b);
   if (m) {
     m.adet = Math.round((m.adet + a) * 1000) / 1000;
     m.birim = kg ? "KG" : "Adet";
+    if (kayitsiz && ad) { m.urun = ad; m.kayitsiz = true; }
     m.saat = new Date().toLocaleTimeString("tr-TR");
   } else {
     const s = parseInt($("siraNo").value, 10) || (aktifKalemler.length + 1);
-    aktifKalemler.push({ sira: s, barkod: b, adet: a, birim: kg ? "KG" : "Adet", saat: new Date().toLocaleTimeString("tr-TR") });
+    aktifKalemler.push(Object.assign({ sira: s, barkod: b, adet: a, birim: kg ? "KG" : "Adet", saat: new Date().toLocaleTimeString("tr-TR") },
+      kayitsiz ? { urun: ad || "", kayitsiz: true } : null));
     $("siraNo").value = s + 1;
   }
   $("barkodGiris").value = "";
@@ -2105,7 +2175,7 @@ function kalemAdetDegistir(i, delta) {
 function kalemAdetSor(i) {
   const k = aktifKalemler[i];
   if (!k) return;
-  const kg = kalemKg(k), v = prompt((urunAdi(k.barkod) || k.barkod) + (kg ? " için yeni KG:" : " için yeni adet:"), String(k.adet).replace(".", ","));
+  const kg = kalemKg(k), v = prompt((kalemAdi(k) || k.barkod) + (kg ? " için yeni KG:" : " için yeni adet:"), String(k.adet).replace(".", ","));
   if (v === null) return;
   const n = miktarCoz(v, kg);
   if (n === null) { alert(miktarUyari(kg)); return; }
@@ -2126,9 +2196,10 @@ function kalemBarkodDuzenle(i) {
   if (!yeni || !gecerliBarkod(yeni)) { alert("Geçerli bir barkod girin (boşluk veya / içeremez, en fazla 64 karakter)."); return; }
   if (yeni === k.barkod) return;
   const ad = urunler[yeni];
-  if (ad === undefined && !confirm(yeni + " ürün listesinde kayıtlı değil. Yine de bu barkod kullanılsın mı?")) return;
+  const yazilan = ad === undefined ? altAd(yeni) || kayitsizAdSor(yeni, k.kayitsiz ? k.urun : "") : "";
+  if (yazilan === null) return;
   // Yeni ürünün birimi farklıysa eski miktar anlamsızdır (3 adet, 3 KG değildir): yeniden sorulur.
-  const kg = kgMi(yeni);
+  const kg = kgMi(yeni, yazilan);
   let adet = +k.adet || 0;
   if (kg !== kalemKg(k)) {
     const v = prompt((ad || yeni) + (kg ? " KG ile sayılır. Kaç KG?" : " adet ile sayılır. Kaç adet?"), "");
@@ -2146,6 +2217,8 @@ function kalemBarkodDuzenle(i) {
   } else {
     k.barkod = yeni;
     delete k.urun;   // eski ürünün adı yeni barkodda kalmasın
+    delete k.kayitsiz;
+    if (ad === undefined) { k.urun = yazilan; k.kayitsiz = true; }
     k.adet = adet;
     k.birim = kg ? "KG" : "Adet";
     k.saat = new Date().toLocaleTimeString("tr-TR");
@@ -2153,12 +2226,23 @@ function kalemBarkodDuzenle(i) {
   tabloCiz();
   taslakKaydet();
   portalOzetCiz();
-  uyari("✏️ Barkod düzeltildi: " + yeni + (ad ? "\n" + ad : ""));
+  uyari("✏️ Barkod düzeltildi: " + yeni + (ad || yazilan ? "\n" + (ad || yazilan) : ""));
+}
+
+function kalemAdDuzenle(i) {
+  const k = aktifKalemler[i];
+  if (!k || urunAdi(k.barkod)) return;
+  const v = kayitsizAdSor(barkodGoster(k.barkod), k.urun);
+  if (v === null) return;
+  k.urun = v;
+  k.kayitsiz = true;
+  tabloCiz();
+  taslakKaydet();
 }
 
 function kalemSil(i) {
   const k = aktifKalemler[i];
-  if (!k || !confirm((urunAdi(k.barkod) || k.barkod) + " satırı silinsin mi?")) return;
+  if (!k || !confirm((kalemAdi(k) || k.barkod) + " satırı silinsin mi?")) return;
   aktifKalemler.splice(i, 1);
   tabloCiz();
   taslakKaydet();
@@ -2167,9 +2251,10 @@ function kalemSil(i) {
 
 function tabloCiz() {
   $("kalemTablosu").innerHTML = aktifKalemler.map((k, i) => ({ k, i })).reverse().map(x =>
-    '<tr>' +
+    '<tr' + (kalemKayitsiz(x.k) && Object.keys(urunler).length ? ' class="kayitsiz-tr"' : "") + '>' +
       '<td><span class="badge">#' + esc(x.k.sira) + '</span></td>' +
-      '<td>' + (urunAdi(x.k.barkod) ? '<span class="kalem-ad">' + esc(urunAdi(x.k.barkod)) : '<span class="kalem-ad yok">Kayıtsız barkod') + '</span>' +
+      '<td>' + (urunAdi(x.k.barkod) || !kalemKayitsiz(x.k) ? '<span class="kalem-ad">' + esc(urunAdi(x.k.barkod) || kalemAdi(x.k)) + '</span>' + renkEtiketi(x.k.barkod)
+        : KAYITSIZ_ISARET + '<button type="button" class="kalem-ad yok" onclick="kalemAdDuzenle(' + x.i + ')">' + (kalemAdi(x.k) ? esc(kalemAdi(x.k)) : "Ürün adını yazın") + ' ✏️</button>') +
         '<span class="kalem-barkod">' + esc(barkodGoster(x.k.barkod)) + '</span> <button type="button" class="qty-btn barkod-duzelt" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt" aria-label="Barkodu düzelt">✏️</button></td>' +
       '<td>' +
         '<div class="qty-control">' +
@@ -2397,7 +2482,11 @@ async function faturaKaydet() {
     personel: targetPersonel,
     subeId: hedefSube,
     tarih: now.toLocaleDateString("tr-TR") + " " + now.toLocaleTimeString("tr-TR"),
-    kalemler: aktifKalemler.map(k => Object.assign({}, k, { urun: urunAdi(k.barkod) || k.urun || "", birim: kalemKg(k) ? "KG" : "Adet" }))
+    kalemler: aktifKalemler.map(k => {
+      const ad = urunAdi(k.barkod), y = Object.assign({}, k, { urun: ad || k.urun || "", birim: kalemKg(k) ? "KG" : "Adet" });
+      if (ad) delete y.kayitsiz;
+      return y;
+    })
   };
   const cevrimdisi = typeof navigator !== "undefined" && navigator.onLine === false;
   const gecmiseYaz = id => aktifKullanici && aktifKullanici.id === uid && islemKaydet(targetId ? "fatura_duzenle" : "fatura_olustur",
@@ -2505,7 +2594,7 @@ function personelGecmisFaturalariGuncelle() {
 
 function faturaOzetHtml(f) {
   const kalemler = f.kalemler || [];
-  const kayitsizAdet = kalemler.filter(k => !(k.urun || urunAdi(k.barkod))).length;
+  const kayitsizAdet = kalemler.filter(kalemKayitsiz).length;
   return '<div class="fatura-ozet-grid">' +
     '<div class="fatura-ozet-item"><span>Personel / Şube</span><b>' + esc(f.personel || "-") + ' · ' + esc(subeAdi(faturaSubeId(f))) + '</b></div>' +
     '<div class="fatura-ozet-item"><span>Son Kayıt Tarihi</span><b>' + esc(f.tarih || "-") + '</b></div>' +
@@ -2534,14 +2623,38 @@ function oncekiHaliYukle(id) {
 }
 
 function faturaSatirlariHtml(f) {
-  return (f.kalemler || []).map(k =>
-    '<tr>' +
+  const duzeltebilir = !!f.id && (aktifKullanici.rol === "admin" || izinVar("faturaDuzenle"));
+  return (f.kalemler || []).map(k => {
+    const ad = kalemAdi(k), kayitsiz = kalemKayitsiz(k), foto = kayitsiz && (kayitsizBildirimi(k.barkod) || {}).fotoBase64;
+    return '<tr' + (kayitsiz ? ' class="kayitsiz-tr"' : "") + '>' +
       '<td><span class="badge">#' + esc(k.sira) + '</span></td>' +
-      '<td><b>' + esc(barkodGoster(k.barkod)) + '</b>' + ((k.urun || urunAdi(k.barkod)) ? '<span class="urun-ad">' + esc(k.urun || urunAdi(k.barkod)) + '</span>' : '<span class="urun-ad" style="color:#94a3b8;">Kayıtsız barkod</span>') + '</td>' +
+      '<td><b>' + esc(barkodGoster(k.barkod)) + '</b>' + (!kayitsiz ? '<span class="urun-ad">' + esc(ad) + '</span>' + renkEtiketi(k.barkod) :
+        '<div class="kayitsiz-satir">' + KAYITSIZ_ISARET + (ad ? '<span class="urun-ad">' + esc(ad) + '</span>' : "") +
+          (typeof foto === "string" && foto.startsWith("data:image/") ? '<img class="kayitsiz-mini" src="' + esc(foto) + '" alt="Ürün fotoğrafı" title="Büyütmek için dokunun" onclick="resimOnizle(this.src)">' : "") +
+          (duzeltebilir ? '<button type="button" class="btn-inline btn-gray" data-f="' + esc(f.id) + '" data-b="' + esc(k.barkod) + '" onclick="faturaKalemAdYaz(this.dataset.f,this.dataset.b)">✏️ ' + (ad ? "Düzelt" : "Adını yaz") + '</button>' : "") +
+        '</div>') + '</td>' +
       '<td><span class="badge-qty">' + esc(miktarYaz(k)) + '</span></td>' +
       '<td>' + esc(k.saat || "-") + '</td>' +
-    '</tr>'
-  ).join("");
+    '</tr>';
+  }).join("");
+}
+
+/* Kayıtlı faturadaki kayıtsız barkodun adını yerinde yazar. Yalnız ad değişir; fatura tarihi ve miktarlar aynı kalır. */
+async function faturaKalemAdYaz(id, barkod) {
+  const f = tumFaturalar[id], k = f && (f.kalemler || []).find(x => x.barkod === barkod);
+  if (!k) return;
+  const ad = kayitsizAdSor(barkodGoster(barkod), kalemAdi(k));
+  if (!ad) return;
+  const ref = db.collection("invoices").doc(id);
+  try {
+    await db.runTransaction(async t => {
+      const s = await t.get(ref);
+      if (!s.exists) throw new Error("Fatura bulunamadı.");
+      t.update(ref, { kalemler: (s.data().kalemler || []).map(x => x.barkod === barkod ? Object.assign({}, x, { urun: ad, kayitsiz: true }) : x) });
+    });
+    islemKaydet("fatura_duzenle", "'" + (f.baslik || "") + "' — kayıtsız " + barkod + " adı: " + ad, id, faturaSubeId(f));
+    uyari("✅ Adı yazıldı: " + ad);
+  } catch (e) { alert("Ad yazılamadı: " + hataMetni(e)); }
 }
 
 function personelGecmisDetayGoster() {
@@ -2866,7 +2979,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -2881,7 +2994,7 @@ function excelBilgisi(ad, f, barkod) {
 
 function satirlariHazirla(f, fiyatlar) {
   return (f.kalemler || []).map(k => {
-    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(k.urun || urunAdi(k.barkod), fy, k.barkod);
+    const fy = fiyatlar[k.barkod] || fiyatlar[barkodCoz(k.barkod)] || {}, kt = excelBilgisi(kalemAdi(k), fy, k.barkod);
     return [
     k.sira,
     barkodGoster(k.barkod),
@@ -2899,7 +3012,8 @@ function satirlariHazirla(f, fiyatlar) {
     k.etiket ? ETIKET_ISARETI : "",
     kalemKg(k) ? "KG" : "Adet",
     kt.marka,
-    kt.grup
+    kt.grup,
+    kalemKayitsiz(k) ? "KAYITSIZ" : ""
     ];
   });
 }
@@ -2911,7 +3025,7 @@ async function excelIndir(ozelId) {
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
   const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari())));
-  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
+  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }, { wch: 11 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Fatura");
   XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
@@ -2956,7 +3070,7 @@ async function topluExcelIndir() {
   XLSX.utils.book_append_sheet(wb, wsOzet, "Fatura Özeti");
 
   const wsKalem = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(tumKalemSatirlar));
-  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
+  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }, { wch: 11 }];
   XLSX.utils.book_append_sheet(wb, wsKalem, "Tüm Kalemler");
 
   const dosyaAdi = "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xlsx";
@@ -3410,7 +3524,7 @@ async function pdfFaturaIndir(ozelId) {
       { text: "ZÜMRÜT GROSS — Fatura / İrsaliye Raporu", fontSize: 14, bold: true, margin: [0, 0, 0, 6] },
       { text: [{ text: "Fatura: ", bold: true }, f.baslik || "-", "\n", { text: "Personel: ", bold: true }, f.personel || "-", "   ", { text: "Şube: ", bold: true }, subeAdi(faturaSubeId(f)), "\n", { text: "Tarih: ", bold: true }, f.tarih || "-", "   ", { text: "Kalem / Toplam: ", bold: true }, kalemler.length + " kalem / " + toplamYaz(kalemler)], margin: [0, 0, 0, 8] },
       { table: { headerRows: 1, widths: [26, 95, "*", 50, 48], body: [[baslik("Sıra"), baslik("Barkod"), baslik("Ürün"), baslik("Miktar"), baslik("Saat")]].concat(
-        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(barkodGoster(k.barkod || "")), String(k.urun || urunAdi(k.barkod) || "Kayıtsız barkod"), { text: miktarYaz(k), alignment: "right" }, String(k.saat || "")])) },
+        kalemler.map(k => [String(k.sira == null ? "" : k.sira), String(barkodGoster(k.barkod || "")), (kalemAdi(k) + (kalemKayitsiz(k) ? " (KAYITSIZ)" : "")).trim(), { text: miktarYaz(k), alignment: "right" }, String(k.saat || "")])) },
         layout: "lightHorizontalLines" },
       { text: "Toplam: " + kalemler.length + " kalem / " + toplamYaz(kalemler), bold: true, alignment: "right", margin: [0, 8, 0, 0] }
     ], f.baslik || "fatura");
