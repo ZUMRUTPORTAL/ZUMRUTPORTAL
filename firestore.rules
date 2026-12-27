@@ -126,7 +126,7 @@ service cloud.firestore {
    // Ana listeye herkes ekler; ana listeden yalnız ürünü yazan ve yönetici çıkarır.
    function eksikAna(){
     return resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ana','anaUid','anaAd','anaAt','cevaplar'])
-      && (request.resource.data.cevaplar == resource.data.cevaplar || eksikCevapEklendi())   // "az var" cevabıyla birlikte geçer
+      && (request.resource.data.cevaplar == resource.data.cevaplar || eksikCevapEklendi())   // "var: 4 adet" cevabıyla birlikte geçer
       && request.resource.data.ana is bool && (request.resource.data.ana == true || eksikSahibi()) && request.resource.data.anaUid == request.auth.uid && request.resource.data.anaAt == request.time;
    }
    // Ana listede alınan ürünün üstünü herkes çizer / geri açar; başka hiçbir şey değişmez, kayıt silinmez.

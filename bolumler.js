@@ -160,7 +160,7 @@ function anaListeHtml(l) {
   return '<div class="not">Alınan ürüne dokunun, üstü çizilir.</div>' + anaGruplari(l).sort((a, b) => cizili(a) - cizili(b)).map(g => {
     const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), ids = esc(g.map(x => x.id).join(","));
     return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" aria-pressed="' + c + '" data-ids="' + ids + '" onclick="anaCiz(this.dataset.ids,' + !c + ')"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
-      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(azVarYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + azVarYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' +
+      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(varYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + varYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' +
       '<details data-id="' + esc(g[0].id) + '"' + (anaAcik.has(g[0].id) ? " open" : "") + ' ontoggle="this.open?anaAcik.add(this.dataset.id):anaAcik.delete(this.dataset.id)"><summary>Ayrıntı</summary>' + g.map(eksikKartHtml).join("") + '</details></div>';
   }).join("");
 }
@@ -185,12 +185,12 @@ function eksikKartHtml(x) {
     : dugme("📥 Teslim aldım", "eksikTeslimAc(this.dataset.id)", "btn-success") + dugme("❗ Gelmedi / yanlış", "eksikGeriAc(this.dataset.id)");
   else dugmeler = dugme("📦 " + otekiAd + "'dan gönder", "eksikGonderAc(this.dataset.id)", "btn-primary") +
     (x.ana ? (eksikSahibi(x) ? dugme("↩️ Ana listeden çıkar", "eksikAnaYaz(this.dataset.id,false)") : "")
-      : dugme(otekiAd + ": var", "eksikCevapla(this.dataset.id,'Bizde var')") + dugme("⚠️ " + otekiAd + ": az var", "eksikAzAc(this.dataset.id)") + dugme("❌ " + otekiAd + ": yok", "eksikAnaYaz(this.dataset.id,true)")) +
+      : dugme("✔️ " + otekiAd + ": var", "eksikVarAc(this.dataset.id)") + dugme("❌ " + otekiAd + ": yok", "eksikAnaYaz(this.dataset.id,true)")) +
     dugme("💬 Yaz", "eksikCevapla(this.dataset.id)") +
     (eksikSahibi(x) ? dugme("✅ Tamamlandı", "eksikBitirAc(this.dataset.id)", "btn-success") + dugme("Sil", "eksikSil(this.dataset.id)") : "");
   return '<div class="eksik-kart sube-' + esc(x.subeId) + (bitti ? " bitti" : "") + '">' +
     '<div class="eksik-sube">🏬 ' + esc(subeAdi(x.subeId)) + ' şubesinde eksik</div>' +
-    (x.ana && !yolda && !bitti ? '<div class="eksik-ana">📋 ' + (azVarYazi(x) ? otekiAd + ': ' + esc(azVarYazi(x).toLocaleLowerCase("tr-TR")) : 'İki şubede de yok') + ', alınacak' + (x.anaAd ? " · " + esc(x.anaAd) : "") + '</div>' : "") +
+    (x.ana && !yolda && !bitti ? '<div class="eksik-ana">📋 ' + (varYazi(x) ? otekiAd + ': ' + esc(varYazi(x).toLocaleLowerCase("tr-TR")) : 'İki şubede de yok') + ', alınacak' + (x.anaAd ? " · " + esc(x.anaAd) : "") + '</div>' : "") +
     '<b class="eksik-ad">' + esc(x.ad) + '</b>' +
     (x.not ? '<div class="eksik-not">' + esc(x.not) + '</div>' : "") +
     ((x.istenen || []).length ? '<div class="not">İstenen:</div>' + eksikUrunleri(x.istenen) : "") +
@@ -418,39 +418,39 @@ async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapat
   const oldu = await eksikYaz(db.collection("eksikler").doc(id).update(o), "↩️ Listeye döndü");
   if (oldu && eksikBitenler) eksikBitenleriYukle();
 }
-/* "Az var": öteki şubede kaç tane kaldığı cevap olarak yazılır; 10'dan azsa ürün aynı anda Ana Eksik listesine geçer. */
-const AZ_SINIR = 10;
-let azIs = null;   // {id, kg}
-function azVarYazi(x) { const c = (x.cevaplar || []).filter(c => /^Az var: /.test(c.metin)).pop(); return c ? c.metin : ""; }
-function eksikAzAc(id) {
+/* "Var": öteki şubede kaç tane olduğu sorulur, cevap olarak yazılır; 10'dan azsa ürün aynı anda Ana Eksik listesine geçer. */
+const VAR_SINIR = 10;
+let varIs = null;   // {id, kg}
+function varYazi(x) { const c = (x.cevaplar || []).filter(c => /^Var: /.test(c.metin)).pop(); return c ? c.metin : ""; }
+function eksikVarAc(id) {
   const x = eksikler.find(e => e.id === id);
   if (!x) return;
   if ((x.cevaplar || []).length >= 30) { alert("Bu ürüne çok fazla cevap yazıldı. Tamamlayıp yeniden yazın."); return; }
-  azIs = { id, kg: false };
-  $("azBaslik").innerText = subeAdi(otekiSube(x.subeId)) + " şubesinde ne kadar var?";
-  $("azUrun").innerText = x.ad;
-  $("azMiktar").value = "";
-  $("eksikAzModal").style.display = "flex";
-  azBirimSec(kgMi(x.barkod, x.ad));
+  varIs = { id, kg: false };
+  $("varBaslik").innerText = subeAdi(otekiSube(x.subeId)) + " şubesinde ne kadar var?";
+  $("varUrun").innerText = x.ad;
+  $("varMiktar").value = "";
+  $("eksikVarModal").style.display = "flex";
+  varBirimSec(kgMi(x.barkod, x.ad));
 }
-function azBirimSec(kg) {
-  azIs.kg = kg;
-  $("azBirimAdet").className = kg ? "" : "active";
-  $("azBirimKg").className = kg ? "active" : "";
-  $("azMiktarYazi").innerText = kg ? "Kaç KG?" : "Kaç adet?";
-  $("azMiktar").focus();
+function varBirimSec(kg) {
+  varIs.kg = kg;
+  $("varBirimAdet").className = kg ? "" : "active";
+  $("varBirimKg").className = kg ? "active" : "";
+  $("varMiktarYazi").innerText = kg ? "Kaç KG?" : "Kaç adet?";
+  $("varMiktar").focus();
 }
-function azKapat() { azIs = null; $("eksikAzModal").style.display = "none"; }
-async function azKaydet() {
-  if (!azIs) return;
-  const { id, kg } = azIs, n = miktarCoz($("azMiktar").value, kg);
-  if (n === null) { uyari(kg ? "Ağırlığı yazın (örnek: 1,5)" : "Adedi tam sayı yazın", true); $("azMiktar").focus(); return; }
-  const x = eksikler.find(e => e.id === id && e.durum === "acik"), metin = "Az var: " + sayiYaz(n) + (kg ? " KG" : " adet");
-  azKapat();
+function varKapat() { varIs = null; $("eksikVarModal").style.display = "none"; }
+async function varKaydet() {
+  if (!varIs) return;
+  const { id, kg } = varIs, n = miktarCoz($("varMiktar").value, kg);
+  if (n === null) { uyari(kg ? "Ağırlığı yazın (örnek: 1,5)" : "Adedi tam sayı yazın", true); $("varMiktar").focus(); return; }
+  const x = eksikler.find(e => e.id === id && e.durum === "acik"), metin = "Var: " + sayiYaz(n) + (kg ? " KG" : " adet");
+  varKapat();
   if (!x) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); return; }
-  if (n < AZ_SINIR) await eksikAnaYaz(id, true, metin); else await eksikCevapla(id, metin);
+  if (n < VAR_SINIR) await eksikAnaYaz(id, true, metin); else await eksikCevapla(id, metin);
 }
-function eksikAnaYaz(id, ana, cevap) {   // cevap: "Az var: 4 adet"; aynı yazmada eklenir
+function eksikAnaYaz(id, ana, cevap) {   // cevap: "Var: 4 adet"; aynı yazmada eklenir
   const x = eksikler.find(e => e.id === id);
   if (!x || (ana && !cevap && !confirm(x.ad + ", " + subeAdi(otekiSube(x.subeId)) + " şubesinde de yok mu?\nAna Eksik listesine geçecek."))) return;
   // Aynı ürünü öteki şube de yazdıysa ikisi birlikte geçer

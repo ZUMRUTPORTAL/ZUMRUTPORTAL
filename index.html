@@ -1159,7 +1159,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal, #eksikAzModal,
+#eksikSubeModal, #eksikVarModal,
 #eksikKoliModal,
 #sifreModal {
   position: fixed;
@@ -1222,7 +1222,7 @@ td {
 #adetModal .btn, #altModal .btn, #sigaraAdetModal .btn, #sigaraAdimSube .btn { min-height: 54px; font-size: 17px; }
 #sigaraAdet, #sigaraAd { text-align: center; font-weight: 700; padding: 12px; margin-top: 10px; font-size: 18px; }
 #sigaraAdet { font-size: 30px; }
-@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikAzModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
+@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikVarModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
 
 #modalAd { text-align: center; font-size: 18px; font-weight: 700; padding: 14px; margin-top: 10px; }
 #modalSira,
@@ -2175,19 +2175,19 @@ td {
     <button class="btn btn-gray" onclick="eksikSubeSec('')">Vazgeç</button>
   </div>
 </div>
-<div id="eksikAzModal" role="dialog" aria-modal="true">
+<div id="eksikVarModal" role="dialog" aria-modal="true">
   <div class="modal-kutu">
-    <h2 id="azBaslik"></h2>
-    <p id="azUrun" style="font-weight:700;"></p>
+    <h2 id="varBaslik"></h2>
+    <p id="varUrun" style="font-weight:700;"></p>
     <div class="tabs iki-sekme">
-      <button type="button" id="azBirimAdet" onclick="azBirimSec(false)">Adet</button>
-      <button type="button" id="azBirimKg" onclick="azBirimSec(true)">KG</button>
+      <button type="button" id="varBirimAdet" onclick="varBirimSec(false)">Adet</button>
+      <button type="button" id="varBirimKg" onclick="varBirimSec(true)">KG</button>
     </div>
-    <label for="azMiktar" id="azMiktarYazi"></label>
-    <input type="text" id="azMiktar" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();azKaydet();}">
+    <label for="varMiktar" id="varMiktarYazi"></label>
+    <input type="text" id="varMiktar" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();varKaydet();}">
     <div class="not">10'dan azsa Ana Eksik listesine de yazılır.</div>
-    <button class="btn btn-success" onclick="azKaydet()">Kaydet</button>
-    <button class="btn btn-gray" onclick="azKapat()">Vazgeç</button>
+    <button class="btn btn-success" onclick="varKaydet()">Kaydet</button>
+    <button class="btn btn-gray" onclick="varKapat()">Vazgeç</button>
   </div>
 </div>
 <div id="eksikKoliModal" role="dialog" aria-modal="true">
