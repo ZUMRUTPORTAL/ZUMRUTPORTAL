@@ -1184,6 +1184,7 @@ td {
 #sigaraAdetModal,
 #eksikSubeModal, #eksikVarModal,
 #eksikKoliModal,
+#epostaModal,
 #sifreModal {
   position: fixed;
   inset: 0;
@@ -1196,7 +1197,7 @@ td {
   padding: 16px;
 }
 
-#sifreModal, #eksikSubeModal { z-index: 1200; }
+#sifreModal, #epostaModal, #eksikSubeModal { z-index: 1200; }
 #resimOnizlemeModal { z-index: 1250; }
 
 .modal-kutu {
@@ -1390,7 +1391,7 @@ td {
   .orbit-actions .user-tag { order: 1; grid-column: 4 / 7; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .orbit-actions .sube-filtre { order: 2; grid-column: 1 / -1; }
   .orbit-actions .sube-filtre select { flex: 1; }
-  .orbit-icon, .orbit-pass, .orbit-exit { order: 3; grid-column: span 2; font-size: 12px; padding: 8px 6px; min-height: 40px; white-space: nowrap; }
+  .orbit-icon, .orbit-pass, .orbit-exit { order: 3; grid-column: span 3; font-size: 12px; padding: 8px 6px; min-height: 40px; white-space: nowrap; }
   .orbit-heading { display: block; }
   .orbit-heading h1 { font-size: 24px; }
   .orbit-heading p { display: none; }
@@ -1473,6 +1474,9 @@ td {
 .kontrol-baslik { margin: 18px 0 4px; font-size: 18px; color: #25313b; }
 .araba > .btn { margin-top: 10px; }
 #btnEkstra { margin-bottom: 12px; }
+.iki-gun { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.iki-gun input, .iki-gun .btn { margin: 0; }
+.iki-ozet { display: grid; gap: 6px; margin: 0 0 12px; font-weight: 700; }
 .araba { margin: 14px 0; padding: 12px; border: 2px solid #cbd5e1; border-radius: 14px; background: #f8fafc; }
 .araba-bas { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; text-align: left; }
 .araba-bas b { display: block; font-size: 17px; color: #25313b; }
@@ -1636,6 +1640,27 @@ td {
   </div>
 </div>
 
+<!-- E-POSTA DOĞRULAMA -->
+<div id="epostaModal" role="dialog" aria-modal="true" aria-labelledby="epostaBaslik">
+  <div class="modal-kutu" style="max-width:440px;text-align:left;">
+    <h2 id="epostaBaslik" style="margin:0 0 8px;">📧 E-posta adresiniz</h2>
+    <p id="epostaSimdiki" style="font-weight:700;overflow-wrap:anywhere;margin:0 0 6px;"></p>
+    <p id="epostaAciklama" class="not"></p>
+    <button class="btn btn-success" id="btnEpostaDogrula" onclick="epostaDogrulaGonder()">✅ Bu adres benim, bağlantı gönder</button>
+    <button class="btn btn-gray" id="btnEpostaBaska" onclick="epostaFormAc()">✏️ Başka adres yaz</button>
+    <div id="epostaForm" style="display:none;">
+      <label for="yeniEposta">Yeni e-posta adresiniz</label>
+      <input type="email" id="yeniEposta" autocomplete="email" inputmode="email" placeholder="adiniz@gmail.com">
+      <label for="epostaSifre">Portal şifreniz</label>
+      <input type="password" id="epostaSifre" autocomplete="current-password" onkeydown="if(event.key==='Enter')epostaDegistir()">
+      <button class="btn btn-primary" id="btnEpostaDegistir" onclick="epostaDegistir()">Bağlantı gönder</button>
+    </div>
+    <div id="epostaMesaj" class="not" role="status" aria-live="polite"></div>
+    <button class="btn btn-success" id="btnEpostaKontrol" style="display:none;" onclick="epostaKontrol()">🔄 Bağlantıya bastım</button>
+    <button class="btn btn-gray" id="btnEpostaSonra" onclick="epostaModalKapat()">Sonra</button>
+  </div>
+</div>
+
 <!-- ANA UYGULAMA -->
 <div id="anaUygulama" style="display:none;">
   <div class="orbit-header">
@@ -1656,6 +1681,7 @@ td {
       <span class="sube-filtre" id="subeFiltreAlani">🏬 <select id="subeFiltre" onchange="subeFiltreDegisti()" title="Raporları şubeye göre süz"></select></span>
       <span class="user-tag" id="aktifKullaniciTag">👤 Kullanıcı</span>
       <button class="orbit-icon" id="btnSes" onclick="sesDegistir()">🔊 Ses: Açık</button>
+      <button class="orbit-pass" id="btnEposta" onclick="epostaModalAc()">E-postam</button>
       <button class="orbit-pass" onclick="sifreModalAc()">Şifre Değiştir</button>
       <button class="orbit-exit" onclick="cikisYap()">Güvenli Çıkış</button>
     </div>
@@ -2046,10 +2072,10 @@ td {
       <div class="not">Yetki ve erişim durumunu buradan yönetebilirsiniz. Erişimi kapatılan personeli dilediğiniz zaman tekrar aktif edebilirsiniz.</div>
       <div class="row" style="align-items:end;">
         <div><label>Ad Soyad</label><input type="text" id="yeniPersonelAd" placeholder="Yeni Personel Ad Soyad"></div>
-        <div><label>E-posta</label><input type="email" id="yeniPersonelEmail" placeholder="personel@firma.com"></div>
+        <div><label>E-posta</label><input type="email" id="yeniPersonelEmail" placeholder="Kendi gerçek e-postası"></div>
         <div><label>Yetki</label><select id="yeniPersonelRol"><option value="personel">Personel</option><option value="admin">Yönetici</option></select></div>
         <div><label>Şube</label><select id="yeniPersonelSube"></select></div>
-        <div><label>Başlangıç şifresi (en az 6 karakter)</label><input type="password" id="yeniPersonelSifre" placeholder="Şifre"></div>
+        <div><label>Başlangıç şifresi (en az 8 karakter)</label><input type="password" id="yeniPersonelSifre" placeholder="Şifre"></div>
       </div>
       <button class="btn btn-success" onclick="personelEkle()">➕ Eleman Ekle</button>
       <div class="not">Her personelin şubesini ve yetkilerini (rapor alma, fatura düzenleme/silme, ürün listesi düzenleme) satırdaki <b>Şube / Yetkiler</b> düğmesinden değiştirebilirsiniz. "Tüm Şubeler" seçilen kullanıcı iki şubeyi de görür.</div>
@@ -2106,6 +2132,15 @@ td {
 
     <!-- FATURA KARŞILAŞTIR -->
     <div id="adminSekmeKarsilastir" class="card" style="display:none;">
+      <h3><span>⚖️ İki Faturayı Karşılaştır</span></h3>
+      <label for="ikiGun">Gün</label>
+      <div class="iki-gun"><input type="date" id="ikiGun" onchange="ikiFaturaDoldur()"><button type="button" class="btn btn-gray" id="btnIkiHepsi" onclick="ikiGunHepsi()">Bütün günler</button></div>
+      <label for="ikiA">1. fatura</label>
+      <select id="ikiA" onchange="ikiSonucTemizle()"></select>
+      <label for="ikiB">2. fatura</label>
+      <select id="ikiB" onchange="ikiSonucTemizle()"></select>
+      <button class="btn btn-primary" onclick="ikiFaturaKarsilastir()">⚖️ Karşılaştır</button>
+      <div id="ikiSonuc" style="margin:12px 0 26px;"></div>
       <h3><span>🔍 Tedarikçi Faturası ile Sayım Karşılaştırma</span></h3>
       <div class="not">Kayıtlı bir veya birkaç sayımı seçin, tedarikçinin Excel/CSV faturasını yükleyin (1. sütun barkod, 2. sütun adet; "barkod" ve "adet/miktar" başlıkları varsa otomatik bulunur). Şube süzgeci üstteki şube seçiminden gelir.</div>
       <label>Sayım / fatura kaydı (birden fazla seçmek için Ctrl veya dokunup basılı tutun)</label>

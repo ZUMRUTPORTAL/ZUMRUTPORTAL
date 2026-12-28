@@ -184,7 +184,9 @@ function hataMetni(e) {
     "auth/wrong-password": "E-posta veya şifre hatalı.",
     "auth/invalid-email": "E-posta adresini kontrol edin.",
     "auth/email-already-in-use": "Bu e-posta zaten kayıtlı.",
-    "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+    "auth/weak-password": "Şifre en az 8 karakter olmalı.",
+    "auth/requires-recent-login": "Güvenlik için çıkış yapıp yeniden girin, sonra tekrar deneyin.",
+    "auth/user-token-expired": "Oturumunuz yenilendi. Yeniden giriş yapın.",
     "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
     "auth/network-request-failed": "İnternet bağlantısını kontrol edin.",
     "permission-denied": "Firestore güvenlik kuralları veya kullanıcı yetkileri eksik.",
@@ -220,6 +222,83 @@ async function sifreSifirlamaIste() {
   } catch (e) {
     girisHatasi(hataMetni(e));
   }
+}
+
+/* E-POSTA DOĞRULAMA: şifre sıfırlama yalnız gerçek e-postaya ulaşır; uydurma adres başkasının olabilir, o kişi şifreyi sıfırlayıp girebilir.
+   Adres, gelen bağlantıya basılınca değişir: yanlış yazılan adres hesabı kilitlemez. Doğrulanan adres profile yazılır, yönetici panelde görür. */
+async function epostaDurumuYaz(p) {
+  const u = auth.currentUser;
+  if (!u || !u.emailVerified || (p.emailDogru === true && p.email === u.email)) return;
+  try {
+    await u.getIdToken(true);   // kural, oturum belirtecindeki doğrulanmış adrese bakar
+    await db.collection("profiles").doc(u.uid).update({ email: u.email, emailDogru: true });
+  } catch (e) { console.warn("E-posta durumu yazılamadı:", e); }
+}
+// Doğrulanana kadar günde bir kez sorulur.
+function epostaSor() {
+  const u = auth.currentUser, gun = new Date().toDateString();
+  $("btnEposta").textContent = u && !u.emailVerified ? "⚠️ E-postam" : "E-postam";
+  if (!u || u.emailVerified || !aktifKullanici || Depo.oku("zumrut_eposta_soruldu_" + u.uid, "") === gun) return;
+  Depo.yaz("zumrut_eposta_soruldu_" + u.uid, gun);
+  epostaModalAc();
+}
+let epostaYeni = "";   // bağlantı bekleyen yeni adres
+function epostaModalAc() {
+  const u = auth.currentUser;
+  if (!u) return;
+  $("epostaSimdiki").textContent = u.email + (u.emailVerified ? " ✅ doğrulandı" : " ⚠️ doğrulanmadı");
+  $("epostaAciklama").textContent = u.emailVerified ? "Şifrenizi unutursanız sıfırlama bağlantısı bu adrese gelir."
+    : "Kendi gerçek e-postanız olmalı. Şifrenizi unutursanız sıfırlama bağlantısı buraya gelir. Adres başkasınınsa hesabınıza o kişi girebilir.";
+  $("btnEpostaDogrula").style.display = u.emailVerified ? "none" : "";
+  $("btnEpostaBaska").style.display = "";
+  $("epostaForm").style.display = $("btnEpostaKontrol").style.display = "none";
+  $("yeniEposta").value = $("epostaSifre").value = $("epostaMesaj").textContent = "";
+  $("btnEpostaSonra").textContent = u.emailVerified ? "Kapat" : "Sonra";
+  epostaYeni = "";
+  $("epostaModal").style.display = "flex";
+}
+function epostaModalKapat() { $("epostaModal").style.display = "none"; $("epostaSifre").value = ""; }
+function epostaFormAc() { $("epostaForm").style.display = ""; $("btnEpostaBaska").style.display = "none"; $("yeniEposta").focus(); }
+function epostaGitti(adres) {
+  $("epostaMesaj").textContent = "📨 " + adres + " adresine bağlantı gönderildi. E-postanızı açıp bağlantıya basın, sonra buraya dönün. Gelmediyse Spam / Gereksiz klasörüne bakın.";
+  $("btnEpostaDogrula").style.display = $("btnEpostaBaska").style.display = $("epostaForm").style.display = "none";
+  $("btnEpostaKontrol").style.display = "";
+}
+async function epostaIslem(dugme, is) {
+  const d = $(dugme);
+  d.disabled = true;
+  try { await is(); } catch (e) { $("epostaMesaj").textContent = "❌ " + (e && e.code ? hataMetni(e) : e.message); } finally { d.disabled = false; }
+}
+function epostaDogrulaGonder() {
+  return epostaIslem("btnEpostaDogrula", async () => { const u = auth.currentUser; await u.sendEmailVerification(); epostaYeni = ""; epostaGitti(u.email); });
+}
+function epostaDegistir() {
+  return epostaIslem("btnEpostaDegistir", async () => {
+    const u = auth.currentUser, yeni = $("yeniEposta").value.trim().toLowerCase(), sifre = $("epostaSifre").value;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(yeni)) throw new Error("E-posta adresini kontrol edin.");
+    if (yeni === String(u.email).toLowerCase()) throw new Error("Bu zaten kayıtlı adresiniz. Yukarıdaki düğmeyle doğrulayın.");
+    if (!sifre) throw new Error("Portal şifrenizi yazın.");
+    await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, sifre));
+    await u.verifyBeforeUpdateEmail(yeni);
+    $("epostaSifre").value = "";
+    epostaYeni = yeni;
+    epostaGitti(yeni);
+  });
+}
+function epostaKontrol() {
+  return epostaIslem("btnEpostaKontrol", async () => {
+    const u = auth.currentUser, yeni = epostaYeni;
+    // Adres değişince Firebase eski oturumu kapatır: yeni adresle bir kez girilir.
+    const yenidenGir = async () => { epostaModalKapat(); await cikisYap(); $("loginEmail").value = yeni; alert("✅ E-postanız değişti. Bundan sonra " + yeni + " adresiyle ve aynı şifreyle girin."); };
+    try { await u.reload(); } catch (e) { if (yeni && /user-token-expired|user-not-found|invalid-user-token/.test(e.code)) return yenidenGir(); throw e; }
+    const s = auth.currentUser;
+    if (yeni && String(s.email).toLowerCase() === yeni) return yenidenGir();
+    if (yeni || !s.emailVerified) throw new Error("Bağlantıya henüz basılmamış görünüyor. E-postanızdaki bağlantıya basıp yeniden deneyin.");
+    await epostaDurumuYaz({});
+    epostaSor();
+    epostaModalKapat();
+    uyari("✅ E-postanız doğrulandı");
+  });
 }
 
 async function bulutFaturalariYukle() {
@@ -296,6 +375,7 @@ async function profileYukle(user) {
     }
     portalOzetCiz();
     firebaseKaydet();
+    epostaDurumuYaz(p).then(epostaSor);
   } catch (e) {
     yuklenenUid = "";
     aktifKullanici = null;
@@ -357,6 +437,7 @@ function firebaseKaydet() {
       faturaPersonelFiltreDoldur();
       faturaListesiGuncelle();
       copKutusuCiz();
+      if ($("adminSekmeKarsilastir").style.display === "block") karsFaturaListesiDoldur();   // açık sekmeye yeni fatura düşer
       eskiFaturalaraSubeAta();
     }
     portalOzetCiz();
@@ -715,7 +796,7 @@ async function adminKullaniciTablosuCiz() {
 
     return '<tr>' +
       '<td><b>' + esc(u.ad) + '</b></td>' +
-      '<td>' + esc(u.email) + '</td>' +
+      '<td>' + esc(u.email) + '<br><small style="font-weight:700;color:' + (u.emailDogru === true ? "#137a5e" : "#b45309") + '">' + (u.emailDogru === true ? "✅ Doğrulandı" : "⚠️ Doğrulanmadı") + '</small></td>' +
       '<td><span class="badge">' + esc(String(u.role || "personel").toUpperCase()) + '</span> ' + durumRozet + ' ' +
         '<span class="badge">🏬 ' + esc(subeAdi(profilSubeId(u))) + '</span> ' +
         (u.id === aktifKullanici.id ? '' : '<button class="btn-del" style="background:#1d6fd6;margin-top:4px;" onclick="personelRolDegistir(\'' + esc(u.id) + '\')">' + (u.role === "admin" ? "Personel Yap" : "Yönetici Yap") + '</button>') +
@@ -740,7 +821,7 @@ async function personelEkle() {
   if (role !== "admin" && subeId === "tum" && !confirm("Bu personele 'Tüm Şubeler' yetkisi verilsin mi? Personel iki şubenin de kendi kayıtlarını görebilir.")) return;
   if (!subeId) subeId = role === "admin" ? "tum" : "osmangazi";
   if (!ad || !email || !sifre) { alert("Ad, e-posta ve başlangıç şifresi girin."); return; }
-  if (sifre.length < 6) { alert("Şifre en az 6 karakter olmalı."); return; }
+  if (sifre.length < 8) { alert("Şifre en az 8 karakter olmalı."); return; }
   // Giriş hesabı açılmadan önce denetlenir: kurallar reddederse profilsiz hesap kalmasın.
   if (!tumSube() && (role !== "personel" || subeId !== aktifKullanici.subeId)) { alert("Yalnızca kendi şubenize personel ekleyebilirsiniz."); return; }
   try {
@@ -749,6 +830,7 @@ async function personelEkle() {
       ad, email, role, active: true, subeId,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
+    c.user.sendEmailVerification().catch(() => {});   // gelmezse personel "E-postam" düğmesinden yeniden ister
     islemKaydet("personel_ekle", ad + " (" + role + ", " + subeAdi(subeId) + ") eklendi", c.user.uid);
     await personelAuth.signOut();
     $("yeniPersonelAd").value = "";
@@ -3737,10 +3819,76 @@ function barkodAnahtari(b) {
 function karsFaturaListesiDoldur() {
   const sel = $("karsFaturalar");
   if (!sel) return;
+  ikiFaturaDoldur();
   const secili = new Set(Array.from(sel.selectedOptions).map(o => o.value));
   const rows = Object.entries(tumFaturalar).filter(x => subeUygun(x[1])).sort((a, b) => faturaTarihi(b[1]) - faturaTarihi(a[1]));
   sel.innerHTML = rows.map(x => '<option value="' + esc(x[0]) + '"' + (secili.has(x[0]) ? " selected" : "") + '>' +
     esc(x[1].baslik) + ' — ' + esc(x[1].personel || "") + ' [' + esc(subeAdi(faturaSubeId(x[1]))) + '] (' + (x[1].kalemler || []).length + ' kalem)</option>').join("");
+}
+/* İKİ KAYITLI FATURA: seçilen günün herhangi iki faturası ürün ürün karşılaştırılır; önce farklar gösterilir. */
+let ikiSon = null;
+const ikiTarih = f => faturaTarihi({ createdAt: f.createdAt, tarih: f.tarih });   // eklendiği gün; sonradan düzenlenince değişmez
+function ikiFaturaSatirlari(gun) {
+  return Object.entries(tumFaturalar).filter(x => subeUygun(x[1]) && (!gun || tarihYmd(ikiTarih(x[1])) === gun)).sort((a, b) => ikiTarih(b[1]) - ikiTarih(a[1]));
+}
+function ikiFaturaDoldur() {
+  const g = $("ikiGun");
+  if (!g.dataset.hazir) { g.dataset.hazir = "1"; g.value = tarihYmd(new Date()); }
+  const l = ikiFaturaSatirlari(g.value), secili = () => $("ikiA").value + "|" + $("ikiB").value, once = secili();
+  [["ikiA", 1], ["ikiB", 0]].forEach(([id, sira]) => {   // başta o günün son iki faturası, eskisi 1. sırada
+    const s = $(id), eski = s.value;
+    s.innerHTML = l.length ? l.map(([k, f]) => '<option value="' + esc(k) + '">' + esc(f.baslik) + ' · ' + esc(f.personel || "") + ' · ' + esc(subeAdi(faturaSubeId(f))) + ' · ' + esc(g.value ? String(f.tarih || "").split(" ")[1] || "" : f.tarih || "") + ' · ' + (f.kalemler || []).length + ' kalem</option>').join("")
+      : '<option value="">' + (g.value ? "Bu gün fatura yok" : "Fatura yok") + '</option>';
+    s.value = l.some(x => x[0] === eski) ? eski : (l[Math.min(sira, l.length - 1)] || [""])[0];
+  });
+  if (l.length > 1 && $("ikiA").value === $("ikiB").value) $("ikiB").value = l.find(x => x[0] !== $("ikiA").value)[0];
+  if (secili() !== once) ikiSonucTemizle();
+}
+function ikiGunHepsi() { $("ikiGun").value = ""; ikiFaturaDoldur(); }
+function ikiSonucTemizle() { ikiSon = null; $("ikiSonuc").innerHTML = ""; }
+function ikiFaturaKarsilastir() {
+  const a = tumFaturalar[$("ikiA").value], b = tumFaturalar[$("ikiB").value];
+  if (!a || !b) { alert("Karşılaştırmak için iki fatura seçin."); return; }
+  if (a === b) { alert("İki farklı fatura seçin."); return; }
+  const m = new Map();
+  [a, b].forEach((f, i) => (f.kalemler || []).forEach(k => {   // aynı ürün faturada birkaç kez geçebilir: toplanır
+    // Barkodsuz ürünün kodu her faturada başkadır: adıyla eşleşir
+    const key = (/^BZ-/.test(k.barkod) && k.urun ? "ad:" + k.urun.trim().toLocaleLowerCase("tr-TR") : barkodAnahtari(k.barkod)) + (kalemKg(k) ? "|kg" : ""), r = m.get(key) || { barkod: k.barkod, urun: "", birim: k.birim, n: [null, null] };
+    r.urun = r.urun || k.urun || urunAdi(barkodCoz(k.barkod));
+    r.n[i] = Math.round(((r.n[i] || 0) + (+k.adet || 0)) * 1000) / 1000;
+    m.set(key, r);
+  }));
+  const l = [...m.values()].sort((x, y) => String(x.urun).localeCompare(String(y.urun), "tr"));
+  ikiSon = { a, b, farkli: l.filter(r => r.n[0] !== null && r.n[1] !== null && r.n[0] !== r.n[1]), yalnizA: l.filter(r => r.n[1] === null), yalnizB: l.filter(r => r.n[0] === null), ayni: l.filter(r => r.n[0] === r.n[1]) };
+  ikiFaturaCiz();
+}
+const ikiMiktar = (r, i) => r.n[i] === null ? "yok" : miktarYaz({ ...r, adet: r.n[i] });
+const ikiFark = r => Math.round(((r.n[1] || 0) - (r.n[0] || 0)) * 1000) / 1000;
+function ikiTablo(l) {
+  return '<div class="table-wrap"><table><thead><tr><th>Ürün</th><th>1.</th><th>2.</th><th>Fark</th></tr></thead><tbody>' + l.map(r => {
+    const f = ikiFark(r);
+    return '<tr><td><b>' + esc(r.urun || "Kayıtsız barkod") + '</b><span class="urun-ad">' + esc(barkodGoster(r.barkod)) + '</span></td><td>' + esc(ikiMiktar(r, 0)) + '</td><td>' + esc(ikiMiktar(r, 1)) + '</td>' +
+      '<td><b style="color:' + (f < 0 ? "#b91c1c" : f > 0 ? "#b45309" : "#137a5e") + '">' + (f > 0 ? "+" : "") + sayiYaz(f) + '</b></td></tr>';
+  }).join("") + '</tbody></table></div>';
+}
+function ikiFaturaCiz() {
+  const s = ikiSon, ad = f => esc(f.baslik) + ' <small>(' + esc(f.personel || "") + ', ' + esc(f.tarih || "") + ')</small>', fark = s.farkli.length + s.yalnizA.length + s.yalnizB.length;
+  const bolum = (baslik, renk, l) => l.length ? '<h3 class="kontrol-baslik" style="color:' + renk + '">' + baslik + ' (' + l.length + ')</h3>' + ikiTablo(l) : "";
+  $("ikiSonuc").innerHTML = '<div class="iki-ozet"><div>1. ' + ad(s.a) + '</div><div>2. ' + ad(s.b) + '</div><div style="color:' + (fark ? "#b91c1c" : "#137a5e") + '">' + (fark ? "⚠️ " + fark + " üründe fark var, " + s.ayni.length + " ürün aynı" : "✅ İki fatura birebir aynı (" + s.ayni.length + " ürün)") + '</div></div>' +
+    bolum("Sayısı farklı", "#b45309", s.farkli) + bolum("Yalnız 1. faturada", "#b91c1c", s.yalnizA) + bolum("Yalnız 2. faturada", "#6d28d9", s.yalnizB) +
+    (s.ayni.length ? '<details' + (fark ? "" : " open") + '><summary class="kontrol-baslik" style="color:#137a5e;cursor:pointer;">Aynı olanlar (' + s.ayni.length + ')</summary>' + ikiTablo(s.ayni) + '</details>' : "") +
+    '<button class="btn btn-success" onclick="ikiFaturaExcel()">📊 Excel indir</button>';
+}
+function ikiFaturaExcel() {
+  if (!ikiSon) return;
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
+  const s = ikiSon, sat = (l, d) => l.map(r => [barkodGoster(r.barkod), r.urun || "Kayıtsız barkod", kalemKg(r) ? "KG" : "Adet", r.n[0] === null ? "" : r.n[0], r.n[1] === null ? "" : r.n[1], ikiFark(r), d]);
+  const ws = XLSX.utils.aoa_to_sheet([["1. fatura", s.a.baslik, s.a.personel || "", s.a.tarih || ""], ["2. fatura", s.b.baslik, s.b.personel || "", s.b.tarih || ""], [], ["Barkod", "Ürün Adı", "Birim", "1. Fatura", "2. Fatura", "Fark", "Durum"]]
+    .concat(sat(s.farkli, "Sayısı farklı"), sat(s.yalnizA, "Yalnız 1. faturada"), sat(s.yalnizB, "Yalnız 2. faturada"), sat(s.ayni, "Aynı")));
+  ws["!cols"] = [{ wch: 18 }, { wch: 40 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 9 }, { wch: 22 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Karşılaştırma");
+  XLSX.writeFile(wb, "Iki_Fatura_Karsilastirma_" + tarihYmd(new Date()) + ".xlsx");
 }
 function csvSatirlari(metin) {
   const ilk = metin.split(/\r?\n/).find(s => s.trim()) || "";
