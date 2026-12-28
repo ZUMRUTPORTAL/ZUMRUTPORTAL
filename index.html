@@ -1476,6 +1476,27 @@ td {
 .araba-bas { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; text-align: left; }
 .araba-bas b { display: block; font-size: 17px; color: #25313b; }
 .araba-bas small { color: #64748b; font-size: 13px; }
+.araba.yuklenen { border: 2px dashed #f59e0b; background: #fffbeb; }
+.araba.duzelt { border-color: #178968; background: #ecfdf5; }
+.araba.duzelt .sure { display: inline; color: #b0070f; font-size: 16px; font-variant-numeric: tabular-nums; }
+.araba-durum { margin-top: 8px; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+.araba-liste { list-style: none; margin: 8px 0 0; padding: 0; }
+.araba-liste li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e2e7eb; text-align: left; }
+.araba-liste li:last-child { border-bottom: 0; }
+.araba-liste span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.araba-liste small { display: block; color: #64748b; font-size: 13px; }
+.araba-liste strong { text-align: right; }
+.araba-liste .farkli strong { color: #b91c1c; }
+.yuk { margin-top: 10px; padding: 10px; border-radius: 10px; background: #fff; border: 1px solid #fde68a; }
+.yuk-bas { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; text-align: left; font-size: 14px; }
+.yuk-bas span { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+.yuk-bas .btn-inline { margin-top: 0; min-height: 40px; }
+.araba-eksik { margin-top: 8px; text-align: left; font-size: 14px; }
+.araba-eksik summary { padding: 8px 0; color: #475569; cursor: pointer; }
+.araba-eksik div { padding: 6px 0; }
+.koli-kalem { flex: none; width: 42px; height: 42px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; font-size: 17px; cursor: pointer; }
+#eksikSubeAd { white-space: pre-line; max-height: 48vh; overflow-y: auto; overflow-wrap: anywhere; }
+#eksikSubeAd:not(:empty) { text-align: left; }
 .foto-ac { border: 1px solid #94a3b8; border-radius: 8px; background: #fff; padding: 5px 9px; font-size: 13px; font-weight: 700; color: #334155; cursor: pointer; }
 #koliFotoGoster { display: block; max-width: 100%; max-height: 170px; margin: 8px auto; border-radius: 10px; }
 .koli-fark { margin-top: 5px; color: #b91c1c; font-weight: 700; }
@@ -1728,8 +1749,9 @@ td {
     </div>
     <div class="card">
       <div id="eksikFarkKutu"></div>
-      <button class="btn btn-warn" id="btnEkstra" style="display:none" onclick="ekstraAc()">➕ Ekstra transfer gönder (istek olmadan)</button>
+      <button class="btn btn-warn" id="btnEkstra" style="display:none" onclick="ekstraAc()">➕ Arabaya ürün yükle (eksik yazılmadan)</button>
       <div class="tabs iki-sekme" id="eksikSekmeler"></div>
+      <div id="arabaYukleme"></div>
       <div id="eksikListe"></div>
       <div id="teslimKontrol"></div>
       <button class="btn btn-gray" id="btnEksikBitenler" onclick="eksikBitenlerDegistir()">✅ Tamamlananları göster / gizle</button>

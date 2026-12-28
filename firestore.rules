@@ -112,17 +112,22 @@ service cloud.firestore {
      && request.resource.data.get('istenen', []) is list && request.resource.data.get('istenen', []).size() <= 60
      && request.resource.data.durum == 'acik' && request.resource.data.cevaplar == []
      && request.resource.data.createdAt == request.time;
-   // İstek olmadan gönderilen mal: doğrudan yolda başlar, yazan gönderenin kendisidir.
-   allow create: if activeUser() && request.resource.data.uid == request.auth.uid && request.resource.data.gonderenUid == request.auth.uid
-     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt','ekstra','gonderilen','gonderenUid','gonderen','gonderAt','araba'])
-     && request.resource.data.ekstra == true && request.resource.data.durum == 'yolda' && request.resource.data.cevaplar == [] && gecerliSube(request.resource.data.subeId)
+   // İstek olmadan arabaya yüklenen mal; yazan yükleyenin kendisidir. (yolda: sayfasını yenilememiş telefonlar doğrudan gönderir.)
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt','ekstra','gonderilen','gonderenUid','gonderen','gonderAt','araba','yukleyenUid','yukleyen','yukleAt'])
+     && request.resource.data.ekstra == true && request.resource.data.cevaplar == [] && gecerliSube(request.resource.data.subeId)
+     && (request.resource.data.durum == 'yukleniyor'
+       ? request.resource.data.yukleyenUid == request.auth.uid && request.resource.data.yukleAt == request.time && !request.resource.data.keys().hasAny(['gonderenUid','gonderAt'])
+       : request.resource.data.durum == 'yolda' && request.resource.data.gonderenUid == request.auth.uid && request.resource.data.gonderAt == request.time)
      && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
      && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
      && request.resource.data.araba is string && request.resource.data.araba.size() <= 40
-     && request.resource.data.createdAt == request.time && request.resource.data.gonderAt == request.time;
-   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor() || eksikKontrol() || eksikIptal());
-   // Personel yalnız açık ve hakkında eksik teslim raporu bekleyen olmayan kendi kaydını siler: rapor silinerek kaybolmasın.
-   allow delete: if activeUser() && eksikSahibi() && (isAdmin() || (resource.data.durum == 'acik' && resource.data.get('farkDurum', '') != 'acik'));
+     && request.resource.data.createdAt == request.time;
+   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor() || eksikKontrol() || eksikIptal()
+     || eksikYukle() || eksikYolaCik() || eksikGeriCek() || eksikIndir() || eksikDuzelt());
+   // Personel yalnız açık ve hakkında eksik teslim raporu bekleyen olmayan kendi kaydını siler: rapor silinerek kaybolmasın. Yola çıkmamış ekstra yükünü de indirebilir.
+   allow delete: if activeUser() && eksikSahibi() && (isAdmin() || (resource.data.durum == 'acik' && resource.data.get('farkDurum', '') != 'acik')
+     || (resource.data.durum == 'yukleniyor' && resource.data.get('ekstra', false) == true));
    function eksikSahibi(){return resource.data.uid == request.auth.uid || (isAdmin() && (tumSube() || resource.data.subeId == mySube()));}
    function eksikDegisen(){return request.resource.data.diff(resource.data).affectedKeys();}
    // Sona tek cevap eklenir, önceki cevaplar aynen kalır, cevap kendi adına yazılır.
@@ -150,10 +155,44 @@ service cloud.firestore {
       && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
       && request.resource.data.gonderenUid == request.auth.uid && request.resource.data.gonderAt == request.time;
    }
+   // ARABA: ürün önce arabaya yüklenir. Yola çıkana kadar yalnız yükleyen ve yönetici düzenler (eksikYukle) ya da indirir (eksikIndir).
+   function eksikYukle(){
+    return resource.data.durum in ['acik','yukleniyor'] && request.resource.data.durum == 'yukleniyor'
+      && eksikDegisen().hasOnly(['durum','ad','ana','anaUid','anaAd','anaAt','gonderilen','araba','yukleyenUid','yukleyen','yukleAt'])
+      && (resource.data.durum == 'acik'
+        ? request.resource.data.yukleyenUid == request.auth.uid && !eksikDegisen().hasAny(['ad'])
+        : (resource.data.yukleyenUid == request.auth.uid || isAdmin()) && !eksikDegisen().hasAny(['yukleyenUid','yukleyen','araba'])
+          && (!eksikDegisen().hasAny(['ad']) || (resource.data.get('ekstra', false) == true && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120)))
+      && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
+      && request.resource.data.araba is string && request.resource.data.araba.size() > 0 && request.resource.data.araba.size() <= 40 && request.resource.data.yukleAt == request.time;
+   }
+   function eksikIndir(){
+    return resource.data.durum == 'yukleniyor' && request.resource.data.durum == 'acik' && !(resource.data.get('ekstra', false) == true) && (resource.data.yukleyenUid == request.auth.uid || isAdmin())
+      && eksikDegisen().hasOnly(['durum','gonderilen','araba','yukleyenUid','yukleyen','yukleAt']) && !request.resource.data.keys().hasAny(['gonderilen','araba','yukleyenUid','yukleAt']);
+   }
+   // "Yola çık": yük artık değişmez, karşı şube teslim alır. Gönderen, teslim alınmadan arabayı geri çekebilir.
+   function eksikYolaCik(){
+    return resource.data.durum == 'yukleniyor' && request.resource.data.durum == 'yolda' && eksikDegisen().hasOnly(['durum','gonderenUid','gonderen','gonderAt'])
+      && request.resource.data.gonderenUid == request.auth.uid && request.resource.data.gonderAt == request.time;
+   }
+   function eksikGeriCek(){
+    return resource.data.durum == 'yolda' && request.resource.data.durum == 'yukleniyor' && (resource.data.gonderenUid == request.auth.uid || isAdmin())
+      && eksikDegisen().hasOnly(['durum','gonderenUid','gonderen','gonderAt','yukleyenUid','yukleyen','araba']) && !request.resource.data.keys().hasAny(['gonderenUid','gonderAt'])
+      && request.resource.data.yukleyenUid == resource.data.get('yukleyenUid', resource.data.gonderenUid) && request.resource.data.araba is string && request.resource.data.araba.size() > 0 && request.resource.data.araba.size() <= 40;
+   }
+   // Teslim alan sayımını 5 dakika içinde düzeltir (1 dakika yavaş internet payı). İlk sayım kayıtta kalır, yönetici yeniden kontrol eder.
+   function eksikDuzelt(){
+    return resource.data.durum == 'tamam' && request.resource.data.durum == 'tamam' && resource.data.tamamUid == request.auth.uid && 'gonderilen' in resource.data
+      && request.time < resource.data.tamamAt + duration.value(6, 'm') && request.resource.data.duzeltAt == request.time
+      && eksikDegisen().hasOnly(['gelen','farkDurum','ilkGelen','duzeltAt','yeniden','kontrol']) && request.resource.data.kontrol == 'bekliyor'
+      && request.resource.data.ilkGelen == resource.data.get('ilkGelen', resource.data.gelen) && request.resource.data.get('farkDurum', 'acik') == 'acik'
+      && request.resource.data.gelen is list && request.resource.data.gelen.size() > 0 && request.resource.data.gelen.size() <= 60
+      && (request.resource.data.gelen.size() == resource.data.gonderilen.size() || request.resource.data.get('farkDurum', '') == 'acik');
+   }
    // Listeye dönüş: gönderen vazgeçer; teslim alacak kişi "gelmedi" derse gönderilenler rapora yazılır (yönetici görür). Teslim alınmış malı yalnız yönetici geri açar.
    function eksikDonus(){
     return request.resource.data.durum == 'acik'
-      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba','farkDurum','gelmedi','kontrol','kontrolEden','kontrolAt'])
+      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba','farkDurum','gelmedi','kontrol','kontrolEden','kontrolAt','yukleyenUid','yukleyen','yukleAt','ilkGelen','duzeltAt','yeniden'])
       && !('tamamAt' in request.resource.data) && !('gonderAt' in request.resource.data)
       && !(resource.data.get('ekstra', false) == true)
       && (resource.data.durum == 'yolda'
@@ -182,7 +221,7 @@ service cloud.firestore {
    }
    function eksikTamam(){
     return resource.data.durum in ['acik','yolda'] && request.resource.data.durum == 'tamam'
-      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','farkDurum','kontrol']) && (!eksikDegisen().hasAny(['kontrol']) || request.resource.data.kontrol == 'bekliyor')
+      && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','farkDurum','kontrol','yeniden']) && (!eksikDegisen().hasAny(['kontrol']) || request.resource.data.kontrol == 'bekliyor')
       && (!eksikDegisen().hasAny(['farkDurum']) || request.resource.data.farkDurum == 'acik')
       // Çeşit sayısı tutmuyorsa rapor zorunlu
       && (resource.data.durum == 'acik' || request.resource.data.gelen.size() == resource.data.gonderilen.size() || request.resource.data.get('farkDurum', '') == 'acik')
