@@ -1951,6 +1951,7 @@ async function manavKaydet() {
 
 // Etiket programı için: satış fiyatı değişen ürün, indirilen Excel'de "Grup Adı -2" = ETİKET ile gelir.
 const ETIKET_ISARETI = "ETİKET";
+const OZELKOD = ["ETIKET", "HATIPSTOK"];   // indirilen Excel'de her ürünün Özelkod-1 ve Özelkod-2 değeri (stok programının sütun adları)
 function etiketMi(f) { return !!f && f.e === tarihYmd(new Date()); }   // stok listesinde: fiyatı bugün değişen
 
 async function stokListesiIndir() {
@@ -1965,10 +1966,10 @@ async function stokListesiIndir() {
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
   const satirlar = Object.keys(urunler).map(b => {
     const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f, b);
-    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup];
+    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, ...OZELKOD];
   });
-  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu"]].concat(satirlar));
-  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 30 }];
+  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Özelkod-1", "Özelkod-2"]].concat(satirlar));
+  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 22 }, { wch: 12 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
   XLSX.writeFile(wb, "Stok_Listesi_" + (urunListeId ? buyukAd(subeAdi(urunListeId)) + "_" : "") + tarihYmd(new Date()) + ".xlsx");
@@ -3464,7 +3465,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -3474,7 +3475,7 @@ function excelBilgisi(ad, f, barkod) {
   const o = urunCozumle(ad || "", String(barkod || "")), manav = o.ana === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
   let kdv = o.kdv;
   if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.ana === "KITAP" && f.k === 0 ? 0 : "");
-  return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : o.grup, kdv };
+  return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : genelGrup(o.grup, o.ana), kdv };
 }
 
 function satirlariHazirla(f, fiyatlar) {
@@ -3499,7 +3500,8 @@ function satirlariHazirla(f, fiyatlar) {
     kalemKg(k) ? "KG" : "Adet",
     kt.marka,
     kt.grup,
-    kalemKayitsiz(k, faturaSubeId(f)) ? "KAYITSIZ" : ""
+    kalemKayitsiz(k, faturaSubeId(f)) ? "KAYITSIZ" : "",
+    ...OZELKOD
     ];
   });
 }
