@@ -185,6 +185,8 @@ function hataMetni(e) {
     "auth/invalid-email": "E-posta adresini kontrol edin.",
     "auth/email-already-in-use": "Bu e-posta zaten kayıtlı.",
     "auth/weak-password": "Şifre en az 8 karakter olmalı.",
+    "auth/requires-recent-login": "Güvenlik için çıkış yapıp yeniden girin, sonra tekrar deneyin.",
+    "auth/user-token-expired": "Oturumunuz yenilendi. Yeniden giriş yapın.",
     "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
     "auth/network-request-failed": "İnternet bağlantısını kontrol edin.",
     "permission-denied": "Firestore güvenlik kuralları veya kullanıcı yetkileri eksik.",
@@ -220,6 +222,83 @@ async function sifreSifirlamaIste() {
   } catch (e) {
     girisHatasi(hataMetni(e));
   }
+}
+
+/* E-POSTA DOĞRULAMA: şifre sıfırlama yalnız gerçek e-postaya ulaşır; uydurma adres başkasının olabilir, o kişi şifreyi sıfırlayıp girebilir.
+   Adres, gelen bağlantıya basılınca değişir: yanlış yazılan adres hesabı kilitlemez. Doğrulanan adres profile yazılır, yönetici panelde görür. */
+async function epostaDurumuYaz(p) {
+  const u = auth.currentUser;
+  if (!u || !u.emailVerified || (p.emailDogru === true && p.email === u.email)) return;
+  try {
+    await u.getIdToken(true);   // kural, oturum belirtecindeki doğrulanmış adrese bakar
+    await db.collection("profiles").doc(u.uid).update({ email: u.email, emailDogru: true });
+  } catch (e) { console.warn("E-posta durumu yazılamadı:", e); }
+}
+// Doğrulanana kadar günde bir kez sorulur.
+function epostaSor() {
+  const u = auth.currentUser, gun = new Date().toDateString();
+  $("btnEposta").textContent = u && !u.emailVerified ? "⚠️ E-postam" : "E-postam";
+  if (!u || u.emailVerified || !aktifKullanici || Depo.oku("zumrut_eposta_soruldu_" + u.uid, "") === gun) return;
+  Depo.yaz("zumrut_eposta_soruldu_" + u.uid, gun);
+  epostaModalAc();
+}
+let epostaYeni = "";   // bağlantı bekleyen yeni adres
+function epostaModalAc() {
+  const u = auth.currentUser;
+  if (!u) return;
+  $("epostaSimdiki").textContent = u.email + (u.emailVerified ? " ✅ doğrulandı" : " ⚠️ doğrulanmadı");
+  $("epostaAciklama").textContent = u.emailVerified ? "Şifrenizi unutursanız sıfırlama bağlantısı bu adrese gelir."
+    : "Kendi gerçek e-postanız olmalı. Şifrenizi unutursanız sıfırlama bağlantısı buraya gelir. Adres başkasınınsa hesabınıza o kişi girebilir.";
+  $("btnEpostaDogrula").style.display = u.emailVerified ? "none" : "";
+  $("btnEpostaBaska").style.display = "";
+  $("epostaForm").style.display = $("btnEpostaKontrol").style.display = "none";
+  $("yeniEposta").value = $("epostaSifre").value = $("epostaMesaj").textContent = "";
+  $("btnEpostaSonra").textContent = u.emailVerified ? "Kapat" : "Sonra";
+  epostaYeni = "";
+  $("epostaModal").style.display = "flex";
+}
+function epostaModalKapat() { $("epostaModal").style.display = "none"; $("epostaSifre").value = ""; }
+function epostaFormAc() { $("epostaForm").style.display = ""; $("btnEpostaBaska").style.display = "none"; $("yeniEposta").focus(); }
+function epostaGitti(adres) {
+  $("epostaMesaj").textContent = "📨 " + adres + " adresine bağlantı gönderildi. E-postanızı açıp bağlantıya basın, sonra buraya dönün. Gelmediyse Spam / Gereksiz klasörüne bakın.";
+  $("btnEpostaDogrula").style.display = $("btnEpostaBaska").style.display = $("epostaForm").style.display = "none";
+  $("btnEpostaKontrol").style.display = "";
+}
+async function epostaIslem(dugme, is) {
+  const d = $(dugme);
+  d.disabled = true;
+  try { await is(); } catch (e) { $("epostaMesaj").textContent = "❌ " + (e && e.code ? hataMetni(e) : e.message); } finally { d.disabled = false; }
+}
+function epostaDogrulaGonder() {
+  return epostaIslem("btnEpostaDogrula", async () => { const u = auth.currentUser; await u.sendEmailVerification(); epostaYeni = ""; epostaGitti(u.email); });
+}
+function epostaDegistir() {
+  return epostaIslem("btnEpostaDegistir", async () => {
+    const u = auth.currentUser, yeni = $("yeniEposta").value.trim().toLowerCase(), sifre = $("epostaSifre").value;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(yeni)) throw new Error("E-posta adresini kontrol edin.");
+    if (yeni === String(u.email).toLowerCase()) throw new Error("Bu zaten kayıtlı adresiniz. Yukarıdaki düğmeyle doğrulayın.");
+    if (!sifre) throw new Error("Portal şifrenizi yazın.");
+    await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, sifre));
+    await u.verifyBeforeUpdateEmail(yeni);
+    $("epostaSifre").value = "";
+    epostaYeni = yeni;
+    epostaGitti(yeni);
+  });
+}
+function epostaKontrol() {
+  return epostaIslem("btnEpostaKontrol", async () => {
+    const u = auth.currentUser, yeni = epostaYeni;
+    // Adres değişince Firebase eski oturumu kapatır: yeni adresle bir kez girilir.
+    const yenidenGir = async () => { epostaModalKapat(); await cikisYap(); $("loginEmail").value = yeni; alert("✅ E-postanız değişti. Bundan sonra " + yeni + " adresiyle ve aynı şifreyle girin."); };
+    try { await u.reload(); } catch (e) { if (yeni && /user-token-expired|user-not-found|invalid-user-token/.test(e.code)) return yenidenGir(); throw e; }
+    const s = auth.currentUser;
+    if (yeni && String(s.email).toLowerCase() === yeni) return yenidenGir();
+    if (yeni || !s.emailVerified) throw new Error("Bağlantıya henüz basılmamış görünüyor. E-postanızdaki bağlantıya basıp yeniden deneyin.");
+    await epostaDurumuYaz({});
+    epostaSor();
+    epostaModalKapat();
+    uyari("✅ E-postanız doğrulandı");
+  });
 }
 
 async function bulutFaturalariYukle() {
@@ -296,6 +375,7 @@ async function profileYukle(user) {
     }
     portalOzetCiz();
     firebaseKaydet();
+    epostaDurumuYaz(p).then(epostaSor);
   } catch (e) {
     yuklenenUid = "";
     aktifKullanici = null;
@@ -715,7 +795,7 @@ async function adminKullaniciTablosuCiz() {
 
     return '<tr>' +
       '<td><b>' + esc(u.ad) + '</b></td>' +
-      '<td>' + esc(u.email) + '</td>' +
+      '<td>' + esc(u.email) + '<br><small style="font-weight:700;color:' + (u.emailDogru === true ? "#137a5e" : "#b45309") + '">' + (u.emailDogru === true ? "✅ Doğrulandı" : "⚠️ Doğrulanmadı") + '</small></td>' +
       '<td><span class="badge">' + esc(String(u.role || "personel").toUpperCase()) + '</span> ' + durumRozet + ' ' +
         '<span class="badge">🏬 ' + esc(subeAdi(profilSubeId(u))) + '</span> ' +
         (u.id === aktifKullanici.id ? '' : '<button class="btn-del" style="background:#1d6fd6;margin-top:4px;" onclick="personelRolDegistir(\'' + esc(u.id) + '\')">' + (u.role === "admin" ? "Personel Yap" : "Yönetici Yap") + '</button>') +
@@ -749,6 +829,7 @@ async function personelEkle() {
       ad, email, role, active: true, subeId,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
+    c.user.sendEmailVerification().catch(() => {});   // gelmezse personel "E-postam" düğmesinden yeniden ister
     islemKaydet("personel_ekle", ad + " (" + role + ", " + subeAdi(subeId) + ") eklendi", c.user.uid);
     await personelAuth.signOut();
     $("yeniPersonelAd").value = "";
