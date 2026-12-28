@@ -27,6 +27,7 @@ function listedenSec(r) {
   const { l, yer, H } = liste[r.kod.length], n = r.serit, T = r.T; let a = 1e9, b = 1e9, en = -1;
   for (let q = 0, p = 0; q < l.length; q++, p += H) { let t = 0; for (let i = 0; i < H; i++) t += T[yer[p + i]]; if (t < a) { b = a; a = t; en = q; } else if (t < b) b = t; }
   if (en < 0) return null;
+  if (H === 8 && l[en] !== r.kod) return null;   // kısa barkodda sağlama zayıf: bulanık uzun barkod kısa sanılıp listeden benzeri seçilebilir
   const kanit = []; for (let i = 0; i < H; i++) { const o = i * 20, d = Array.from(T.slice(o, o + (H === 12 && i < 6 ? 20 : 10))).sort((x, y) => x - y); kanit.push((d[d.length >> 1] - T[yer[en * H + i]]) / n); }
   kanit.sort((x, y) => x - y);
   const fark = (b - a) / n / (H === 8 ? 1.5 : 1), geri = (a - kodSec(T, H).t * H / 12) / n;
