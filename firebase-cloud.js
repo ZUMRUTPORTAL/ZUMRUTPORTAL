@@ -184,7 +184,7 @@ function hataMetni(e) {
     "auth/wrong-password": "E-posta veya şifre hatalı.",
     "auth/invalid-email": "E-posta adresini kontrol edin.",
     "auth/email-already-in-use": "Bu e-posta zaten kayıtlı.",
-    "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+    "auth/weak-password": "Şifre en az 8 karakter olmalı.",
     "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
     "auth/network-request-failed": "İnternet bağlantısını kontrol edin.",
     "permission-denied": "Firestore güvenlik kuralları veya kullanıcı yetkileri eksik.",
@@ -740,7 +740,7 @@ async function personelEkle() {
   if (role !== "admin" && subeId === "tum" && !confirm("Bu personele 'Tüm Şubeler' yetkisi verilsin mi? Personel iki şubenin de kendi kayıtlarını görebilir.")) return;
   if (!subeId) subeId = role === "admin" ? "tum" : "osmangazi";
   if (!ad || !email || !sifre) { alert("Ad, e-posta ve başlangıç şifresi girin."); return; }
-  if (sifre.length < 6) { alert("Şifre en az 6 karakter olmalı."); return; }
+  if (sifre.length < 8) { alert("Şifre en az 8 karakter olmalı."); return; }
   // Giriş hesabı açılmadan önce denetlenir: kurallar reddederse profilsiz hesap kalmasın.
   if (!tumSube() && (role !== "personel" || subeId !== aktifKullanici.subeId)) { alert("Yalnızca kendi şubenize personel ekleyebilirsiniz."); return; }
   try {

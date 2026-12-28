@@ -29,9 +29,13 @@ service cloud.firestore {
   match /profiles/{uid} {
    allow get: if isAdmin() || (activeUser() && request.auth.uid == uid) || (signedIn() && request.auth.uid == uid && uid == 'g5Xh05fD0zcsWoa04nrrcKCH5me2');
    allow list: if isAdmin();
-   allow create: if isAdmin() || (signedIn() && request.auth.uid == uid && uid == 'g5Xh05fD0zcsWoa04nrrcKCH5me2' && request.resource.data.keys().hasOnly(['ad','email','role','active']) && request.resource.data.role == 'admin' && request.resource.data.active == true && request.resource.data.email == request.auth.token.email);
-   allow update: if isAdmin();
-   allow delete: if isAdmin() && resource.data.role == 'personel';
+   // Şubeye bağlı yönetici yalnız kendi şubesinin personelini ekler ve değiştirir; yönetici yetkisi veremez, kendi yetkisini değiştiremez.
+   function profilSube(d){return d.get('subeId', d.role == 'admin' ? 'tum' : 'osmangazi');}
+   function kendiPersoneli(d){return tumSube() || (d.role == 'personel' && profilSube(d) == mySube());}
+   allow create: if (isAdmin() && kendiPersoneli(request.resource.data)) || (signedIn() && request.auth.uid == uid && uid == 'g5Xh05fD0zcsWoa04nrrcKCH5me2' && request.resource.data.keys().hasOnly(['ad','email','role','active']) && request.resource.data.role == 'admin' && request.resource.data.active == true && request.resource.data.email == request.auth.token.email);
+   allow update: if isAdmin() && ((kendiPersoneli(resource.data) && kendiPersoneli(request.resource.data))
+     || (request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ad'])));
+   allow delete: if isAdmin() && resource.data.role == 'personel' && kendiPersoneli(resource.data);
   }
 
   // Ürün listesi iki şube için ortaktır. Yazma: yönetici veya "ürün listesi düzenleme" yetkili personel.
