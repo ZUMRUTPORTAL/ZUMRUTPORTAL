@@ -300,7 +300,8 @@ let gecmis = [];
 // Her rakam görüntüde desteklenmeli (enaz, enc): desteksiz rakamı sağlama hanesi doldurur, başka bir rakam da bozuksa geçerli ama yanlış kod çıkar.
 // Uyum kötüyse (ort > 16) titremiş görüntüde bütün şeritler aynı yanlışı söyleyebiliyor: o kareye inanılmaz.
 const UYUM = 16;
-const guvenli = k => k.ort <= UYUM && k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= 1 && k.enc <= 4.2;
+// En zayıf rakamın üstünlüğü en kötü rakamın hatasından belirgin küçükse çok bulanık barkodda kod kayarak tümden yanlış çıkabiliyor (dokuz şerit de aynısını söyler): zor okuyucuya bırakılır.
+const guvenli = k => k.ort <= UYUM && k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= 1 && k.enc <= 4.2 && k.enaz >= 0.7 * k.enc;
 // Başka bir okuyucu (ZBar / telefonun kendisi) bağımsız olarak aynı kodu bulduysa daha küçük fark yeter.
 const teyitli = k => k.ort <= UYUM && k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort) && k.enaz >= 0.5;
 
