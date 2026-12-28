@@ -126,14 +126,47 @@ function dalgaDuzelt(w, Y) {
 function dalgaEan(g, W, H, b) { cizgiDuzelt = dalgaDuzelt; try { return seritEan(g, W, H, b); } finally { cizgiDuzelt = null; } }
 
 /* Bir karenin bütün denemeleri, hızlıdan ağıra. Dönüş: adaylar [{ yol, kod, guven, ... }]; biri açıkça okunduysa gerisine bakılmaz. */
-const seritKesin = r => !r.yanda && r.serit >= (r.hane === 8 ? 3 : 2) && r.fark >= (r.hane === 8 ? 20 : 14) && r.guven >= Math.max(4, 0.4 * r.ort) && r.enaz >= 1 && r.enc <= 4.2;
+const seritKesin = r => !r.yanda && r.ort <= UYUM && r.serit >= (r.hane === 8 ? 3 : 2) && r.fark >= (r.hane === 8 ? 20 : 14) && r.guven >= Math.max(4, 0.4 * r.ort) && r.enaz >= 1 && r.enc <= 4.2;
 function zorCoz(g, W, H, b, ters, hepsi) {
   if (ters) { const t = new Uint8Array(g.length); for (let i = 0; i < g.length; i++) t[i] = 255 - g[i]; g = t; }
-  const out = [], d = duzlestir(g, W, H, b), dene = (yol, f, ...a) => { const r = f(...a); if (r) out.push({ yol, ...r }); return !hepsi && r && yol !== "sablon" && seritKesin(r); };
+  const out = [], dene = (yol, f, ...a) => { const r = f(...a); if (r) out.push({ yol, ...r }); return !hepsi && r && yol !== "sablon" && seritKesin(r); };
+  if (dene("net", netEan, g, W, H, b)) return out;
+  const d = duzlestir(g, W, H, b);
   if (d && d.egri > 0.07) { if (dene("egik", seritEan, d.g, d.W, d.H, d.b) || dene("egikDalga", dalgaEan, d.g, d.W, d.H, d.b)) return out; }
   if (dene("dalga", dalgaEan, g, W, H, b)) return out;
   const [G, GW, GH, GB] = d && d.egri > 0.12 ? [d.g, d.W, d.H, d.b] : [g, W, H, b];
   if (dene("yanki", yankiEan, G, GW, GH, GB)) return out;
   dene("sablon", sablonEan, G, GW, GH, GB, 1);
   return out;
+}
+
+/* NETLENMEMİŞ GÖRÜNTÜ (çok yakın, çok uzak): bütün şeritler aynı kadar bulanıktır. Her şerit olabildiğince çok satırın ortalamasıdır, gürültü azalınca bulanıklık daha çok geri alınır.
+   Bulanıklık ışıkta oluşur, kamera görüntüyü sonra gamma eğrisiyle kaydeder: geri almadan önce ışık düzeyine dönülür (us 2.2); 1: dönülmeden. */
+const netUs = (p, us) => { if (us === 1) return p; const o = new Float32Array(p.length); for (let i = 0; i < o.length; i++) o[i] = 255 * Math.pow(Math.max(0, p[i]) / 255, us); return o; };
+/* kirp() çok bulanık barkodun soluk çizgili ucunu yazı sanıp kesebilir: önce kesilmeden denenir. */
+function netEan(g, W, H, b0) {
+  let r = netCoz(g, W, H, { ...b0 }, 1); if (r && seritKesin(r)) return r;
+  if (b0.genis) { const q = netCoz(g, W, H, { ...b0, ...b0.genis }, 1); if (q && seritKesin(q)) return q; if (!r || q && q.guven > r.guven) r = q; }
+  const c = { ...b0 }; kirp(g, W, H, c); if (c.u1 - c.u0 > 0.96 * (b0.u1 - b0.u0)) return r;
+  const q = netCoz(g, W, H, c, 1); return !r || q && q.guven > r.guven ? q : r;
+}
+function netCoz(g, W, H, b, kirpma) {
+  const st = satirlar(g, W, H, b, { serit: 5, yari: 48, kirpma }), n = st[0].n, br = st[0].m / st[0].adim, pen = Math.round(16 * br), t1 = new Float32Array(n), t2 = new Float32Array(n), c = new Uint8Array(n), den = new Map(); let en = null;
+  const P = {}, S = {};
+  const hazir = (us, s) => { const k = us + "|" + s; if (S[k]) return S[k]; tayf(P[k] = netUs(st[s].prof, us), n); return S[k] = [Float64Array.from(sR), Float64Array.from(sI)]; };
+  const bak = l => {   // l: iki süzgeç birden [[tur, r, nsr, us], ...]
+    l = l.filter(a => !den.has(a.join()));
+    for (let i = 0; i < l.length; i += 2) {
+      const a = l[i], d = l[i + 1] && l[i + 1][3] === a[3] ? l[i + 1] : a, A = { v: a, e: [], t: 0 }, D = { v: d, e: [], t: 0 }; if (d === a && l[i + 1]) i--;
+      const f1 = suzgec(a[0], a[1] * br, a[2]), f2 = d === a ? f1 : suzgec(d[0], d[1] * br, d[2]);
+      for (let s = 0; s < st.length; s++) {
+        const [x, y] = hazir(a[3], s); sR.set(x); sI.set(y); tersine(f1, f2, n, t1, t2);
+        for (const [t, q] of d === a ? [[t1, A]] : [[t1, A], [t2, D]]) { dengele(t, n, pen, c, 0); const e = satirCoz(c, 0, n); q.e.push(e); q.t += e ? Math.min(30, e.t) : 30; }
+      }
+      for (const q of d === a ? [A] : [A, D]) { den.set(q.v.join(), q); if (!en || q.t < en.t) en = q; }
+    }
+  };
+  for (const us of [1, 2.2]) for (const nsr of [1e-3, 1e-4]) { const l = []; for (let r = 0.4; r < 2.75; r += 0.16) l.push(["d", +r.toFixed(2), nsr, us]); for (let r = 0.8; r < 2.4; r += 0.22) l.push(["k", +r.toFixed(2), nsr, us]); bak(l); }
+  for (const d of [0.08, 0.04]) { const [a, r, q, us] = en.v; bak([[a, +(r - d).toFixed(2), q, us], [a, +(r + d).toFixed(2), q, us], [a, r, q / 3, us], [a, r, q * 3, us]]); }
+  return seritTopla(st.map((s, i) => ({ e: en.e[i], v: s.v, s })), b, W, H, { ayar: en.v });
 }

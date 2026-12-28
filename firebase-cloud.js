@@ -2263,6 +2263,7 @@ async function zoomUygula(acik) {
   try {
     const t = document.querySelector("#reader video").srcObject.getVideoTracks()[0];
     await t.applyConstraints({ advanced: [{ zoom: acik ? 2 : Math.max(1, t.getCapabilities().zoom.min) }] });
+    if (kameraOkuyucu) kameraOkuyucu.zoomIlk = 0;   // otomatik yakınlaştırma bundan sonra kullanıcının seçtiği duruma döner
     $("btnZoom").dataset.acik = acik ? "1" : "";
     $("btnZoom").innerText = acik ? "🔍 2x: Açık" : "🔍 2x Yakınlaştır";
   } catch (e) {}

@@ -23,6 +23,7 @@ function tersOlasiligi(g, W, H, b) {
    en iyiden neredeyse kötü olmamalı (geri). Ayrıca her rakamı görüntüde gerçekten desteklenmeli (kanıt: rakamın puanı, öteki rakamların ortancasından ne kadar iyi):
    etiketle kapanmış rakamlar listeden tahmin edilirse, listede olmayan ürün benzer barkodlu komşusu sanılır. Tek rakam kapalıysa onu sağlama hanesi belirler. */
 function listedenSec(r) {
+  if (r.yol !== "sablon" && r.serit < 2) return null;   // tek şerit bozuksa benzer barkodlu başka ürünü seçtirir
   const { l, yer, H } = liste[r.kod.length], n = r.serit, T = r.T; let a = 1e9, b = 1e9, en = -1;
   for (let q = 0, p = 0; q < l.length; q++, p += H) { let t = 0; for (let i = 0; i < H; i++) t += T[yer[p + i]]; if (t < a) { b = a; a = t; en = q; } else if (t < b) b = t; }
   if (en < 0) return null;

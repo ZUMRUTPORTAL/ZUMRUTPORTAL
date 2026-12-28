@@ -63,6 +63,7 @@ function bolgeBul(g, W, H) {
     b.puan = Math.sqrt(uye.length) * dolu * (1.15 - mrk) * Math.min(1, (b.u1 - b.u0) / 200); out.push(b);
   }
   out.sort((a, b) => b.puan - a.puan);
+  const ham = out.map(b => ({ ...b }));
   // Ortasında geniş çizgi/boşluk olan barkod iki parça görünebilir: aynı açılı, yan yana parçalar birleştirilir.
   for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
     const a = out[i], b = out[j], u = Math.max(a.u1 - a.u0, b.u1 - b.u0);
@@ -71,7 +72,19 @@ function bolgeBul(g, W, H) {
     if (ara > u * 0.25 || v < 0.6 * Math.max(a.v1 - a.v0, b.v1 - b.v0)) continue;
     a.u0 = Math.min(a.u0, b.u0); a.u1 = Math.max(a.u1, b.u1); a.v0 = Math.max(a.v0, b.v0); a.v1 = Math.min(a.v1, b.v1); a.puan += b.puan; out.splice(j, 1); j = i;
   }
-  return out.sort((a, b) => b.puan - a.puan).slice(0, 2);
+  const son = out.sort((a, b) => b.puan - a.puan).slice(0, 2);
+  for (const b of son) b.genis = genislet(b, ham);
+  return son;
+}
+/* Çok bulanık barkodun soluk yerleri boş görünür, uzak kalan parçaları ayrı bölge olur: aynı doğrultudaki bütün parçaları kaplayan alan (barkod-egri.js dener); fark yoksa null. */
+function genislet(b, ham) {
+  const g = { ...b };
+  for (let tur = 0; tur < 3; tur++) for (const q of ham) {
+    if (Math.abs(Math.sin(q.aci - b.aci)) > 0.12 || Math.cos(q.aci - b.aci) < 0 || Math.max(g.u0, q.u0) - Math.min(g.u1, q.u1) > 0.45 * (g.u1 - g.u0)) continue;
+    if (Math.min(b.v1, q.v1) - Math.max(b.v0, q.v0) < 0.6 * Math.min(b.v1 - b.v0, q.v1 - q.v0) || q.v1 - q.v0 < 0.4 * (b.v1 - b.v0)) continue;
+    g.u0 = Math.min(g.u0, q.u0); g.u1 = Math.max(g.u1, q.u1);
+  }
+  return g.u1 - g.u0 > 1.06 * (b.u1 - b.u0) ? { u0: g.u0, u1: g.u1 } : null;
 }
 
 /* (u,v) çerçevesinde, verilen açıyla bir şeridin çizgi boyunca ortalaması. adim: örnek aralığı (piksel). */
@@ -107,7 +120,7 @@ function kirp(g, W, H, b) {
 
 /* Bölgeyi boyuna şeritlere ayırır; her şeridin çizgi boyunca ortalaması alınmış parlaklık eğrisini verir. */
 function satirlar(g, W, H, b, ayar) {
-  kirp(g, W, H, b);
+  if (!ayar.kirpma) kirp(g, W, H, b);
   const L = b.u1 - b.u0, m = L / 95, pay = 9 * m, topl = L + 2 * pay;
   const adim = Math.max(0.35, topl / 1500), n = Math.min(1900, Math.floor(topl / adim)), prof = new Float32Array(n), gec = new Float32Array(n);
   const yuk = Math.max(4, b.v1 - b.v0), adet = Math.max(1, Math.min(ayar.serit, Math.floor(yuk / 10))), out = [];
@@ -285,9 +298,11 @@ function rakamPayi(kod, T, H) {
 let gecmis = [];
 // Ortalama hata büyüdükçe ikinci adayla aranan fark da büyür; bulanıklığın bütün şeritlerde aynı yanlışı yapmasına karşı.
 // Her rakam görüntüde desteklenmeli (enaz, enc): desteksiz rakamı sağlama hanesi doldurur, başka bir rakam da bozuksa geçerli ama yanlış kod çıkar.
-const guvenli = k => k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= 1 && k.enc <= 4.2;
+// Uyum kötüyse (ort > 16) titremiş görüntüde bütün şeritler aynı yanlışı söyleyebiliyor: o kareye inanılmaz.
+const UYUM = 16;
+const guvenli = k => k.ort <= UYUM && k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= 1 && k.enc <= 4.2;
 // Başka bir okuyucu (ZBar / telefonun kendisi) bağımsız olarak aynı kodu bulduysa daha küçük fark yeter.
-const teyitli = k => k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort) && k.enaz >= 0.5;
+const teyitli = k => k.ort <= UYUM && k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort) && k.enaz >= 0.5;
 
 /* Nişan çevresindeki en belirgin barkod dokusunun puanı (okunamasa bile). Ürünün çekildiğini anlamak için kullanılır. */
 function dokuPuani(bolgeler, W, H) {
@@ -320,15 +335,35 @@ function nisanUzagi(b, W, H) {
   return { uzak: Math.max(0, b.v0 - 8 - v, v - b.v1 - 8, b.u0 - u, u - b.u1) / H, belirgin: b.puan > 2 };
 }
 
+/* Nişandaki barkodun boyu (en: çizgiler boyunca piksel), yeri, kenarının görüntüden taşıp taşmadığı ve üstünde parlama olup olmadığı. Kullanıcıya ne yapacağını söylemek içindir. */
+function barkodBoyu(g, b, W, H) {
+  if (!(b.puan > 2)) return null;
+  const c = Math.cos(b.aci), s = Math.sin(b.aci), v = (b.v0 + b.v1) / 2, uc = [b.u0, b.u1].map(u => [(u * c - v * s) / W, (u * s + v * c) / H]);
+  return { en: b.u1 - b.u0 - 16, yuk: b.v1 - b.v0, x: (uc[0][0] + uc[1][0]) / 2 - 0.5, y: (uc[0][1] + uc[1][1]) / 2 - 0.5, tasan: uc.some(([x, y]) => x < 0.015 || x > 0.985 || y < 0.015 || y > 0.985), parlak: parlakPay(g, b, W, H) > 0.07 };
+}
+// Barkodda en geniş boşluk 4 birimdir; daha uzun ve tam beyaz parça parlamadır.
+function parlakPay(g, b, W, H) {
+  const L = b.u1 - b.u0 - 24, n = Math.min(400, L | 0), c = Math.cos(b.aci), s = Math.sin(b.aci), uzun = n * 0.09; let t = 0;
+  for (let r = 1; r <= 8; r++) {
+    const v = b.v0 + (b.v1 - b.v0) * r / 9; let k = 0;
+    for (let i = 0; i <= n; i++) {
+      const u = b.u0 + 12 + L * i / n, x = Math.round(u * c - v * s), y = Math.round(u * s + v * c);
+      if (i < n && x >= 0 && y >= 0 && x < W && y < H && g[y * W + x] > 250) k++; else { if (k > uzun) t += k; k = 0; }
+    }
+  }
+  return t / n / 8;
+}
+
 /* Görüntüden EAN. Tek kare yetmezse son karelerin puanları birleştirilir.
    Emin olunamazsa null döner: yanlış okumaktansa okumamak yeğdir. */
 function derinEan(g, W, H, ayar, zaman) {
   const kareler = [], bolgeler = bolgeBul(g, W, H);
   derinEan.doku = dokuPuani(bolgeler, W, H);
-  derinEan.son = derinEan.konum = null;
+  derinEan.son = derinEan.konum = derinEan.boy = null;
   const { b, yer } = nisandaki(bolgeler, W, H);
   if (b) {
     derinEan.konum = nisanUzagi(b, W, H);
+    derinEan.boy = barkodBoyu(g, b, W, H);
     const [x, y] = yer(b, (b.v0 + b.v1) / 2);
     if (Math.abs(x) < 0.38 && Math.abs(y) < 0.34) {
       let sr = [];
