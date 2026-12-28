@@ -1474,6 +1474,9 @@ td {
 .kontrol-baslik { margin: 18px 0 4px; font-size: 18px; color: #25313b; }
 .araba > .btn { margin-top: 10px; }
 #btnEkstra { margin-bottom: 12px; }
+.iki-gun { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.iki-gun input, .iki-gun .btn { margin: 0; }
+.iki-ozet { display: grid; gap: 6px; margin: 0 0 12px; font-weight: 700; }
 .araba { margin: 14px 0; padding: 12px; border: 2px solid #cbd5e1; border-radius: 14px; background: #f8fafc; }
 .araba-bas { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; text-align: left; }
 .araba-bas b { display: block; font-size: 17px; color: #25313b; }
@@ -2129,6 +2132,15 @@ td {
 
     <!-- FATURA KARŞILAŞTIR -->
     <div id="adminSekmeKarsilastir" class="card" style="display:none;">
+      <h3><span>⚖️ İki Faturayı Karşılaştır</span></h3>
+      <label for="ikiGun">Gün</label>
+      <div class="iki-gun"><input type="date" id="ikiGun" onchange="ikiFaturaDoldur()"><button type="button" class="btn btn-gray" id="btnIkiHepsi" onclick="ikiGunHepsi()">Bütün günler</button></div>
+      <label for="ikiA">1. fatura</label>
+      <select id="ikiA" onchange="ikiSonucTemizle()"></select>
+      <label for="ikiB">2. fatura</label>
+      <select id="ikiB" onchange="ikiSonucTemizle()"></select>
+      <button class="btn btn-primary" onclick="ikiFaturaKarsilastir()">⚖️ Karşılaştır</button>
+      <div id="ikiSonuc" style="margin:12px 0 26px;"></div>
       <h3><span>🔍 Tedarikçi Faturası ile Sayım Karşılaştırma</span></h3>
       <div class="not">Kayıtlı bir veya birkaç sayımı seçin, tedarikçinin Excel/CSV faturasını yükleyin (1. sütun barkod, 2. sütun adet; "barkod" ve "adet/miktar" başlıkları varsa otomatik bulunur). Şube süzgeci üstteki şube seçiminden gelir.</div>
       <label>Sayım / fatura kaydı (birden fazla seçmek için Ctrl veya dokunup basılı tutun)</label>
