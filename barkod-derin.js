@@ -339,7 +339,14 @@ function nisanUzagi(b, W, H) {
 function barkodBoyu(g, b, W, H) {
   if (!(b.puan > 2)) return null;
   const c = Math.cos(b.aci), s = Math.sin(b.aci), v = (b.v0 + b.v1) / 2, uc = [b.u0, b.u1].map(u => [(u * c - v * s) / W, (u * s + v * c) / H]);
-  return { en: b.u1 - b.u0 - 16, yuk: b.v1 - b.v0, x: (uc[0][0] + uc[1][0]) / 2 - 0.5, y: (uc[0][1] + uc[1][1]) / 2 - 0.5, tasan: uc.some(([x, y]) => x < 0.015 || x > 0.985 || y < 0.015 || y > 0.985), parlak: parlakPay(g, b, W, H) > 0.07 };
+  return { en: b.u1 - b.u0 - 16, yuk: b.v1 - b.v0, x: (uc[0][0] + uc[1][0]) / 2 - 0.5, y: (uc[0][1] + uc[1][1]) / 2 - 0.5, tasan: uc.some(([x, y]) => x < 0.015 || x > 0.985 || y < 0.015 || y > 0.985), parlak: parlakPay(g, b, W, H) > 0.07, sik: cizgiSay(g, b, W, H) >= 20 };
+}
+// Bölgedeki çizgi kenarları: küçük ama tam barkodda 20'den çok, yakındaki barkodun bir parçasında azdır.
+function cizgiSay(g, b, W, H) {
+  const n = Math.floor(b.u1 - b.u0), p = new Float32Array(n), c = new Uint8Array(n);
+  serit(g, W, H, Math.cos(b.aci), Math.sin(b.aci), b.u0, (b.v0 + b.v1) / 2, n, 1, Math.min(6, (b.v1 - b.v0) / 4), 2, p);
+  dengele(p, n, Math.round(n / 6), c, 0);
+  return kenarlar(c, 0, n, 34).length;
 }
 // Barkodda en geniş boşluk 4 birimdir; daha uzun ve tam beyaz parça parlamadır.
 function parlakPay(g, b, W, H) {

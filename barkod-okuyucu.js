@@ -157,8 +157,8 @@ class BarkodOkuyucu {
     if (!b) return;
     const buyut = BUYUT[tur] || 1, en = b.en / b.w / buyut, once = this._boy() || {};
     this.boy = { zaman: Date.now(), en, modul: en * this.gorunenEn / 95, x: b.x / buyut, y: b.y / buyut, tasan: b.tasan && buyut === 1, parlak: b.parlak };
-    // Yakındaki barkodun bir parçası da küçük görünebilir: uzaktakinin yüksekliği de azdır; ilk karar büyütülmemiş karede verilir
-    this.boy.uzak = (buyut === 1 || once.uzak) && this.boy.modul < 1.9 && b.yuk / b.w / buyut * this.gorunenEn < 150 && !b.tasan ? (once.uzak || 0) + 1 : 0;
+    // Yakındaki barkodun bir parçası da küçük görünebilir: uzaktakinin yüksekliği azdır ve çizgileri sıktır
+    this.boy.uzak = (buyut === 1 || b.sik) && this.boy.modul < 1.9 && b.yuk / b.w / buyut * this.gorunenEn < 150 && !b.tasan ? (once.uzak || 0) + 1 : 0;
     this.boy.sigmaz = this.boy.tasan ? (once.sigmaz || 0) + 1 : buyut > 1 ? once.sigmaz : 0;
   }
   _boy() { return this.boy && Date.now() - this.boy.zaman < 900 ? this.boy : null; }
