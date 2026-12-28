@@ -3475,7 +3475,7 @@ function excelBilgisi(ad, f, barkod) {
   const o = urunCozumle(ad || "", String(barkod || "")), manav = o.ana === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
   let kdv = o.kdv;
   if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.ana === "KITAP" && f.k === 0 ? 0 : "");
-  return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : genelGrup(o.grup, o.ana), kdv };
+  return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : genelGrup(o.grup, o.ana, ad), kdv };
 }
 
 function satirlariHazirla(f, fiyatlar) {

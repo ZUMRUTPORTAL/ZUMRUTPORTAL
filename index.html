@@ -1474,6 +1474,8 @@ td {
 .kontrol-baslik { margin: 18px 0 4px; font-size: 18px; color: #25313b; }
 .araba > .btn { margin-top: 10px; }
 #btnEkstra { margin-bottom: 12px; }
+.eksik-foto { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.eksik-foto img { max-width: 60%; max-height: 150px; border-radius: 10px; }
 .iki-gun { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
 .iki-gun input, .iki-gun .btn { margin: 0; }
 .iki-ozet { display: grid; gap: 6px; margin: 0 0 12px; font-weight: 700; }
@@ -1771,6 +1773,9 @@ td {
       <div id="eksikOneriler" class="oneri-liste"></div>
       <label for="eksikNot">Kaç tane / not (isteğe bağlı)</label>
       <input type="text" id="eksikNot" maxlength="200" autocomplete="off" placeholder="Örn: 3 koli, acil" onkeydown="if(event.key==='Enter'){event.preventDefault();eksikEkle();}">
+      <button type="button" class="btn btn-gray" id="btnEksikFoto" onclick="document.getElementById('eksikFotoDosya').click()">📸 Fotoğraf çek (isteğe bağlı)</button>
+      <input type="file" id="eksikFotoDosya" class="gizli-dosya" accept="image/*" capture="environment" aria-label="Eksik ürünün fotoğrafı" onchange="eksikFotoSecildi(this)">
+      <div id="eksikFotoKutu" class="eksik-foto" style="display:none;"><img id="eksikFotoGoster" alt="Eksik ürünün fotoğrafı"><button type="button" class="btn-inline btn-gray" onclick="eksikFotoKaldir()">✕ Kaldır</button></div>
       <button type="button" class="btn btn-gray" onclick="eksikIstenenAc()">🧾 Birden çok barkod / çeşit ekle</button>
       <div id="eksikIstenenListe"></div>
       <button class="btn btn-success" onclick="eksikEkle()">➕ Listeye Yaz</button>
