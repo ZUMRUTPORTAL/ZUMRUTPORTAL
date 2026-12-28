@@ -1153,6 +1153,14 @@ td {
 .manav-yildiz { border: 0; background: none; color: #b45309; font-size: 24px; line-height: 1; width: 44px; min-height: 40px; cursor: pointer; }
 .manav-alt { position: sticky; bottom: 8px; }
 .manav-urun { border-bottom: 1px solid #e2e8f0; padding: 10px 0; }
+.manav-bas { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.manav-cikar { flex: none; min-height: 40px; padding: 0 12px; border: 1px solid #fca5a5; border-radius: 10px; background: #fff; color: #b91c1c; font-weight: 700; font-size: 14px; cursor: pointer; }
+.manav-eski { color: #64748b; font-size: 13px; }
+.manav-yazilan { margin: 10px 0; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 12px; }
+.manav-yazilan.cok { background: #fffbeb; border: 2px solid #f59e0b; }
+.manav-yazilan .manav-urun:last-child { border-bottom: 0; }
+.manav-ekle { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; }
+.manav-ekle button { min-height: 38px; padding: 0 10px; border: 1px dashed #94a3b8; border-radius: 10px; background: #fff; color: #334155; font-size: 13px; cursor: pointer; }
 .manav-kutular { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 
 #adetModal,
@@ -2113,7 +2121,7 @@ td {
         <div class="manav-yazi">
           <label for="manavYazi">✍️ Yazın, kendisi doldursun</label>
           <textarea id="manavYazi" rows="5" autocomplete="off" spellcheck="false" placeholder="domates 20 30&#10;biber 40 60&#10;patates 12,5 20"></textarea>
-          <div class="not">Ürün, <b>alış</b>, <b>satış</b>. Her ürün ayrı satıra. Miktar da yazacaksanız sona ekleyin: domates 20 30 50 kg</div>
+          <div class="not">Ürün, <b>alış</b>, <b>satış</b>. Her ürün ayrı satıra. Adı kısa yazabilirsiniz (finike, kapya). Birden çok çeşide uyarsa hepsi eklenir, yanlışı çıkarırsınız. Miktar yazacaksanız sona: domates 20 30 50 kg</div>
           <button type="button" class="btn btn-success" onclick="manavYaziDoldur()">⚡ Otomatik doldur</button>
           <div id="manavYaziSonuc"></div>
         </div>
@@ -2437,9 +2445,9 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261228-1"></script>
-<script src="katalog.js?v=20261228-1"></script>
-<script src="firebase-cloud.js?v=20261228-1"></script>
-<script src="bolumler.js?v=20261228-1"></script>
+<script src="barkod-okuyucu.js?v=20261228-2"></script>
+<script src="katalog.js?v=20261228-2"></script>
+<script src="firebase-cloud.js?v=20261228-2"></script>
+<script src="bolumler.js?v=20261228-2"></script>
 </body>
 </html>

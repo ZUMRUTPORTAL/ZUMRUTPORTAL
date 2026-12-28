@@ -1504,6 +1504,8 @@ async function manavCiz() {
   catch (e) { not.textContent = "Fiyatlar okunamadı: " + hataMetni(e); return; }
   manavGirilen = {};
   manavSorular = [];
+  manavYazilan = [];
+  manavCikan = new Set();
   $("manavYazi").value = $("manavYaziSonuc").innerHTML = "";
   $("manavAra").value = "";
   $("manavSube").innerHTML = '<option value="">Şube seçin</option>' + SUBE_IDLERI.map(id => '<option value="' + id + '">' + esc(subeler[id]) + '</option>').join("");
@@ -1603,13 +1605,7 @@ function manavAdim(fiyat) {
   $("manavSecim").style.display = fiyat ? "none" : "";
   $("manavFiyatlar").style.display = fiyat ? "" : "none";
   if (!fiyat) return;
-  const kutu = (b, alan, etiket, soluk) => '<div><label>' + etiket + '</label><input type="text" inputmode="decimal" data-b="' + esc(b) + '" data-alan="' + alan +
-    '" value="' + esc(manavGirilen[b][alan] || "") + '" placeholder="' + (soluk === undefined ? "—" : String(soluk).replace(".", ",")) + '" oninput="manavYaz(this)"></div>';
-  $("manavListe").innerHTML = manavUrunleri().filter(b => manavGirilen[b]).map(b => {
-    const f = manavFiyat[b];
-    return '<div class="manav-urun"><b>' + esc(urunler[b]) + '</b><div class="manav-kutular">' +
-      kutu(b, "a", "Alış", f.a) + kutu(b, "s", "Satış", f.s) + kutu(b, "q", kgMi(b) ? "KG" : "Adet") + '</div><div class="manav-uyari" data-b="' + esc(b) + '">' + esc(manavUyarisi(b)) + '</div></div>';
-  }).join("");
+  manavListeCiz();
   $("manavFiyatlar").scrollIntoView();
 }
 function manavYaz(i) {
@@ -1621,9 +1617,12 @@ function manavUyarisi(b) {
   return a && s && s < a ? "⚠️ Satış alıştan düşük, ters mi yazıldı?" : "";
 }
 
-/* YAZARAK DOLDURMA: "domates 20 30" → alış 20, satış 30; üçüncü sayı ya da "50 kg" miktardır. Ürün kesin bulunursa kutuları kendi dolar.
-   Birden çok ürüne uyan ad sorulur ve seçim hatırlanır; yanlış ürüne sessizce fiyat yazılmaz. Kaydetme yine fiyat ekranında elle yapılır. */
-let manavSorular = [];   // [{yazi, a, s, q, adaylar, hata}]
+/* YAZARAK DOLDURMA: "domates 20 30" → alış 20, satış 30; üçüncü sayı ya da "50 kg" miktardır.
+   Ad kısaltılmış, yanlış yazılmış ya da eksik olabilir ("pates", "yesil sogam", "finike"). Birden çok çeşide uyarsa hepsi eklenir ve sarı görünür,
+   yanlış olanı kullanıcı çıkarır; kaydedince hangisinin kaldığı hatırlanır. Kaydetme yine fiyat ekranında elle yapılır. */
+let manavSorular = [];   // doldurulamayan satırlar: [{yazi, a, s, q, sor: [barkod], hata}]
+let manavYazilan = [];   // doldurulan satırlar: [{yazi, a, s, q, secim: [barkod], disarda: [barkod], tahmin}]; manavGirilen[b].y buradaki sırasıdır
+let manavCikan = new Set();   // bu oturumda çıkarılanlar: "yazı|barkod"
 const manavSozlukAnahtari = () => "zumrut_manav_sozluk_" + aktifKullanici.id;
 const manavKelime = v => manavSade(v).split(/[^a-z0-9]+/).filter(Boolean);
 function manavYaziCoz(metin) {   // → [{yazi, a, s, q, hata}]
@@ -1639,11 +1638,11 @@ function manavYaziCoz(metin) {   // → [{yazi, a, s, q, hata}]
   };
   String(metin || "").split(/\n|;/).forEach(satir => {
     bitir();
-    const t = satir.match(/\d+(?:[.,]\d+)?|\p{L}+/gu) || [];
+    const t = satir.match(/\d+[.,]\d+|\d\.(?=\s)|\d+|\p{L}+/gu) || [];   // "muz 2. 40 60": "2." ürün adındandır
     let alan = "";
     for (let i = 0; i < t.length; i++) {
       const k = manavSade(t[i]), sonraki = t[i + 1] ? manavSade(t[i + 1]) : "";
-      if (/^\d/.test(t[i])) {
+      if (/^\d+([.,]\d+)?$/.test(t[i])) {
         x.n++;
         if (sonraki === "kasa" || sonraki === "cuval") { x.fazla = true; i++; continue; }   // kaç KG olduğu bilinmez
         const nere = alan || (BIRIM.test(sonraki) ? "q" : x.a === undefined ? "a" : x.s === undefined ? "s" : "q");   // "50 kg" nerede yazılırsa yazılsın miktardır
@@ -1658,22 +1657,77 @@ function manavYaziCoz(metin) {   // → [{yazi, a, s, q, hata}]
   bitir();
   return sonuc;
 }
-function manavBul(yazi) {   // → {b} kesin ürün ya da {adaylar}
-  const q = manavKelime(yazi), l = manavUrunleri().map(b => ({ b, k: manavKelime(urunler[b]).filter(w => !/^(kg|kilo|adet|ad|manav)$/.test(w)) }));
-  const soz = Depo.oku(manavSozlukAnahtari(), {})[q.join(" ")];
-  if (soz && l.some(x => x.b === soz)) return { b: soz };
-  const ayni = l.filter(x => x.k.length === q.length && q.every(w => x.k.includes(w)));
-  if (ayni.length === 1) return { b: ayni[0].b };
-  const { sabit, sik } = manavSikKullanilan(), once = sabit.concat(sik), sirala = a => a.sort((x, y) => (once.includes(y.b) - once.includes(x.b)) || x.k.length - y.k.length).map(x => x.b);
-  for (const uyar of [(k, w) => k === w, (k, w) => w.length > 2 && k.startsWith(w)]) {
-    const u = l.filter(x => q.every(w => x.k.some(k => uyar(k, w))));
-    if (u.length === 1) return { b: u[0].b };
-    if (u.length) return { adaylar: sirala(u) };
+/* Ürün adlarının sözcükleri. Ana sözcük ürünün ailesidir (domates, biber, turp): çoğu zaman adın başında durur. */
+function manavSozcukleri() {
+  const l = manavUrunleri().map(b => ({ b, k: [...new Set(manavKelime(urunler[b]).filter(w => !/^(kg|kilo|adet|ad|tane|bag|normal|manav|\d+kg|\d\d+)$/.test(w)))] })), say = {}, bas = {};
+  l.forEach(x => x.k.forEach((w, i) => { say[w] = (say[w] || 0) + 1; if (!i) bas[w] = (bas[w] || 0) + 1; }));
+  return { l, sozluk: Object.keys(say), ana: new Set(Object.keys(bas).filter(w => bas[w] >= say[w] / 3 && !/^(yesil|kirmizi|beyaz|siyah|mor|pembe|sari|ekonomik|kislik|\d+)$/.test(w))) };
+}
+// Yazılan sözcüğün ürün adlarındaki karşılıkları: aynısı, çoğulu (elmalar), başı (dom), yanlış ya da eksik yazılmışı (sogam, pates)
+function manavAnlam(w, sozluk) {
+  const tekil = w.replace(/l[ae]r[i]?$/, "");
+  if (sozluk.includes(w)) return [w];
+  if (tekil.length > 2 && sozluk.includes(tekil)) return [tekil];
+  const bas = w.length > 2 ? sozluk.filter(k => k.startsWith(w)) : [];
+  if (bas.length) return bas;
+  const icinde = k => { let i = 0; for (const h of k) if (h === w[i]) i++; return i === w.length; };
+  return w.length < 5 ? [] : sozluk.filter(k => k.length > 3 && (manavHarfFarki(k, w) || (k.length - w.length <= 2 && k.slice(0, 2) === w.slice(0, 2) && icinde(k))));
+}
+const MANAV_IKINCI = /^(ekonomik|paket|cuval|kislik|sikmaklik|[2-9])$/;   // ucuz ya da ayrı satılan çeşit: yazılmadıkça eklenmez
+const MANAV_COK = 8;   // bundan çok çeşide uyan ad ("biber") sorulur
+/* Bütün satırları birlikte eşler: başka satırda açıkça yazılan ürün, belirsiz satırın çeşitlerinden düşer.
+   Yalnız çeşit yazılmışsa ("Mor turp" satırından sonra "Beyaz") bir üstteki ürünün ailesine bakılır. */
+function manavEsle(satirlar) {
+  const { l, sozluk, ana } = manavSozcukleri(), soz = Depo.oku(manavSozlukAnahtari(), {}), var_ = new Set(l.map(x => x.b));
+  let aile = [];
+  satirlar.forEach(x => {
+    if (x.hata) return;
+    const q = manavKelime(x.yazi).filter(w => !/^(kg|adet|tane|bag|normal)$/.test(w)), m = q.map(w => manavAnlam(w, sozluk)), anaM = m.filter(a => a.some(w => ana.has(w)));
+    const uyan = (k, a) => k.some(w => a.includes(w)), hepsi = (u, a) => a.length ? u.filter(p => a.every(z => uyan(p.k, z))) : [];
+    let u = hepsi(l, m);
+    x.tahmin = m.some((a, i) => !a.includes(q[i]) && !a.some(w => w.startsWith(q[i])));
+    if (!anaM.length && aile.length) { const y = u.filter(p => aile.every(a => uyan(p.k, a))); if (y.length) u = y; }
+    if (!u.length) {   // bilinmeyen sözcük var ("kutu elma", "mor turp"): ailedeki en çok uyanlar
+      const puan = p => m.filter(a => uyan(p.k, a)).length, y = anaM.length ? hepsi(l, anaM) : l.filter(p => puan(p)), en = Math.max(0, ...y.map(puan));
+      u = y.filter(p => puan(p) === en);
+      x.tahmin = true;
+    }
+    if (anaM.length) aile = anaM;
+    // Adı tam yazılan ürün varken öteki çeşitleri eklenmez. "Salkım", "Finike" gibi ailesi yazılmayanlar da tam sayılır.
+    const tam = u.filter(p => p.k.every(w => m.some(a => a.includes(w)))), tam2 = tam.length ? tam : anaM.length ? [] : u.filter(p => p.k.every(w => ana.has(w) || m.some(a => a.includes(w))));
+    const ikinci = p => p.k.some(w => MANAV_IKINCI.test(w) && !m.some(a => a.includes(w))), birinci = u.filter(p => !ikinci(p));
+    x.secim = (tam2.length ? tam2 : birinci.length ? birinci : u).map(p => p.b);
+    // Eklenmeyenler ekranda "+" düğmesi olur; adı tam yazılanda yalnız en yakın üç çeşit (limon → limon ekonomik)
+    x.disarda = u.filter(p => !x.secim.includes(p.b) && (!tam2.length || (p.k.length <= tam2[0].k.length + 1 && !p.k.some(w => /^(cuval|kislik)$/.test(w))))).slice(0, tam2.length ? 3 : 20).map(p => p.b);
+    x.anahtar = q.join(" ");
+    const once = [].concat(soz[x.anahtar] || []).filter(b => var_.has(b));   // geçen sefer bırakılanlar
+    if (once.length && (x.secim.length !== 1 || x.disarda.length)) { x.disarda = [...new Set(x.secim.concat(x.disarda))].filter(b => !once.includes(b)); x.secim = once; x.tahmin = false; }
+    if (!x.secim.length) x.hata = "Manav listesinde bulunamadı";
+  });
+  const acik = satirlar.filter(x => !x.hata), sahip = new Map();
+  for (let degisti = true; degisti;) {
+    degisti = false;
+    acik.forEach(x => { if (x.secim.length === 1 && !sahip.has(x.secim[0])) { sahip.set(x.secim[0], x); degisti = true; } });
+    acik.forEach(x => {
+      if (x.secim.length < 2) return;
+      const y = x.secim.filter(b => !sahip.has(b));
+      if (y.length && y.length < x.secim.length) { x.secim = y; degisti = true; }
+    });
   }
-  // Yazım hatası (domatez) ya da fazladan sözcük: tahmin yalnız önerilir, kendiliğinden yazılmaz.
-  const yakin = (k, w) => k === w || (w.length > 3 && (k.startsWith(w) || manavHarfFarki(k, w)));
-  const tam = l.filter(x => q.every(w => x.k.some(k => yakin(k, w))));
-  return { adaylar: sirala(tam.length ? tam : l.filter(x => q.some(w => x.k.some(k => yakin(k, w))))) };
+  acik.slice().sort((x, y) => x.secim.length - y.secim.length).forEach(x => {   // dar yazılan önce alır
+    const y = x.secim.filter(b => !sahip.has(b) || sahip.get(b) === x);
+    if (!y.length) { x.hata = urunler[x.secim[0]] + " iki kez yazılmış"; return; }
+    x.secim = y;
+    y.forEach(b => sahip.set(b, x));
+  });
+  acik.forEach(x => {
+    if (x.hata) return;
+    x.disarda = x.disarda.filter(b => !sahip.has(b));
+    const y = x.secim.filter(b => !manavCikan.has(x.anahtar + "|" + b));
+    if (y.length) { x.disarda = x.secim.filter(b => !y.includes(b)).concat(x.disarda); x.secim = y; }
+    if (x.secim.length > MANAV_COK) x.sor = x.secim;
+  });
+  return satirlar;
 }
 function manavHarfFarki(a, b) {   // en çok bir harf farklı, eksik ya da fazla
   if (Math.abs(a.length - b.length) > 1) return false;
@@ -1682,50 +1736,88 @@ function manavHarfFarki(a, b) {   // en çok bir harf farklı, eksik ya da fazla
   while (x > i && y > i && a[x - 1] === b[y - 1]) { x--; y--; }
   return x - i <= 1 && y - i <= 1;
 }
-function manavYaziYaz(b, x) {
+function manavYaziYaz(b, x, y) {
   const g = manavGirilen[b] = manavGirilen[b] || {};
   ["a", "s", "q"].forEach(k => { if (x[k] !== undefined) g[k] = x[k].replace(".", ","); });
+  g.y = y;
 }
 function manavYaziDoldur() {
   const l = manavYaziCoz($("manavYazi").value);
   if (!l.length) { uyari("Önce ürünleri ve fiyatları yazın", true); $("manavYazi").focus(); return; }
   if (document.activeElement) document.activeElement.blur();
-  manavSorular = [];
-  const dolan = new Set();
-  l.forEach(x => {
-    if (x.hata) { manavSorular.push(x); return; }
-    const c = manavBul(x.yazi);
-    if (c.b && !dolan.has(c.b)) { dolan.add(c.b); manavYaziYaz(c.b, x); }
-    else if (c.b) manavSorular.push(Object.assign(x, { hata: urunler[c.b] + " iki kez yazılmış" }));
-    else manavSorular.push(Object.assign(x, c.adaylar.length ? { adaylar: c.adaylar } : { hata: "Manav listesinde bulunamadı" }));
-  });
+  for (const b in manavGirilen) if (manavGirilen[b].y !== undefined) delete manavGirilen[b];   // yazı düzeltilip yeniden dolduruluyor
+  manavEsle(l);
+  manavSorular = l.filter(x => x.hata || x.sor);
+  manavYazilan = l.filter(x => !x.hata && !x.sor);
+  manavYazilan.forEach((x, y) => x.secim.forEach(b => manavYaziYaz(b, x, y)));
   manavGruplariCiz();
-  manavSoruBitti(dolan.size);
+  manavSoruBitti();
 }
-function manavSoruBitti(dolan) {
-  const kac = Object.keys(manavGirilen).length;
-  if (!manavSorular.length && kac) { $("manavYaziSonuc").innerHTML = ""; manavAdim(true); uyari("⚡ " + kac + " ürün dolduruldu.\nKontrol edip Kaydet'e basın", false, 3500); return; }
+function manavSoruBitti() {
+  const kac = Object.keys(manavGirilen).length, cok = manavYazilan.filter(x => x.secim.length > 1).length;
+  if (!manavSorular.length && kac) { $("manavYaziSonuc").innerHTML = ""; manavAdim(true); uyari("⚡ " + kac + " ürün dolduruldu." + (cok ? "\n" + cok + " satırda birden çok çeşit var, yanlış olanı çıkarın" : "\nKontrol edip Kaydet'e basın"), false, 4000); return; }
   const fiyat = x => [x.a !== undefined ? "alış " + x.a : "", x.s !== undefined ? "satış " + x.s : "", x.q !== undefined ? "miktar " + x.q : ""].filter(Boolean).join(", ");
-  $("manavYaziSonuc").innerHTML = (dolan ? '<div class="not">✅ ' + dolan + ' ürün dolduruldu. Kalanlara bakın:</div>' : "") + manavSorular.map((x, i) => x.hata
+  $("manavYaziSonuc").innerHTML = (kac ? '<div class="not">✅ ' + kac + ' ürün dolduruldu. Kalanlara bakın:</div>' : "") + manavSorular.map((x, i) => x.hata
     ? '<div class="manav-soru hata"><b>' + esc(x.yazi || fiyat(x)) + '</b>: ' + esc(x.hata) + '</div>'
-    : '<div class="manav-soru"><b>' + esc(x.yazi) + '</b> hangisi? <small>(' + esc(fiyat(x)) + ')</small><div class="oneri-liste">' + x.adaylar.slice(0, 8).map(b => {
+    : '<div class="manav-soru"><b>' + esc(x.yazi) + '</b> hangisi? <small>(' + esc(fiyat(x)) + ')</small><div class="oneri-liste">' + x.sor.map(b => {
       const f = manavFiyat[b] || {};
-      return '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="manavSoruSec(' + i + ',this.dataset.b)"><b>' + esc(urunler[b]) + '</b><span>Şimdiki alış ' + esc(f.a === undefined ? "-" : sayiYaz(f.a)) + ', satış ' + esc(f.s === undefined ? "-" : sayiYaz(f.s)) + '</span></button>';
-    }).join("") + '</div>' + (x.adaylar.length > 8 ? '<div class="not">Aradığınız yoksa adını daha açık yazın.</div>' : "") + '</div>').join("") +
+      return '<button type="button" class="oneri" data-b="' + esc(b) + '" onclick="manavSoruSec(' + i + ',this.dataset.b)"><b>' + esc(urunler[b]) + '</b><span>' + esc(manavEski(f)) + '</span></button>';
+    }).join("") + '</div></div>').join("") +
     (manavSorular.some(x => x.hata) ? '<div class="not">Kırmızı satırları yukarıda düzeltip yeniden Otomatik doldur\'a basın ya da dolanlarla devam edin.</div>' : "") +
     (kac ? '<button type="button" class="btn btn-primary" onclick="manavAdim(true)">➡️ Dolan ' + kac + ' ürünle devam et</button>' : "");
 }
+const manavEski = f => "Eski alış " + (f.a === undefined ? "-" : sayiYaz(f.a)) + ", satış " + (f.s === undefined ? "-" : sayiYaz(f.s));
 function manavSoruSec(i, b) {
   const x = manavSorular[i];
   if (!x || urunler[b] === undefined) return;
   if (manavGirilen[b] && (manavGirilen[b].a || manavGirilen[b].s) && !confirm(urunler[b] + " zaten dolduruldu. Üzerine yazılsın mı?")) return;
-  const soz = Depo.oku(manavSozlukAnahtari(), {});
-  soz[manavKelime(x.yazi).join(" ")] = b;   // bir daha sorulmaz
-  try { Depo.yaz(manavSozlukAnahtari(), soz); } catch (e) { /* hafıza dolu: sonraki sefer yeniden sorulur */ }
-  manavYaziYaz(b, x);
+  x.disarda = x.sor.filter(y => y !== b);
+  x.secim = [b];
+  delete x.sor;
+  manavYaziYaz(b, x, manavYazilan.push(x) - 1);
   manavSorular.splice(i, 1);
   manavGruplariCiz();
-  manavSoruBitti(0);
+  manavSoruBitti();
+}
+/* Fiyat ekranı: yazıdan gelenler yazılış sırasıyla, elle seçilenler ada göre. Bir satıra birden çok çeşit eklendiyse sarı görünür. */
+function manavListeCiz() {
+  const kutu = (b, alan, etiket, soluk) => '<div><label>' + etiket + '</label><input type="text" inputmode="decimal" data-b="' + esc(b) + '" data-alan="' + alan +
+    '" value="' + esc(manavGirilen[b][alan] || "") + '" placeholder="' + (soluk === undefined ? "—" : String(soluk).replace(".", ",")) + '" oninput="manavYaz(this)"></div>';
+  const satir = b => {
+    const f = manavFiyat[b];
+    return '<div class="manav-urun"><div class="manav-bas"><b>' + esc(urunler[b]) + '</b><button type="button" class="manav-cikar" data-b="' + esc(b) + '" onclick="manavCikar(this.dataset.b)">✕ Çıkar</button></div>' +
+      '<div class="manav-kutular">' + kutu(b, "a", "Alış", f.a) + kutu(b, "s", "Satış", f.s) + kutu(b, "q", kgMi(b) ? "KG" : "Adet") + '</div><small class="manav-eski">' + esc(manavEski(f)) + '</small>' +
+      '<div class="manav-uyari" data-b="' + esc(b) + '">' + esc(manavUyarisi(b)) + '</div></div>';
+  };
+  $("manavListe").innerHTML = manavYazilan.map((x, y) => {
+    const l = manavUrunleri().filter(b => manavGirilen[b] && manavGirilen[b].y === y), kalan = x.secim.concat(x.disarda).filter(b => !manavGirilen[b]);
+    if (!l.length && !kalan.length) return "";
+    return '<div class="manav-yazilan' + (l.length > 1 ? " cok" : "") + '"><div class="not">✍️ <b>' + esc(x.yazi) + '</b>' + (l.length > 1 ? ": " + l.length + " çeşit eklendi, yanlış olanı çıkarın" : !l.length ? ": eklenmedi" : x.tahmin ? ": bu mu? Değilse çıkarın" : "") + '</div>' +
+      l.map(satir).join("") + (kalan.length ? '<div class="manav-ekle">' + kalan.map(b => '<button type="button" data-b="' + esc(b) + '" onclick="manavGeriEkle(' + y + ',this.dataset.b)">+ ' + esc(urunler[b]) + '</button>').join("") + '</div>' : "") + '</div>';
+  }).join("") + manavUrunleri().filter(b => manavGirilen[b] && manavGirilen[b].y === undefined).map(satir).join("");
+}
+function manavCikar(b) {
+  const x = manavYazilan[(manavGirilen[b] || {}).y];
+  if (x) manavCikan.add(x.anahtar + "|" + b);
+  manavSec(b, false);
+  manavListeCiz();
+}
+function manavGeriEkle(y, b) {
+  const x = manavYazilan[y];
+  if (!x || urunler[b] === undefined) return;
+  manavCikan.delete(x.anahtar + "|" + b);
+  manavYaziYaz(b, x, y);
+  manavSec(b, true);
+  manavListeCiz();
+}
+// Kaydedilince: birden çok çeşide uyan yazıda hangileri bırakıldıysa sonraki sefer onlar gelir.
+function manavOgren() {
+  const soz = Depo.oku(manavSozlukAnahtari(), {});
+  manavYazilan.forEach((x, y) => {
+    const kalan = Object.keys(manavGirilen).filter(b => manavGirilen[b].y === y);
+    if (kalan.length && new Set(x.secim.concat(x.disarda)).size > 1) soz[x.anahtar] = kalan;
+  });
+  try { Depo.yaz(manavSozlukAnahtari(), soz); } catch (e) { /* hafıza dolu: sonraki sefer yine hepsi eklenir */ }
 }
 // Girilen fiyatlar listeye yazılır; miktar girilen satırlar seçilen şubeye "Manav" faturası olarak kaydedilir.
 async function manavKaydet() {
@@ -1746,9 +1838,10 @@ async function manavKaydet() {
   if (!kalemSayisi && !fiyatSayisi) { alert("Fiyat ya da miktar girilmedi."); return; }
   const sube = $("manavSube").value;
   if (kalemSayisi && !SUBE_IDLERI.includes(sube)) { alert("Önce şube seçin."); $("manavSube").focus(); return; }
+  const cok = manavYazilan.map((x, y) => [x.yazi, Object.keys(manavGirilen).filter(b => manavGirilen[b].y === y)]).filter(x => x[1].length > 1).map(x => x[0] + ": " + x[1].map(b => urunler[b]).join(", "));
   const now = new Date(), baslik = "Manav " + now.toLocaleDateString("tr-TR") + " " + now.toLocaleTimeString("tr-TR").slice(0, 5);
   if (!confirm((kalemSayisi ? subeAdi(sube) + " şubesine '" + baslik + "' faturası (" + kalemSayisi + " ürün) kaydedilecek. " : "") +
-    (fiyatSayisi ? fiyatSayisi + " ürünün fiyatı güncellenecek." : "") + "\nDevam edilsin mi?")) return;
+    (fiyatSayisi ? fiyatSayisi + " ürünün fiyatı güncellenecek." : "") + (cok.length ? "\n\n⚠️ Birden çok çeşit eklenen satırlar:\n" + cok.join("\n") : "") + "\n\nDevam edilsin mi?")) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) { alert("📴 İnternet yok. Girdikleriniz ekranda duruyor; bağlantı gelince yeniden Kaydet'e basın."); return; }
   const dugme = $("btnManavKaydet");
   let sonuc;
@@ -1767,6 +1860,7 @@ async function manavKaydet() {
     }), 20000);
   } catch (e) { alert("Kaydedilemedi: " + hataMetni(e)); return; }
   finally { dugme.disabled = false; }
+  manavOgren();
   islemKaydet("manav_alim", (kalemSayisi ? baslik + " — " + kalemSayisi + " ürün; " : "") + fiyatSayisi + " fiyat güncellendi", "", kalemSayisi ? sube : undefined);
   if (sonuc === "bekliyor") { alert("⏳ İnternet çok yavaş. Kayıt sırada bekliyor ve bağlantı gelince gidecek.\nYeniden kaydetmeyin; Yönetim → Faturalar'da göründüğünü kontrol edin."); return; }
   alert("✅ Kaydedildi." + (kalemSayisi ? "\n'" + baslik + "' faturasını Yönetim → Faturalar'dan Excel indirebilirsiniz." : ""));
