@@ -85,9 +85,9 @@ class BarkodOkuyucu {
   _zorHazirla(liste) {
     if (this.qr) return;
     try {
-      const w = this.zor = new Worker("barkod-zor-isci.js?v=20261228-2");
+      const w = this.zor = new Worker("barkod-zor-isci.js?v=20261228-3");
       w.onerror = () => { w.terminate(); this.zor = null; };
-      w.onmessage = ({ data }) => { this.zorBas = 0; this.zorSonuc = data.sonuc && { ...data.sonuc, zaman: data.no, ozet: this.zorOzet }; };
+      w.onmessage = ({ data }) => { this.zorBas = 0; if (data.engel) this._engelYaz(); this.zorSonuc = data.sonuc && { ...data.sonuc, zaman: data.no, ozet: this.zorOzet }; };
       w.postMessage({ liste });
     } catch (e) { this.zor = null; }
   }
@@ -103,12 +103,12 @@ class BarkodOkuyucu {
     }
     try {
       await new Promise((tamam, hata) => {
-        const w = this.isci = new Worker("barkod-isci.js?v=20261228-2");
+        const w = this.isci = new Worker("barkod-isci.js?v=20261228-3");
         w.onerror = () => hata(new Error("Barkod okuyucu dosyaları yüklenemedi. İnterneti kontrol edip tekrar deneyin."));
         w.onmessage = ({ data }) => {
           if (data.hazir) tamam();
           else if (data.hata) hata(new Error(data.hata));
-          else if (this.bekleyen?.no === data.no) { this.doku = data.doku; this.bekleyen.coz(data.sonuc); this.bekleyen = null; }
+          else if (this.bekleyen?.no === data.no) { this.doku = data.doku; if (data.engel) this._engelYaz(); this.bekleyen.coz(data.sonuc); this.bekleyen = null; }
         };
         this.iptal = tamam;   // stop() yükleme sürerken çağrılırsa beklemede kalmasın
       });
@@ -135,11 +135,20 @@ class BarkodOkuyucu {
   /* Bir süredir okunamayan kare zor işçiye de gider; o çalışırken hızlı okuyucu sürer. */
   _zoraVer(p, w, h, tur) {
     if (!this.zor || this.zorBas || this.qr || !["tam", "derin", "orta2"].includes(tur)) return;
-    if (Date.now() - this.sonOkuma < (this.okunanOzet ? 2000 : 800)) return;
+    if (Date.now() - this.sonOkuma < (this.okunanOzet ? 2000 : 600)) return;
     this.zorBas = Date.now();
     this.zorOzet = this.ozet;
     const k = p.slice(0);
-    this.zor.postMessage({ no: this.zorBas, piksel: k, w, h }, [k]);
+    this.zor.postMessage({ no: this.zorBas, piksel: k, w, h, buyut: tur === "orta2" ? 2 : 1 }, [k]);
+  }
+
+  /* Yandaki ürün okunmasın: nişan (ekranın ortası) okunan barkodun üstünde ya da hemen dibinde olmalı. Az önce nişanın üstünde okunamayan
+     başka bir barkod görüldüyse (engel) tam üstünde olması istenir. uzak: nişanın barkoda uzaklığı, görüntü boyuna oranla. */
+  _engelYaz() { const n = Date.now(); this.engeller = (this.engeller || []).filter(t => n - t < 1500).concat(n); }
+  _yandaMi(s) {
+    if (!(s.uzak > 0.015)) return false;
+    const n = Date.now();
+    return s.uzak > 0.04 || (this.engeller || []).filter(t => n - t < 1500).length > 1;
   }
 
   /* Görüntünün ortalama parlaklığı; karanlık uyarısı için. */
@@ -244,8 +253,9 @@ class BarkodOkuyucu {
         const zor = this.zorSonuc;
         this.zorSonuc = null;
         if (!s && zor && zor.zaman > this.sonOkuma && zor.zaman > (this.sonCekilme || 0) && !(this.okunanOzet && zor.text === this.okunanMetin)) s = zor;
+        if (s && this._yandaMi(s)) { s = null; this.yandaZaman = Date.now(); }
         const bos = Date.now() - this.sonOkuma;
-        this._ipucuYaz(bos < 2500 ? "" : this.isik < 45 ? "🔦 Ortam karanlık, feneri açın"
+        this._ipucuYaz(Date.now() - this.yandaZaman < 1500 ? "🎯 Barkodu ekranın tam ortasına getirin" : bos < 2500 ? "" : this.isik < 45 ? "🔦 Ortam karanlık, feneri açın"
           : bos < 6000 ? "" : bos < 12000 ? "Barkodu çerçeveye alın, 10-20 cm uzakta sabit tutun"
           : bos < 20000 ? "Hâlâ okunmadıysa biraz uzaklaşın, parlamasın diye hafif yana eğin"
           : "Okunmuyorsa barkodun altındaki rakamları elle yazın");

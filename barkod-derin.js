@@ -59,6 +59,7 @@ function bolgeBul(g, W, H) {
     // Tek bir kutu kenarı değil, enine yayılan sık çizgi dokusu aranır.
     if (b.u1 - b.u0 < 100) continue;
     const mrk = Math.hypot(mx / tw / W - 0.5, my / tw / H - 0.5), dolu = Math.min(1, uye.length * 256 / ((b.u1 - b.u0) * (b.v1 - b.v0 + 16)));
+    b.hucre = { uye, aci, uy, guc, cw, ch };   // barkod-egri.js çizgilerin açısına bakar
     b.puan = Math.sqrt(uye.length) * dolu * (1.15 - mrk) * Math.min(1, (b.u1 - b.u0) / 200); out.push(b);
   }
   out.sort((a, b) => b.puan - a.puan);
@@ -209,8 +210,10 @@ function kenarlar(p, o, n, esik) {
 }
 
 /* Çizgi/boşluk dizisinden rakam puanları. ters: sağdan sola okunur. t: 12 haneye oranlanmış toplam hata. */
+let cizgiDuzelt = null;   // barkod-egri.js: buruşuk zeminde çizgi kalınlıklarını düzeltir
 function rakamPuanla(r, ters, Y) {
-  const w = ters ? Float32Array.from(r).reverse() : r, H = Y.hane, yarim = H / 2; let top = 0; for (let i = 0; i < Y.cizgi; i++) top += w[i];
+  let w = ters ? Float32Array.from(r).reverse() : r, H = Y.hane, yarim = H / 2; let top = 0;
+  if (cizgiDuzelt && !cizgiDuzelt(w = ters ? w : w.slice(), Y)) return null; for (let i = 0; i < Y.cizgi; i++) top += w[i];
   const M = top / Y.modul; let en = null;
   const yer = i => i < yarim ? 3 + 4 * i : 8 + 4 * i, S = new Float32Array(H);
   for (let i = 0; i < H; i++) { const a = yer(i); S[i] = w[a] + w[a + 1] + w[a + 2] + w[a + 3]; if (S[i] < 3.5 * M || S[i] > 12 * M || i && (S[i] > S[i - 1] * 1.35 || S[i] < S[i - 1] / 1.35)) return null; }
@@ -281,9 +284,10 @@ function rakamPayi(kod, T, H) {
 
 let gecmis = [];
 // Ortalama hata büyüdükçe ikinci adayla aranan fark da büyür; bulanıklığın bütün şeritlerde aynı yanlışı yapmasına karşı.
-const guvenli = k => k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= -0.3;
+// Her rakam görüntüde desteklenmeli (enaz, enc): desteksiz rakamı sağlama hanesi doldurur, başka bir rakam da bozuksa geçerli ama yanlış kod çıkar.
+const guvenli = k => k.serit >= (k.kod.length === 8 ? 3 : 2) && k.fark >= (k.kod.length === 8 ? 18 : 12) && k.fark / k.serit >= Math.max(2.5, 0.3 * k.ort) && k.enaz >= 1 && k.enc <= 4.2;
 // Başka bir okuyucu (ZBar / telefonun kendisi) bağımsız olarak aynı kodu bulduysa daha küçük fark yeter.
-const teyitli = k => k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort);
+const teyitli = k => k.serit >= 1 && k.fark >= 6 && k.fark / k.serit >= Math.max(1.5, 0.15 * k.ort) && k.enaz >= 0.5;
 
 /* Nişan çevresindeki en belirgin barkod dokusunun puanı (okunamasa bile). Ürünün çekildiğini anlamak için kullanılır. */
 function dokuPuani(bolgeler, W, H) {
@@ -300,14 +304,31 @@ function nisandaki(bolgeler, W, H) {
   return { yer, b: bolgeler.filter(b => b.puan > 1).sort((a, b) => kenaraUzak(a) - kenaraUzak(b))[0] };
 }
 
+/* Şeritler farklı kodlarda ısrarlıysa hangisine inanılır? sr: [{ kod: kodSec sonucu, uzak: nişana uzaklık }]
+   Alt alta iki ayrı barkod tek bölge görünebilir: nişana en yakın olanın şeritleri kalır, en az ikisi aynı kodu söylemelidir.
+   Kodlar birbirine benziyorsa aynı barkodun bir yeri çizilmiştir (çubuğun üstünden geçen çizgi rakamı değiştirir): açık çoğunluk yoksa hiçbirine inanılmaz. */
+function seritSec(sr) {
+  const net = sr.filter(q => q.kod.fark >= 6).sort((a, b) => a.uzak - b.uzak); if (!net.length) return sr;
+  const kod = net[0].kod.kod, baska = net.filter(q => q.kod.kod !== kod); if (!baska.length) return sr;
+  const benzer = baska.filter(q => q.kod.kod.length === kod.length && [...q.kod.kod].filter((c, i) => c !== kod[i]).length <= 5), n = net.length - baska.length;
+  return n < 2 || n <= 2 * benzer.length ? [] : sr.filter(q => q.kod.kod === kod);
+}
+
+/* Nişan (kare ortası) barkodun dışında ne kadar uzakta kalıyor (kare boyuna oranla; 0: üstünde) ve orada belirgin çizgi dokusu var mı. */
+function nisanUzagi(b, W, H) {
+  const c = Math.cos(b.aci), s = Math.sin(b.aci), u = W / 2 * c + H / 2 * s, v = H / 2 * c - W / 2 * s;
+  return { uzak: Math.max(0, b.v0 - 8 - v, v - b.v1 - 8, b.u0 - u, u - b.u1) / H, belirgin: b.puan > 2 };
+}
+
 /* Görüntüden EAN. Tek kare yetmezse son karelerin puanları birleştirilir.
    Emin olunamazsa null döner: yanlış okumaktansa okumamak yeğdir. */
 function derinEan(g, W, H, ayar, zaman) {
   const kareler = [], bolgeler = bolgeBul(g, W, H);
   derinEan.doku = dokuPuani(bolgeler, W, H);
-  derinEan.son = null;
+  derinEan.son = derinEan.konum = null;
   const { b, yer } = nisandaki(bolgeler, W, H);
   if (b) {
+    derinEan.konum = nisanUzagi(b, W, H);
     const [x, y] = yer(b, (b.v0 + b.v1) / 2);
     if (Math.abs(x) < 0.38 && Math.abs(y) < 0.34) {
       let sr = [];
@@ -315,15 +336,13 @@ function derinEan(g, W, H, ayar, zaman) {
         const en = seritCoz(st, ayar.nsr);
         if (en && en.t <= 26) sr.push({ y: en.Y.hane + (en.ters ? "t" : "d"), T: en.T, v: st.v, uzak: Math.hypot(...yer(b, st.v)), kod: kodSec(en.T, en.Y.hane) });
       }
-      // Alt alta iki barkod tek bölge gibi görünebilir: şeritler farklı kodlarda ısrarlıysa yalnızca ortadakinin şeritleri kullanılır.
-      const net = sr.filter(q => q.kod.fark >= 6).sort((a, b) => a.uzak - b.uzak);
-      if (net.some(q => q.kod.kod !== net[0].kod.kod)) sr = sr.filter(q => q.kod.kod === net[0].kod.kod);
+      sr = seritSec(sr);
       // Ortaya yakın şeritler okunamayıp yalnız bir yandaki uzak şeritler okunuyorsa, okunan komşu barkod olabilir: bırak.
       const orta = H / 2 * Math.cos(b.aci) - W / 2 * Math.sin(b.aci), yuk = b.v1 - b.v0, enYakin = Math.max(0, b.v0 - orta, orta - b.v1);
       if (!sr.some(q => Math.abs(q.v - orta) < enYakin + yuk * 0.25) && !(sr.some(q => q.v < orta) && sr.some(q => q.v > orta))) sr = [];
       const T = {}, say = {};
       for (const q of sr) { const t = T[q.y] = T[q.y] || new Float32Array(q.T.length); say[q.y] = (say[q.y] || 0) + 1; for (let i = 0; i < t.length; i++) t[i] += q.T[i]; }
-      if (sr.length) kareler.push({ T, say, zaman });
+      if (sr.length) kareler.push({ T, say, zaman, yer: sr.map(q => (q.v - b.v0) / yuk) });
     }
   }
   if (!kareler.length) return null;
@@ -332,12 +351,14 @@ function derinEan(g, W, H, ayar, zaman) {
     const say = {}; for (const q of l) for (const y in q.say) say[y] = (say[y] || 0) + q.say[y];
     const y = Object.keys(say).reduce((a, b) => say[b] > say[a] ? b : a), H = parseInt(y, 10), T = new Float32Array(H * 20);
     for (const q of l) if (q.T[y]) for (let i = 0; i < T.length; i++) T[i] += q.T[y][i];
-    const r = kodSec(T, H); r.serit = say[y]; r.ort = r.t / say[y]; r.enaz = rakamPayi(r.kod, T, H)[0] / say[y]; return r;
+    const r = kodSec(T, H); r.serit = say[y]; r.ort = r.t / say[y]; [r.enaz, r.enc] = rakamPayi(r.kod, T, H).map(v => v / say[y]); return r;
   };
   gecmis = gecmis.filter(q => zaman - q.zaman < 1600).slice(-3); gecmis.push(k);
   derinEan.son = coz([k]);   // emin olunmasa da en iyi aday; başka okuyucu teyit ederse kullanılır
   if (guvenli(derinEan.son)) return derinEan.son;
-  if (gecmis.length > 1) { const r = coz(gecmis); if (guvenli(r)) return r; }
+  // Kareler birleştirilirken barkodun en az iki ayrı yerinden okunmuş olmalı: aynı bozuk şerit her karede aynı yanlışı söyler.
+  const yerler = gecmis.flatMap(q => q.yer);
+  if (gecmis.length > 1 && Math.max(...yerler) - Math.min(...yerler) > 0.15) { const r = coz(gecmis); if (guvenli(r)) return r; }
   return ayar.hepsi ? derinEan.son : null;
 }
 

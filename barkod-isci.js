@@ -10,7 +10,7 @@ hazir.then(() => postMessage({ hazir: true }), e => postMessage({ hata: String(e
 /* Karede birden çok barkod varsa nişanın ortasına en yakın olan alınır.
    data.tur: karenin çizim türü, data.ipucu: telefonun kendi okuyucusunun bulduğu EAN. */
 onmessage = async ({ data }) => {
-  let sonuc = null, enYakin = Infinity, doku;
+  let sonuc = null, enYakin = Infinity, doku, engel = false;
   try {
     const p = new Uint8ClampedArray(data.piksel), { w, h, tur, qr } = data, ipucu = data.ipucu ? [data.ipucu] : [];
     const eanYaz = r => { sonuc = { text: r.kod, format: r.kod.length === 8 ? "EAN8" : "EAN13" }; };
@@ -33,6 +33,10 @@ onmessage = async ({ data }) => {
       if (uzaklik < enYakin) { enYakin = uzaklik; sonuc = { text: s.decode(), format }; }
     }
     if (derin && !sonuc && ipucu.length) { const r = derinTeyit(ipucu); if (r) eanYaz(r); }
+    // Okunan barkod nişanın dışında mı, ya da nişanın üstünde okunamayan bir barkod mu var? (barkod-okuyucu.js yandaki ürünü bununla ayırır)
+    const konum = derin && derinEan.konum;
+    if (konum && sonuc && /^EAN/.test(sonuc.format)) sonuc.uzak = konum.uzak / ({ orta2: 2, orta3: 3 }[tur] || 1);
+    engel = !!konum && !sonuc && konum.belirgin && !konum.uzak;
   } catch (e) { /* bu kare çözülemedi */ }
-  postMessage({ no: data.no, sonuc, doku });
+  postMessage({ no: data.no, sonuc, doku, engel });
 };

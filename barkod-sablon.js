@@ -185,7 +185,7 @@ function sabUydur(X, Y, W, d) {   // ağırlıklı en küçük kareler, derece d
 }
 /* isaret -1: beyaz çizgili, koyu zeminli barkod. */
 function sablonEan(g, W, H, b, isaret = 1) {
-  const L0 = b.u1 - b.u0, yuk = Math.max(8, b.v1 - b.v0), pay = 0.16 * L0, topl = L0 + 2 * pay, m0 = L0 / 100, adim = Math.max(0.5, m0 / 3), n = Math.floor(topl / adim), ca0 = Math.cos(b.aci), sa0 = Math.sin(b.aci), um = (b.u0 + b.u1) / 2, m1 = m0 / adim, nisan = H / 2 * ca0 - W / 2 * sa0;
+  const L0 = b.u1 - b.u0, yuk = Math.max(8, b.v1 - b.v0), pay = 0.16 * L0, topl = L0 + 2 * pay, m0 = L0 / 100, adim = Math.max(0.5, m0 / 3), n = Math.floor(topl / adim), ca0 = Math.cos(b.aci), sa0 = Math.sin(b.aci), um = (b.u0 + b.u1) / 2, m1 = m0 / adim, nisan = b.nisan === undefined ? H / 2 * ca0 - W / 2 * sa0 : b.nisan;
   const cek = (vo, yari, ei) => {
     const xm = um * ca0 - vo * sa0, ym = um * sa0 + vo * ca0, t = b.aci + ei, ca = Math.cos(t), sa = Math.sin(t), p = new Float32Array(n);
     serit(g, W, H, ca, sa, xm * ca + ym * sa - topl / 2, -xm * sa + ym * ca, n, adim, yari, 1, p); if (isaret < 0) for (let i = 0; i < n; i++) p[i] = 255 - p[i]; return p;
@@ -252,7 +252,9 @@ function sablonEan(g, W, H, b, isaret = 1) {
     const kk = hane === 12 ? r0.kod.slice(1) : r0.kod, dz = hane === 12 ? DIZI[+r0.kod[0]] : "", S0 = sec[r0.no].S, C0 = ince.map(q => { let e = 0; for (let i = 0; i < hane; i++) e += Math.sqrt(EE[ince.indexOf(q)][i]); return e / hane; }), Cs = C0.slice().sort((a, b) => a - b)[IN * 0.7 | 0];
     const uyum = ince.map((q, s) => { let e = 0; for (let i = 0; i < hane; i++) { const ki = en.ters ? hane - 1 - i : i, c = (i < yarim ? (dz[i] === "G" ? 10 : 0) : 20) + +kk[i], C = q.kon[ki], [x, w] = al(q, ki, kay[s][ki] + (r0.J[i] - 4) * KAD * m); e += sabHata(h, 0, sabOrnek(q.p, n, x, w, h, 0), C, sabS2(q.o.gur, C), S0, c, en.ters); } return e / hane; });
     const yakin = ince.map((q, s) => s).filter(s => C0[s] > 0.6 * Cs).sort((a, b) => Math.abs(ince[a].vo - nisan) - Math.abs(ince[b].vo - nisan)).slice(0, 3), ort0 = r0.t / hane / IN;
-    const komsu = yakin.filter(s => uyum[s] > ort0 + 3).length >= 2;
+    // Uymayan şerit fiyat etiketi ya da yazı da olabilir; komşu barkod sayılması için onun da sık çizgili olması gerekir.
+    const cz = new Uint8Array(n), sik = s => { dengele(ince[s].p, n, Math.round(16 * m), cz, 0); const a = Math.max(0, hiz.yer(y.bas[0], ince[s].s) | 0), z = Math.min(n, hiz.yer(y.bas[hane - 1] + y.en[hane - 1], ince[s].s) | 0); return z - a > 20 ? kenarlar(cz, a, z - a, 34).length : 0; };
+    const komsu = yakin.filter(s => uyum[s] > ort0 + 3 && sik(s) >= (hane === 12 ? 26 : 19)).length >= 2;
     const iyi = { komsu, uyum, kod: r0.kod, fark: fark / IN, ort: r0.t / hane / IN, serit: IN, T: r0.T, hane, ters: en.ters, kn: [0, 0], J: r0.J, bas: y.bas, en: y.en };
     for (let s = 0; s < IN; s++) { const p = ince[s].p; for (const yn of [0, 1]) { const w = yn ? y.en[hane - 1] / 7 : y.en[0] / 7, x0 = yn ? y.bas[hane - 1] + y.en[hane - 1] + 3 * w : y.bas[0] - 3 * w; let lo = 1e9, hi = -1e9; for (let k = 1; k <= 5; k += 0.34) { let x = hiz.yer(x0 + (yn ? k : -k) * w, ince[s].s); x = Math.max(0, Math.min(n - 1, x)) | 0; if (p[x] < lo) lo = p[x]; if (p[x] > hi) hi = p[x]; } iyi.kn[yn] += (hi - lo) / ince[s].kon[yn ? hane - 1 : 0] / IN; } }
     GAL = 0.45; GUS = 1.3;

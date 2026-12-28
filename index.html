@@ -951,6 +951,16 @@ td {
   border-radius: 12px;
   pointer-events: none;
 }
+.barkod-nisan::after {   /* market okuyucusundaki gibi: barkod bu çizginin üstüne getirilir */
+  content: "";
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.9);
+}
 
 #reader:empty { display: none; }   /* kamera kapalıyken boş siyah kutu görünmesin */
 .kalem-ad { display: block; font-size: 14px; font-weight: 700; color: #202c38; }
@@ -2445,9 +2455,9 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261228-2"></script>
-<script src="katalog.js?v=20261228-2"></script>
-<script src="firebase-cloud.js?v=20261228-2"></script>
-<script src="bolumler.js?v=20261228-2"></script>
+<script src="barkod-okuyucu.js?v=20261228-3"></script>
+<script src="katalog.js?v=20261228-3"></script>
+<script src="firebase-cloud.js?v=20261228-3"></script>
+<script src="bolumler.js?v=20261228-3"></script>
 </body>
 </html>
