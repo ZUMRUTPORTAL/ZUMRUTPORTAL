@@ -3824,7 +3824,7 @@ function karsFaturaListesiDoldur() {
   sel.innerHTML = rows.map(x => '<option value="' + esc(x[0]) + '"' + (secili.has(x[0]) ? " selected" : "") + '>' +
     esc(x[1].baslik) + ' — ' + esc(x[1].personel || "") + ' [' + esc(subeAdi(faturaSubeId(x[1]))) + '] (' + (x[1].kalemler || []).length + ' kalem)</option>').join("");
 }
-/* İKİ KAYITLI FATURA: seçilen günün herhangi iki faturası ürün ürün karşılaştırılır; önce farklar gösterilir. */
+/* İKİ KAYITLI FATURA: seçilen günün herhangi iki faturasında, birinde olup diğerinde olmayan barkodlar bulunur. */
 let ikiSon = null;
 const ikiTarih = f => faturaTarihi({ createdAt: f.createdAt, tarih: f.tarih });   // eklendiği gün; sonradan düzenlenince değişmez
 function ikiFaturaSatirlari(gun) {
@@ -3849,42 +3849,36 @@ function ikiFaturaKarsilastir() {
   const a = tumFaturalar[$("ikiA").value], b = tumFaturalar[$("ikiB").value];
   if (!a || !b) { alert("Karşılaştırmak için iki fatura seçin."); return; }
   if (a === b) { alert("İki farklı fatura seçin."); return; }
-  const m = new Map();
-  [a, b].forEach((f, i) => (f.kalemler || []).forEach(k => {   // aynı ürün faturada birkaç kez geçebilir: toplanır
-    // Barkodsuz ürünün kodu her faturada başkadır: adıyla eşleşir
-    const key = (/^BZ-/.test(k.barkod) && k.urun ? "ad:" + k.urun.trim().toLocaleLowerCase("tr-TR") : barkodAnahtari(k.barkod)) + (kalemKg(k) ? "|kg" : ""), r = m.get(key) || { barkod: k.barkod, urun: "", birim: k.birim, n: [null, null] };
-    r.urun = r.urun || k.urun || urunAdi(barkodCoz(k.barkod));
-    r.n[i] = Math.round(((r.n[i] || 0) + (+k.adet || 0)) * 1000) / 1000;
-    m.set(key, r);
-  }));
-  const l = [...m.values()].sort((x, y) => String(x.urun).localeCompare(String(y.urun), "tr"));
-  ikiSon = { a, b, farkli: l.filter(r => r.n[0] !== null && r.n[1] !== null && r.n[0] !== r.n[1]), yalnizA: l.filter(r => r.n[1] === null), yalnizB: l.filter(r => r.n[0] === null), ayni: l.filter(r => r.n[0] === r.n[1]) };
+  // Yalnız barkoda bakılır, adet farkı önemsizdir. Barkodsuz ürünün kodu her faturada başkadır: adıyla eşleşir.
+  const [A, B] = [a, b].map(f => {
+    const m = new Map();
+    (f.kalemler || []).forEach(k => {
+      const key = /^BZ-/.test(k.barkod) && k.urun ? "ad:" + k.urun.trim().toLocaleLowerCase("tr-TR") : barkodAnahtari(k.barkod), r = m.get(key) || { barkod: k.barkod, urun: "", birim: k.birim, adet: 0 };
+      r.urun = r.urun || k.urun || urunAdi(barkodCoz(k.barkod));
+      r.adet = Math.round((r.adet + (+k.adet || 0)) * 1000) / 1000;
+      m.set(key, r);
+    });
+    return m;
+  });
+  const olmayan = (x, y) => [...x].filter(([key]) => !y.has(key)).map(z => z[1]).sort((p, q) => String(p.urun).localeCompare(String(q.urun), "tr"));
+  ikiSon = { a, b, yalnizA: olmayan(A, B), yalnizB: olmayan(B, A), ortak: [...A.keys()].filter(key => B.has(key)).length };
   ikiFaturaCiz();
 }
-const ikiMiktar = (r, i) => r.n[i] === null ? "yok" : miktarYaz({ ...r, adet: r.n[i] });
-const ikiFark = r => Math.round(((r.n[1] || 0) - (r.n[0] || 0)) * 1000) / 1000;
-function ikiTablo(l) {
-  return '<div class="table-wrap"><table><thead><tr><th>Ürün</th><th>1.</th><th>2.</th><th>Fark</th></tr></thead><tbody>' + l.map(r => {
-    const f = ikiFark(r);
-    return '<tr><td><b>' + esc(r.urun || "Kayıtsız barkod") + '</b><span class="urun-ad">' + esc(barkodGoster(r.barkod)) + '</span></td><td>' + esc(ikiMiktar(r, 0)) + '</td><td>' + esc(ikiMiktar(r, 1)) + '</td>' +
-      '<td><b style="color:' + (f < 0 ? "#b91c1c" : f > 0 ? "#b45309" : "#137a5e") + '">' + (f > 0 ? "+" : "") + sayiYaz(f) + '</b></td></tr>';
-  }).join("") + '</tbody></table></div>';
-}
 function ikiFaturaCiz() {
-  const s = ikiSon, ad = f => esc(f.baslik) + ' <small>(' + esc(f.personel || "") + ', ' + esc(f.tarih || "") + ')</small>', fark = s.farkli.length + s.yalnizA.length + s.yalnizB.length;
-  const bolum = (baslik, renk, l) => l.length ? '<h3 class="kontrol-baslik" style="color:' + renk + '">' + baslik + ' (' + l.length + ')</h3>' + ikiTablo(l) : "";
-  $("ikiSonuc").innerHTML = '<div class="iki-ozet"><div>1. ' + ad(s.a) + '</div><div>2. ' + ad(s.b) + '</div><div style="color:' + (fark ? "#b91c1c" : "#137a5e") + '">' + (fark ? "⚠️ " + fark + " üründe fark var, " + s.ayni.length + " ürün aynı" : "✅ İki fatura birebir aynı (" + s.ayni.length + " ürün)") + '</div></div>' +
-    bolum("Sayısı farklı", "#b45309", s.farkli) + bolum("Yalnız 1. faturada", "#b91c1c", s.yalnizA) + bolum("Yalnız 2. faturada", "#6d28d9", s.yalnizB) +
-    (s.ayni.length ? '<details' + (fark ? "" : " open") + '><summary class="kontrol-baslik" style="color:#137a5e;cursor:pointer;">Aynı olanlar (' + s.ayni.length + ')</summary>' + ikiTablo(s.ayni) + '</details>' : "") +
-    '<button class="btn btn-success" onclick="ikiFaturaExcel()">📊 Excel indir</button>';
+  const s = ikiSon, ad = f => esc(f.baslik) + ' <small>(' + esc(f.personel || "") + ', ' + esc(f.tarih || "") + ')</small>', fark = s.yalnizA.length + s.yalnizB.length;
+  const bolum = (baslik, renk, l) => '<h3 class="kontrol-baslik" style="color:' + renk + '">' + baslik + ' (' + l.length + ')</h3>' + (l.length ? '<div class="table-wrap"><table><thead><tr><th>Barkod / Ürün</th><th>Adet</th></tr></thead><tbody>' +
+    l.map(r => '<tr><td><b>' + esc(barkodGoster(r.barkod)) + '</b><span class="urun-ad">' + esc(r.urun || "Kayıtsız barkod") + '</span></td><td>' + esc(miktarYaz(r)) + '</td></tr>').join("") + '</tbody></table></div>' : '<div class="not">Yok.</div>');
+  $("ikiSonuc").innerHTML = '<div class="iki-ozet"><div>1. ' + ad(s.a) + '</div><div>2. ' + ad(s.b) + '</div><div style="color:' + (fark ? "#b91c1c" : "#137a5e") + '">' +
+    (fark ? "⚠️ " + fark + " barkod diğer faturada yok" : "✅ Bütün barkodlar iki faturada da var") + ' · ' + s.ortak + ' barkod ikisinde de var</div></div>' +
+    (fark ? bolum("1. faturada var, 2. faturada yok", "#b91c1c", s.yalnizA) + bolum("2. faturada var, 1. faturada yok", "#6d28d9", s.yalnizB) + '<button class="btn btn-success" onclick="ikiFaturaExcel()">📊 Excel indir</button>' : "");
 }
 function ikiFaturaExcel() {
   if (!ikiSon) return;
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
-  const s = ikiSon, sat = (l, d) => l.map(r => [barkodGoster(r.barkod), r.urun || "Kayıtsız barkod", kalemKg(r) ? "KG" : "Adet", r.n[0] === null ? "" : r.n[0], r.n[1] === null ? "" : r.n[1], ikiFark(r), d]);
-  const ws = XLSX.utils.aoa_to_sheet([["1. fatura", s.a.baslik, s.a.personel || "", s.a.tarih || ""], ["2. fatura", s.b.baslik, s.b.personel || "", s.b.tarih || ""], [], ["Barkod", "Ürün Adı", "Birim", "1. Fatura", "2. Fatura", "Fark", "Durum"]]
-    .concat(sat(s.farkli, "Sayısı farklı"), sat(s.yalnizA, "Yalnız 1. faturada"), sat(s.yalnizB, "Yalnız 2. faturada"), sat(s.ayni, "Aynı")));
-  ws["!cols"] = [{ wch: 18 }, { wch: 40 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 9 }, { wch: 22 }];
+  const s = ikiSon, sat = (l, d) => l.map(r => [barkodGoster(r.barkod), r.urun || "Kayıtsız barkod", kalemKg(r) ? "KG" : "Adet", r.adet, d]);
+  const ws = XLSX.utils.aoa_to_sheet([["1. fatura", s.a.baslik, s.a.personel || "", s.a.tarih || ""], ["2. fatura", s.b.baslik, s.b.personel || "", s.b.tarih || ""], [], ["Barkod", "Ürün Adı", "Birim", "Adet", "Durum"]]
+    .concat(sat(s.yalnizA, "1. faturada var, 2. faturada yok"), sat(s.yalnizB, "2. faturada var, 1. faturada yok")));
+  ws["!cols"] = [{ wch: 18 }, { wch: 40 }, { wch: 14 }, { wch: 20 }, { wch: 34 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Karşılaştırma");
   XLSX.writeFile(wb, "Iki_Fatura_Karsilastirma_" + tarihYmd(new Date()) + ".xlsx");
