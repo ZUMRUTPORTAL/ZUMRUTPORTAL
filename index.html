@@ -1140,6 +1140,11 @@ td {
 .sube-filtre select { width: auto; margin: 0; padding: 6px 8px; font-size: 12px; }
 .izin-satir { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; }
 .izin-satir input { width: auto; margin: 0; }
+.manav-yazi { margin: 10px 0 16px; padding: 12px; border: 2px solid #178968; border-radius: 14px; }
+.manav-yazi textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 17px; line-height: 1.5; padding: 10px; border: 1px solid #cbd5e1; border-radius: 10px; resize: vertical; }
+.manav-soru { margin-top: 10px; padding: 10px; border-radius: 10px; background: #fffbeb; border: 1px solid #f59e0b; }
+.manav-soru.hata { background: #fef2f2; border-color: #dc2626; }
+.manav-uyari { margin-top: 4px; color: #b91c1c; font-weight: 700; font-size: 14px; }
 .manav-grup { border: 1px solid #e2e8f0; border-radius: 12px; margin: 8px 0; padding: 0 10px; }
 .manav-grup summary { cursor: pointer; font-weight: 700; padding: 14px 2px; font-size: 16px; }
 .manav-satir { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-top: 1px solid #eef2f6; font-size: 15px; margin: 0; }
@@ -2104,6 +2109,13 @@ td {
       <select id="manavSube"></select>
       <div id="manavNot" class="not"></div>
       <div id="manavSecim">
+        <div class="manav-yazi">
+          <label for="manavYazi">✍️ Yazın, kendisi doldursun</label>
+          <textarea id="manavYazi" rows="5" autocomplete="off" spellcheck="false" placeholder="domates 20 30&#10;biber 40 60&#10;patates 12,5 20"></textarea>
+          <div class="not">Ürün, <b>alış</b>, <b>satış</b>. Her ürün ayrı satıra. Miktar da yazacaksanız sona ekleyin: domates 20 30 50 kg</div>
+          <button type="button" class="btn btn-success" onclick="manavYaziDoldur()">⚡ Otomatik doldur</button>
+          <div id="manavYaziSonuc"></div>
+        </div>
         <input type="text" id="manavAra" placeholder="Ürün ara..." oninput="manavAraCiz()">
         <div id="manavGruplar"></div>
         <button class="btn btn-primary manav-alt" id="btnManavFiyat" onclick="manavAdim(true)"></button>
