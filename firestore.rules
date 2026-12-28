@@ -103,7 +103,9 @@ service cloud.firestore {
   match /eksikler/{id} {
    allow read: if activeUser();
    allow create: if activeUser() && request.resource.data.uid == request.auth.uid
-     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt','istenen'])
+     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt','istenen','ana','anaUid','anaAd','anaAt'])
+     // Arabayla az giden ürün doğrudan Ana Eksik'e yazılır
+     && (!request.resource.data.keys().hasAny(['ana','anaUid','anaAd','anaAt']) || (request.resource.data.ana == true && request.resource.data.anaUid == request.auth.uid && request.resource.data.anaAt == request.time))
      && gecerliSube(request.resource.data.subeId)
      && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
      && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64

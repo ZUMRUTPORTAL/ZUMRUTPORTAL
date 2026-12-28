@@ -191,7 +191,7 @@ function kalemTopla(l, alan) {   // arabadaki bütün belgelerin ürünleri, ayn
   const m = new Map();
   l.forEach(x => (x[alan] || []).forEach(k => {
     const a = kalemAnahtari(k), v = m.get(a);
-    if (v) { v.adet = uclu(v.adet + k.adet); v.foto = v.foto || k.foto; } else m.set(a, Object.assign({}, k));
+    if (v) { v.adet = uclu(v.adet + k.adet); v.foto = v.foto || k.foto; v.yetmez = v.yetmez || k.yetmez; } else m.set(a, Object.assign({}, k));
   }));
   return [...m.values()];
 }
@@ -215,7 +215,7 @@ function yuklemeHtml(l) {
       return '<div class="araba yuklenen"><div class="araba-bas"><span><b>🅿️ ' + esc(arabaYonu(g[0])) + '</b><small>Yükleniyor, yola çıkmadı · ' + kalemSayisi(g) + ' kalem · ' + esc(adlar(g, "yukleyen")) + '</small></span></div>' +
         (gor ? g.map(x => '<div class="yuk"><div class="yuk-bas"><span>' + (x.ekstra ? "➕ Ekstra" : "🛒 Eksik: <b>" + esc(x.ad) + "</b>") + '</span>' + (benim(x)
             ? '<button type="button" class="btn-inline btn-gray" data-id="' + esc(x.id) + '" onclick="yukDuzenleAc(this.dataset.id)">✏️ Düzenle</button><button type="button" class="btn-inline btn-gray" data-id="' + esc(x.id) + '" onclick="arabadanCikar(this.dataset.id)">✕ Çıkar</button>' : "") + '</div>' +
-          '<ul class="araba-liste">' + x.gonderilen.map(k => kalemHtml(k, esc(adetYaz(k)))).join("") + '</ul></div>').join("")
+          '<ul class="araba-liste">' + x.gonderilen.map(k => kalemHtml(k, esc(adetYaz(k)) + (k.yetmez ? YETMEZ_ISARET : ""))).join("") + '</ul></div>').join("")
           : '<div class="not">Yola çıkınca teslim alınır.</div>') +
         '<button type="button" class="btn btn-gray" data-s="' + esc(g[0].subeId) + '" onclick="ekstraAc(this.dataset.s)">➕ Bu arabaya ürün ekle</button>' + (gor ? arabaDugme(g, "🚚 Yola çık", "yolaCik", "btn btn-success") : "") + '</div>';
     }).join("");
@@ -246,7 +246,7 @@ function arabaHtml(g, kontrol) {
 const arabalarHtml = (l, kontrol) => arabaGruplari(l).map(g => arabaHtml(g, kontrol)).join("");
 
 // Uzun listeyi göstererek son kez sorar
-async function sonOnay(baslik, metin, evet) { return await eksikSecimSor(baslik, metin, [["evet", evet]]) === "evet"; }
+async function sonOnay(baslik, metin, evet) { return await eksikSecimSor(baslik, metin, [["evet", evet, true]]) === "evet"; }
 const kalemListesi = l => l.map(k => "• " + k.ad + ": " + adetYaz(k)).join("\n");
 const arabaBelgeleri = (id, durum) => eksikler.filter(x => x.durum === durum && arabaKimligi(x) === id);
 const eksikBelge = id => db.collection("eksikler").doc(id);
@@ -254,11 +254,19 @@ const sunucuSaati = () => firebase.firestore.FieldValue.serverTimestamp(), alanS
 
 async function yolaCik(id) {
   const g = arabaBelgeleri(id, "yukleniyor"), ozet = l => JSON.stringify(l.map(x => [x.id, x.gonderilen]));
-  if (!g.length || eksikGidiyor || !await sonOnay("🚚 " + arabaYonu(g[0]) + " arabası yola çıkıyor mu?", kalemListesi(kalemTopla(g, "gonderilen")) + "\n\nYola çıkınca ürün eklenip çıkarılamaz.", "🚚 Evet, yola çıktı")) return;
+  if (!g.length || eksikGidiyor) return;
+  const kalemler = kalemTopla(g, "gonderilen"), yetmeyen = kalemler.filter(k => k.yetmez);
+  if (!await sonOnay("🚚 " + arabaYonu(g[0]) + " arabası yola çıkıyor mu?", kalemListesi(kalemler) + (yetmeyen.length ? "\n\n📋 Yetmez dendi, Ana Eksik'e yazılacak:\n" + yetmeyen.map(k => "• " + k.ad).join("\n") : "") + "\n\nYola çıkınca ürün eklenip çıkarılamaz.", "🚚 Evet, yola çıktı")) return;
   const son = arabaBelgeleri(id, "yukleniyor");
   if (ozet(son) !== ozet(g)) { alert("Bu sırada arabanın yükü değişti. Yeniden bakıp Yola çık'a basın."); return; }
   const w = db.batch(), ts = sunucuSaati();
   g.forEach(x => w.update(eksikBelge(x.id), { durum: "yolda", gonderenUid: aktifKullanici.id, gonderen: aktifKullanici.ad || "", gonderAt: ts }));
+  yetmeyen.forEach(k => {   // o şube için zaten yazılıysa ikinci kez yazılmaz; şube listesindeyse Ana Eksik'e geçer
+    const ana = { ana: true, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: ts }, var_ = eksikler.filter(y => y.durum === "acik" && y.subeId === g[0].subeId && eksikAyni(y, { ad: k.ad, barkod: k.b || "" }));
+    if (var_.some(y => y.ana)) return;
+    if (var_.length) { w.update(eksikBelge(var_[0].id), ana); return; }
+    w.set(db.collection("eksikler").doc(), Object.assign({ ad: k.ad, barkod: k.b || "", not: "Arabayla " + adetYaz(k) + " gitti, yetmez", subeId: g[0].subeId, uid: aktifKullanici.id, personel: aktifKullanici.ad || "", durum: "acik", cevaplar: [], createdAt: ts }, ana));
+  });
   await arabaYaz(w, "🚚 Araba yola çıktı. " + subeAdi(g[0].subeId) + " teslim alınca kalkacak");
 }
 async function arabaYaz(w, tamam) {   // çift dokunuşta iki kez yazılmasın
@@ -313,7 +321,7 @@ function teslimDagit(g, l) {   // → Map(belge → gelen)
       n = uclu(n - v);
     });
   });
-  g.forEach(x => { if (!m.get(x.id).length) m.set(x.id, x.gonderilen.map(k => Object.assign({}, k, { adet: 0 }))); });   // hiç gelmedi
+  g.forEach(x => { if (!m.get(x.id).length) m.set(x.id, x.gonderilen.map(({ yetmez, ...k }) => Object.assign(k, { adet: 0 }))); });   // hiç gelmedi
   return m;
 }
 const hicGelmedi = l => l.every(k => !k.adet);
@@ -578,10 +586,11 @@ async function eksikYaz(is, tamam) {
 
 let eksikSubeCevap = null;
 const eksikSubeSor = ad => eksikSecimSor("Hangi şubenin eksiği?", ad, SUBE_IDLERI.map(id => [id, "🏬 " + subeler[id]]));
-function eksikSecimSor(baslik, ad, secenekler) {   // [[kimlik, yazı]] → seçilen kimlik; vazgeçilirse ""
+function eksikSecimSor(baslik, ad, secenekler, zorunlu) {   // [[kimlik, yazı, yeşil mi]] → seçilen kimlik; vazgeçilirse "". zorunlu: Vazgeç düğmesi olmaz
+  $("eksikSubeVazgec").style.display = zorunlu ? "none" : "";
   $("eksikSubeBaslik").innerText = baslik;
   $("eksikSubeAd").innerText = ad;
-  $("eksikSubeDugmeler").innerHTML = secenekler.map(([id, yazi]) => '<button type="button" class="btn btn-primary" data-id="' + esc(id) + '" onclick="eksikSubeSec(this.dataset.id)">' + esc(yazi) + '</button>').join("");
+  $("eksikSubeDugmeler").innerHTML = secenekler.map(([id, yazi, yesil]) => '<button type="button" class="btn ' + (yesil ? "btn-success" : "btn-primary") + '" data-id="' + esc(id) + '" onclick="eksikSubeSec(this.dataset.id)">' + esc(yazi) + '</button>').join("");
   $("eksikSubeModal").style.display = "flex";
   if (eksikSubeCevap) eksikSubeCevap("");
   return new Promise(tamam => { eksikSubeCevap = tamam; });
@@ -630,7 +639,7 @@ function eksikKoliAc(id, baslik, l, yazi, beklenen, bitir) {   // beklenen: okut
   koliOner();
 }
 function koliKapat() { bolumKameraKapat(); eksikKoli = null; $("eksikKoliModal").style.display = "none"; }
-function koliKamera() { bolumKameraDegistir("koliReader", koliSec, () => !eksikKoli || $("koliAdetAlani").style.display !== "none"); }
+function koliKamera() { bolumKameraDegistir("koliReader", koliSec, () => !eksikKoli || $("koliAdetAlani").style.display !== "none" || $("eksikSubeModal").style.display === "flex"); }
 function koliOner() {
   const bekler = (yazi, ek) => '<div class="koli-bekler">' + yazi + (ek || "") + '</div>';
   if (eksikKoli.araba) {   // teslim alma: barkodlu ürün okutulur, barkodsuza dokunup fotoğrafı çekilir; gönderilen adet gösterilmez
@@ -732,6 +741,7 @@ function koliAdetTamam() {
   if (degisen) {
     Object.assign(degisen, { adet, birim: kg ? "KG" : "Adet" });
     koliEklendi();
+    yeterMi(degisen);
     return;
   }
   if (foto && !eksikKoli.ad) for (let n = 2, kok = ad.slice(0, 115); eksikKoli.l.some(k => !k.b && k.ad === ad); n++) ad = kok + " " + n;   // aynı adla iki ayrı barkodsuz ürün karışmasın
@@ -740,6 +750,16 @@ function koliAdetTamam() {
   else if (eksikKoli.l.length >= (eksikKoli.araba ? 300 : 60)) { alert(eksikKoli.araba ? "En fazla 300 çeşit sayılır." : "Bir seferde en fazla 60 çeşit eklenir. Kalanı ayrı ekleyin."); return; }
   else eksikKoli.l.push({ b, ad, adet, birim: kg ? "KG" : "Adet", ...(foto ? { foto } : {}) });
   koliEklendi();
+  yeterMi(eksikKoli.l.find(k => koliAyni(k, b, ad)));
+}
+/* Arabaya 10 ya da daha az konan her üründe sorulur: yeter mi, yoksa dışarıdan da alınsın mı? "Yetmez" denen ürün araba yola çıkınca Ana Eksik'e yazılır. */
+const YETER_SINIR = 10;
+async function yeterMi(k) {
+  const koli = eksikKoli;
+  if (!k || !koli.id || koli.araba || koli.bitir) return;   // yalnız arabaya yüklerken
+  delete k.yetmez;
+  if (k.adet <= YETER_SINIR && await eksikSecimSor("Bu kadarı yeter mi?", k.ad + "\n" + adetYaz(k) + " gidiyor", [["yeter", "✅ Yeter", true], ["yetmez", "📋 Yetmez, Ana Eksik'e yaz"]], true) === "yetmez") k.yetmez = true;
+  if (eksikKoli === koli) koliCiz();
 }
 function koliEklendi() {
   eksikKoli.degisen = null;
@@ -751,9 +771,10 @@ function koliEklendi() {
   koliOner();
 }
 function koliCikar(i) { eksikKoli.l.splice(i, 1); koliCiz(); koliOner(); }
+const YETMEZ_ISARET = '<em class="yetmez">📋 Ana Eksik\'e yazılacak</em>';
 function koliCiz() {
   const l = eksikKoli.l;
-  $("koliListe").innerHTML = l.map((k, i) => '<div class="koli-satir"><span><b>' + esc(k.ad) + '</b><small>' + esc(k.b ? barkodGoster(k.b) : k.foto ? "📷 Barkodsuz, fotoğraflı" : "Barkodsuz") + '</small></span><strong>' + esc(sayiYaz(k.adet) + (k.birim === "KG" ? " KG" : "")) + '</strong><button type="button" class="koli-kalem" onclick="koliDuzelt(' + i + ')" aria-label="Sayıyı değiştir">✏️</button><button type="button" class="btn-del" onclick="koliCikar(' + i + ')" aria-label="Satırı çıkar">✕</button></div>').join("") ||
+  $("koliListe").innerHTML = l.map((k, i) => '<div class="koli-satir"><span><b>' + esc(k.ad) + '</b><small>' + esc(k.b ? barkodGoster(k.b) : k.foto ? "📷 Barkodsuz, fotoğraflı" : "Barkodsuz") + '</small>' + (k.yetmez ? YETMEZ_ISARET : "") + '</span><strong>' + esc(sayiYaz(k.adet) + (k.birim === "KG" ? " KG" : "")) + '</strong><button type="button" class="koli-kalem" onclick="koliDuzelt(' + i + ')" aria-label="Sayıyı değiştir">✏️</button><button type="button" class="btn-del" onclick="koliCikar(' + i + ')" aria-label="Satırı çıkar">✕</button></div>').join("") ||
     '<div class="not">Henüz ürün yok. Barkodları sırayla okutun.</div>';
   $("btnKoliTamam").innerText = eksikKoli.yazi + (l.length ? " (" + l.length + " çeşit)" : "");
 }
