@@ -90,12 +90,12 @@ function eksikDinle() {
 // Uygulama açıkken başkasının yazdığı eksik ya da cevap, hangi ekranda olunursa olunsun üstte görünür.
 function eksikHaberVer(eski) {
   if (!aktifKullanici) return;
-  const yeni = eksikler.filter(x => !eski.has(x.id) && x.uid !== aktifKullanici.id);
+  const yeni = eksikler.filter(x => !eski.has(x.id) && x.uid !== aktifKullanici.id && x.durum !== "yolda");
   const cevapli = eksikler.filter(x => {
     const e = eski.get(x.id), c = x.cevaplar || [];
     return e && c.length > (e.cevaplar || []).length && c[c.length - 1].uid !== aktifKullanici.id;
   });
-  const giden = eksikler.find(x => x.durum === "yolda" && x.gonderenUid !== aktifKullanici.id && (eski.get(x.id) || {}).durum === "acik");
+  const giden = eksikler.find(x => x.durum === "yolda" && x.gonderenUid !== aktifKullanici.id && (eski.get(x.id) || {}).durum !== "yolda");
   if (giden) { bip(); uyari("📦 " + subeAdi(otekiSube(giden.subeId)) + " gönderdi:\n" + giden.ad + "\nTransfer Süreci'nden teslim alın", false, 5000); return; }
   if (!yeni.length && !cevapli.length) return;
   const c = cevapli.length && cevapli[0].cevaplar[cevapli[0].cevaplar.length - 1];
@@ -151,6 +151,7 @@ function eksikCiz() {
   const teslim = eksikFiltre === "yolda";
   $("eksikBaslik").innerText = teslim ? "🚚 Transfer Süreci / Teslim Alma" : "🛒 Eksik Ürün Takibi";
   $("eksikFarkKutu").innerHTML = teslim ? farkKutusuHtml() : "";
+  $("btnEkstra").style.display = teslim ? "" : "none";
   $("eksikYazKarti").style.display = teslim ? "none" : "";
   $("btnEksikBitenler").innerText = teslim ? (aktifKullanici.rol === "admin" ? "📁 Kontrol ettiklerimi göster / gizle" : "✅ Teslim alınanları göster / gizle") : "✅ Tamamlananları göster / gizle";
   if (teslim) $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI].map(id =>
@@ -195,10 +196,10 @@ function kontrolDinle() {
   let ilk = true;
   return db.collection("eksikler").where("kontrol", "==", "bekliyor").onSnapshot(s => {
     const eski = new Set(kontrolBekleyen.map(x => x.id));
-    kontrolBekleyen = s.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(x => x.durum === "tamam" && (tumSube() || x.subeId === aktifKullanici.subeId));
+    kontrolBekleyen = s.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(x => (x.durum === "tamam" || x.durum === "iptal") && (tumSube() || x.subeId === aktifKullanici.subeId));
     const yeni = !ilk && kontrolBekleyen.find(x => !eski.has(x.id) && x.tamamUid !== aktifKullanici.id && x.farkDurum !== "acik");   // farklı olanı eksik teslim uyarısı söyler
     ilk = false;
-    if (yeni) { bip(); uyari("📥 Teslim alındı: " + arabaYonu(yeni) + "\n" + yeni.ad, false, 4000); }
+    if (yeni) { bip(); uyari((yeni.durum === "iptal" ? "🚫 Transferden vazgeçildi: " : "📥 Teslim alındı: ") + arabaYonu(yeni) + "\n" + yeni.ad, false, 4000); }
     eksikCiz();
   }, () => { /* liste zaten kendi hatasını gösterir */ });
 }
@@ -256,7 +257,7 @@ async function arabaExcel(id) {
       const s = satir[i];
       r[9] = s.x.gonderen || "";
       if (!s.k.b) r[17] = "BARKODSUZ";
-      return r.concat([s.gelen === null ? "" : s.gelen, s.gelen === null ? "" : yuvarla(s.gelen - s.giden), s.gelen === null ? "YOLDA" : s.gelen === s.giden ? "TAMAM" : "FARKLI", buyukAd(s.x.ad), s.gelen === null ? "" : s.x.tamamlayan || "", s.gelen === null ? "" : new Date(zamanMs(s.x.tamamAt)).toLocaleString("tr-TR"), s.foto ? "VAR" : ""]);
+      return r.concat([s.gelen === null ? "" : s.gelen, s.gelen === null ? "" : yuvarla(s.gelen - s.giden), s.x.durum === "iptal" ? (s.x.gelmedi ? "HIC GELMEDI" : "VAZGECILDI") : s.gelen === null ? "YOLDA" : s.gelen === s.giden ? "TAMAM" : "FARKLI", buyukAd(s.x.ad), s.gelen === null ? "" : s.x.tamamlayan || "", s.gelen === null ? "" : new Date(zamanMs(s.x.tamamAt)).toLocaleString("tr-TR"), s.foto ? "VAR" : ""]);
     });
     const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR.concat(["Teslim Alınan", "Fark", "Teslim Durumu", "Yazılan Eksik", "Teslim Alan", "Teslim Tarihi", "Fotoğraf"])].concat(rows));
     ws["!cols"] = [8, 18, 34, 8, 14, 14, 10, 10, 12, 18, 30, 20, 12, 12, 8, 18, 30, 12, 14, 8, 14, 30, 18, 20, 10].map(wch => ({ wch }));
@@ -304,12 +305,13 @@ const eksikUrunleri = l => '<ul class="eksik-urunler">' + l.map(k => '<li><b>' +
 const eksikSahibi = x => x.uid === aktifKullanici.id || aktifKullanici.rol === "admin";   // silme ve tamamlandı yalnız yazan ya da yönetici (firestore.rules)
 
 function eksikKartHtml(x) {
-  const bitti = x.durum === "tamam", yolda = x.durum === "yolda", id = esc(x.id), oteki = otekiSube(x.subeId), otekiAd = esc(subeAdi(oteki));
+  const iptal = x.durum === "iptal", bitti = x.durum === "tamam" || iptal, yolda = x.durum === "yolda", id = esc(x.id), oteki = otekiSube(x.subeId), otekiAd = esc(subeAdi(oteki));
   const yonetici = aktifKullanici.rol === "admin", adsizSayi = l => '<div class="not">' + l.length + ' çeşit: ' + l.map(k => esc(k.ad) + fotoDugmesi(k.foto)).join(", ") + '</div>';
   const dugme = (yazi, is, sinif) => '<button type="button" class="btn-inline ' + (sinif || "btn-gray") + '" data-id="' + id + '" onclick="' + is + '">' + yazi + '</button>';
   let dugmeler;
-  if (bitti) dugmeler = '<span class="not">✅ ' + esc(x.tamamlayan || "") + " · " + esc(kisaZaman(zamanMs(x.tamamAt))) + '</span>' +
-    (yonetici || (!(x.gonderilen || []).length && (eksikSahibi(x) || x.tamamUid === aktifKullanici.id)) ? dugme("↩️ Listeye geri al", "eksikGeriAc(this.dataset.id)") : "");
+  if (iptal) dugmeler = '<span class="not">🚫 ' + esc(x.iptalEden || "") + (x.gelmedi ? ": hiç gelmedi" : " göndermekten vazgeçti") + " · " + esc(kisaZaman(zamanMs(x.iptalAt))) + '</span>';
+  else if (bitti) dugmeler = '<span class="not">✅ ' + esc(x.tamamlayan || "") + " · " + esc(kisaZaman(zamanMs(x.tamamAt))) + '</span>' +
+    ((yonetici && !x.ekstra) || (!(x.gonderilen || []).length && (eksikSahibi(x) || x.tamamUid === aktifKullanici.id)) ? dugme("↩️ Listeye geri al", "eksikGeriAc(this.dataset.id)") : "");
   else if (yolda) dugmeler = x.gonderenUid === aktifKullanici.id && aktifKullanici.rol !== "admin"
     ? '<span class="not">⏳ ' + esc(subeAdi(x.subeId)) + ' sayıp teslim alınca listeden kalkacak</span>' + dugme("Göndermekten vazgeç", "eksikGeriAc(this.dataset.id)")
     : dugme("📥 Teslim aldım", "eksikTeslimAc(this.dataset.id)", "btn-success") + dugme("❗ Gelmedi / yanlış", "eksikGeriAc(this.dataset.id)") + (yonetici ? dugme("🗑️ Sil", "eksikSil(this.dataset.id)") : "");
@@ -439,6 +441,7 @@ function koliOner() {
       : bekler('📸 <b>' + esc(g.ad) + '</b> barkodsuz' + fotoDugmesi(g.foto), '<button type="button" class="btn btn-warn" data-a="' + esc(g.ad) + '" onclick="koliFotoAc(this.dataset.a)">Fotoğrafını çek ve say</button>')).join("");
     return;
   }
+  if (eksikKoli.ekstra) { $("koliOneriler").innerHTML = eksikKoli.l.length ? "" : bekler("📷 Giden ürünlerin barkodunu sırayla okutun, barkodu yoksa fotoğrafını çekin."); return; }
   const x = eksikKoli.id && eksikler.find(e => e.id === eksikKoli.id);
   if (x) {   // gönderme / tamamlama: yazılan istek yalnız hatırlatmadır, seçilemez
     const istek = (x.istenen || []).length ? x.istenen : [{ b: x.barkod || "", ad: x.ad }];
@@ -537,7 +540,7 @@ function eksikIstenenCiz() {
 async function koliTamam() {
   if (!eksikKoli || eksikGidiyor) return;
   if ($("koliAdetAlani").style.display !== "none") { uyari("Önce adedi yazıp Ekle'ye basın", true); return; }
-  const { id, l, beklenen, bitir } = eksikKoli;
+  const { id, l, beklenen, bitir, ekstra } = eksikKoli;
   if (!id) { eksikIstenen = l; koliKapat(); eksikIstenenCiz(); return; }
   if (!l.length) { uyari(beklenen ? "Gelen ürünleri okutup sayın" : "Gönderdiğiniz ürünleri okutun", true); return; }
   if (beklenen && !bitir) {
@@ -546,21 +549,22 @@ async function koliTamam() {
     const kalan = beklenen.filter(g => !l.some(k => koliAyni(k, g.b, g.ad)));
     if (kalan.length && !confirm("⚠️ Bu ürünler sayılmadı:\n" + kalan.map(g => g.ad).join("\n") + "\n\nHiç gelmediyse Tamam'a basın.\n(İptal: saymaya devam edin)")) return;
   }
-  if ((!beklenen || bitir) && !eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
-  const x = eksikler.find(e => e.id === id), araba = beklenen ? "" : await arabaSec(x);
+  if (!ekstra && (!beklenen || bitir) && !eksikler.some(x => x.id === id && x.durum === "acik")) { alert("Bu eksik artık açık değil: başkası göndermiş ya da kapatmış."); koliKapat(); return; }
+  const x = ekstra ? { subeId: ekstra, ad: ekstraAdi(l) } : eksikler.find(e => e.id === id), araba = beklenen ? "" : await arabaSec(x);
   if (!beklenen && (!araba || !eksikKoli || eksikKoli.id !== id)) return;   // araba seçilmedi: pencere açık kalır
   eksikGidiyor = $("btnKoliTamam").disabled = true;
-  const w = db.batch(), ts = firebase.firestore.FieldValue.serverTimestamp(), kim = aktifKullanici.id, kimAd = aktifKullanici.ad || "";
+  const w = db.batch(), belge = ekstra ? db.collection("eksikler").doc() : db.collection("eksikler").doc(id), ts = firebase.firestore.FieldValue.serverTimestamp(), kim = aktifKullanici.id, kimAd = aktifKullanici.ad || "";
   const urunlerL = l.map(k => {   // fotoğraf ayrı belgeye, satırda yalnız kimliği
     if (!k.foto) return k;
     const ref = db.collection("eksikFoto").doc();
-    w.set(ref, { foto: k.foto, uid: kim, eksikId: id, createdAt: ts });
+    w.set(ref, { foto: k.foto, uid: kim, eksikId: belge.id, createdAt: ts });
     eksikFotolar.set(ref.id, k.foto);
     return Object.assign({}, k, { foto: ref.id });
   });
-  w.update(db.collection("eksikler").doc(id), beklenen ? Object.assign({ durum: "tamam", gelen: urunlerL, tamamlayan: kimAd, tamamUid: kim, tamamAt: ts }, bitir ? {} : { kontrol: "bekliyor" }, !bitir && koliFarkListe(beklenen, l).length ? { farkDurum: "acik" } : {})
+  if (ekstra) w.set(belge, { ad: x.ad, barkod: "", not: "", subeId: ekstra, ekstra: true, uid: kim, personel: kimAd, durum: "yolda", cevaplar: [], createdAt: ts, gonderilen: urunlerL, araba, gonderenUid: kim, gonderen: kimAd, gonderAt: ts });
+  else w.update(belge, beklenen ? Object.assign({ durum: "tamam", gelen: urunlerL, tamamlayan: kimAd, tamamUid: kim, tamamAt: ts }, bitir ? {} : { kontrol: "bekliyor" }, !bitir && koliFarkListe(beklenen, l).length ? { farkDurum: "acik" } : {})
     : { durum: "yolda", gonderilen: urunlerL, araba, gonderenUid: kim, gonderen: kimAd, gonderAt: ts });
-  const oldu = await eksikYaz(w.commit(), bitir ? "✅ Tamamlandı, listeden kalktı" : beklenen ? "✅ Teslim alındı, listeden kalktı" : "📦 Gönderildi. Eksikten kalktı, Transfer Süreci'nde teslim bekliyor");
+  const oldu = await eksikYaz(w.commit(), bitir ? "✅ Tamamlandı, listeden kalktı" : beklenen ? "✅ Teslim alındı, listeden kalktı" : ekstra ? "📦 Gönderildi, karşı şubenin teslim alması bekleniyor" : "📦 Gönderildi. Eksikten kalktı, Transfer Süreci'nde teslim bekliyor");
   eksikGidiyor = $("btnKoliTamam").disabled = false;
   if (oldu) koliKapat();
   if (oldu && beklenen) bitenleriYenile();
@@ -607,6 +611,7 @@ async function eksikCevapla(id, hazir) {
 
 async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapatılan eksik yeniden listeye
   const x = eksikler.concat(kontrolBekleyen, teslimGecmis || [], eksikBitenler || []).find(e => e.id === id), gelmedi = x && x.durum === "yolda" && x.gonderenUid !== aktifKullanici.id;
+  if (x && x.ekstra && x.durum === "yolda") return ekstraIptal(x, gelmedi);
   if (!confirm(gelmedi ? x.ad + " hiç gelmedi mi?\nEksik listesine döner ve yöneticiye bildirilir.\n(Bir kısmı geldiyse İptal'e basıp Teslim aldım'dan gelenleri sayın.)" : "Bu ürün yeniden eksik listesine dönsün mü?")) return;
   const sil = firebase.firestore.FieldValue.delete(), o = { durum: "acik" };
   ["tamamlayan", "tamamUid", "tamamAt", "gelen", "gonderilen", "gonderenUid", "gonderen", "gonderAt", "araba", "kontrol", "kontrolEden", "kontrolAt"].forEach(k => { o[k] = sil; });
@@ -614,6 +619,23 @@ async function eksikGeriAc(id) {   // gelmeyen, vazgeçilen ya da yanlış kapat
   else if (x && x.durum === "tamam" && x.farkDurum === "acik") o.farkDurum = "goruldu";   // raporu yönetici açtı
   const oldu = await eksikYaz(db.collection("eksikler").doc(id).update(o), "↩️ Listeye döndü");
   if (oldu) bitenleriYenile();
+}
+
+/* EKSTRA TRANSFER: eksik yazılmadan gönderilen mal. Doğrudan "yolda" başlar; okutma, araba, teslim alma ve rapor aynıdır.
+   Vazgeçilirse ya da hiç gelmezse eksik listesine dönmez: "iptal" olur ve yöneticinin kontrol listesine düşer. */
+const ekstraAdi = l => ("EKSTRA: " + l[0].ad).slice(0, 105) + (l.length > 1 ? " +" + (l.length - 1) + " CESIT" : "");
+async function ekstraAc() {
+  const hedef = await eksikSecimSor("Mal nereden nereye gidiyor?", "", SUBE_IDLERI.map(id => [id, "🚚 " + subeAdi(otekiSube(id)) + " → " + subeAdi(id)]));
+  if (!hedef || !aktifKullanici) return;
+  eksikKoliAc("ekstra", "📦 " + subeAdi(otekiSube(hedef)) + " → " + subeAdi(hedef) + ": ekstra transfer", [], "📦 Gönderdim");
+  eksikKoli.ekstra = hedef;
+  koliOner();
+}
+async function ekstraIptal(x, gelmedi) {
+  if (!confirm(gelmedi ? x.ad + " hiç gelmedi mi?\nYöneticiye bildirilir.\n(Bir kısmı geldiyse İptal'e basıp Teslim aldım'dan gelenleri sayın.)" : x.ad + "\nGöndermekten vazgeçiyor musunuz? Yönetici görür.")) return;
+  const o = { durum: "iptal", kontrol: "bekliyor", iptalEden: aktifKullanici.ad || "", iptalAt: firebase.firestore.FieldValue.serverTimestamp() };
+  if (gelmedi) Object.assign(o, { farkDurum: "acik", gelmedi: { gonderilen: x.gonderilen, gonderen: x.gonderen || "", gonderT: zamanMs(x.gonderAt), araba: x.araba || "", bildiren: aktifKullanici.ad || "", t: Date.now() } });
+  await eksikYaz(db.collection("eksikler").doc(x.id).update(o), gelmedi ? "❗ Yöneticiye bildirildi" : "↩️ Transferden vazgeçildi");
 }
 
 /* EKSİK TESLİM RAPORU (yalnız yönetici): gönderilenle sayılan tutmazsa ya da mal hiç gelmezse. farkDurum: "acik" → yönetici bakınca "goruldu". */
@@ -729,7 +751,7 @@ async function teslimGecmisYukle(devam) {   // gönderilenler yeniden eskiye; h�
     if (devam && teslimSon) q = q.startAfter(teslimSon);
     const l = (await q.limit(GECMIS_SAYFA).get()).docs.map(d => Object.assign({ id: d.id }, d.data()));
     teslimSon = l.length === GECMIS_SAYFA ? l[l.length - 1].gonderAt : null;
-    teslimGecmis = (devam && teslimGecmis || []).concat(l.filter(x => x.durum === "tamam"));
+    teslimGecmis = (devam && teslimGecmis || []).concat(l.filter(x => x.durum === "tamam" || (x.durum === "iptal" && aktifKullanici.rol === "admin")));
     eksikCiz();
   } catch (e) { alert("Yüklenemedi: " + bolumHatasi(e)); }
 }

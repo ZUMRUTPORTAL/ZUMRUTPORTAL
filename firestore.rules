@@ -112,7 +112,15 @@ service cloud.firestore {
      && request.resource.data.get('istenen', []) is list && request.resource.data.get('istenen', []).size() <= 60
      && request.resource.data.durum == 'acik' && request.resource.data.cevaplar == []
      && request.resource.data.createdAt == request.time;
-   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor() || eksikKontrol());
+   // İstek olmadan gönderilen mal: doğrudan yolda başlar, yazan gönderenin kendisidir.
+   allow create: if activeUser() && request.resource.data.uid == request.auth.uid && request.resource.data.gonderenUid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['ad','barkod','not','subeId','uid','personel','durum','cevaplar','createdAt','ekstra','gonderilen','gonderenUid','gonderen','gonderAt','araba'])
+     && request.resource.data.ekstra == true && request.resource.data.durum == 'yolda' && request.resource.data.cevaplar == [] && gecerliSube(request.resource.data.subeId)
+     && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
+     && request.resource.data.gonderilen is list && request.resource.data.gonderilen.size() > 0 && request.resource.data.gonderilen.size() <= 60
+     && request.resource.data.araba is string && request.resource.data.araba.size() <= 40
+     && request.resource.data.createdAt == request.time && request.resource.data.gonderAt == request.time;
+   allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor() || eksikKontrol() || eksikIptal());
    // Personel yalnız açık ve hakkında eksik teslim raporu bekleyen olmayan kendi kaydını siler: rapor silinerek kaybolmasın.
    allow delete: if activeUser() && eksikSahibi() && (isAdmin() || (resource.data.durum == 'acik' && resource.data.get('farkDurum', '') != 'acik'));
    function eksikSahibi(){return resource.data.uid == request.auth.uid || (isAdmin() && (tumSube() || resource.data.subeId == mySube()));}
@@ -147,6 +155,7 @@ service cloud.firestore {
     return request.resource.data.durum == 'acik'
       && eksikDegisen().hasOnly(['durum','tamamlayan','tamamUid','tamamAt','gelen','gonderilen','gonderenUid','gonderen','gonderAt','araba','farkDurum','gelmedi','kontrol','kontrolEden','kontrolAt'])
       && !('tamamAt' in request.resource.data) && !('gonderAt' in request.resource.data)
+      && !(resource.data.get('ekstra', false) == true)
       && (resource.data.durum == 'yolda'
         ? (!eksikDegisen().hasAny(['farkDurum','gelmedi']) && (resource.data.gonderenUid == request.auth.uid || isAdmin()))
           || (request.resource.data.get('farkDurum', '') == 'acik' && request.resource.data.gelmedi.gonderilen == resource.data.gonderilen)
@@ -158,9 +167,16 @@ service cloud.firestore {
     return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.get('farkDurum', '') == 'acik' && request.resource.data.farkDurum == 'goruldu'
       && eksikDegisen().hasOnly(['farkDurum','farkGoren','farkAt']) && request.resource.data.farkAt == request.time;
    }
+   // Ekstra transferden gönderen vazgeçer ya da alan "hiç gelmedi" der (rapora yazılır). Kayıt silinmez, yönetici görür.
+   function eksikIptal(){
+    return resource.data.durum == 'yolda' && resource.data.get('ekstra', false) == true && request.resource.data.durum == 'iptal'
+      && eksikDegisen().hasOnly(['durum','kontrol','iptalEden','iptalAt','farkDurum','gelmedi']) && request.resource.data.kontrol == 'bekliyor' && request.resource.data.iptalAt == request.time
+      && ((!eksikDegisen().hasAny(['farkDurum','gelmedi']) && (resource.data.gonderenUid == request.auth.uid || isAdmin()))
+        || (request.resource.data.get('farkDurum', '') == 'acik' && request.resource.data.gelmedi.gonderilen == resource.data.gonderilen));
+   }
    // Teslim alınan transferi yönetici kontrol eder: listesinden kalkar, kayıt durur.
    function eksikKontrol(){
-    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.durum == 'tamam' && request.resource.data.kontrol in ['bekliyor','tamam']
+    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.durum in ['tamam','iptal'] && request.resource.data.kontrol in ['bekliyor','tamam']
       && eksikDegisen().hasOnly(['kontrol','kontrolEden','kontrolAt','farkDurum','farkGoren','farkAt'])
       && (!eksikDegisen().hasAny(['farkDurum']) || request.resource.data.farkDurum == 'goruldu');
    }
