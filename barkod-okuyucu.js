@@ -156,7 +156,7 @@ class BarkodOkuyucu {
   _boyYaz(b, tur) {
     if (!b) return;
     const buyut = BUYUT[tur] || 1, en = b.en / b.w / buyut, once = this._boy() || {};
-    this.boy = { zaman: Date.now(), en, modul: en * this.gorunenEn / 95, x: b.x / buyut, y: b.y / buyut, tasan: b.tasan && buyut === 1, parlak: b.parlak };
+    this.boy = { zaman: Date.now(), en, modul: en * this.gorunenEn / 95, x: b.x / buyut, y: b.y / buyut, tasan: b.tasan && buyut === 1, parlak: b.parlak, sik: b.sik };
     // Yakındaki barkodun bir parçası da küçük görünebilir: uzaktakinin yüksekliği azdır ve çizgileri sıktır
     this.boy.uzak = (buyut === 1 || b.sik) && this.boy.modul < 1.9 && b.yuk / b.w / buyut * this.gorunenEn < 150 && !b.tasan ? (once.uzak || 0) + 1 : 0;
     this.boy.sigmaz = this.boy.tasan ? (once.sigmaz || 0) + 1 : buyut > 1 ? once.sigmaz : 0;
@@ -168,12 +168,14 @@ class BarkodOkuyucu {
      Okunan ürün hâlâ kameranın önündeyken kıpırdamaz: görüntü değişince ürün çekildi sanılır, aynı ürün ikinci kez sayılırdı. */
   _yakinlas() {
     const n = Date.now(), b = this._boy(), t = this.akis?.getVideoTracks()[0];
-    if (b || this.okunanOzet) this.barkodVardi = n;
+    if (b?.sik || this.okunanOzet) this.barkodVardi = n;
     if (this.qr || this.zoomYok || this.zoomSuruyor || this.okunanOzet || !t || n - (this.zoomZaman || 0) < 900) return;
     const c = t.getCapabilities?.().zoom, z = t.getSettings?.().zoom || 1;
     if (!(c?.max > z * 1.2) && !this.zoomIlk) { this.zoomYok = !c; return; }
-    if (this.zoomIlk && (n - this.barkodVardi > 1500 || b?.sigmaz)) { const ilk = this.zoomIlk; this.zoomIlk = 0; this._zoomYap(t, ilk); return; }
-    if (!b || b.uzak < 2 || n - this.sonOkuma < 500) return;
+    // Yakınlaşınca 6 saniyede bir şey okunmadıysa da döner: ambalajdaki yazı ya da desen barkod sanılmış olabilir
+    const bosuna = this.zoomIlk && n - Math.max(this.zoomZaman, this.sonOkuma) > 6000;
+    if (this.zoomIlk && (n - this.barkodVardi > 1500 || b?.sigmaz || bosuna)) { const ilk = this.zoomIlk; this.zoomIlk = 0; this.zoomBekle = bosuna ? n + 4000 : 0; this._zoomYap(t, ilk); return; }
+    if (!b || b.uzak < 2 || n - this.sonOkuma < 500 || n < (this.zoomBekle || 0)) return;
     // Barkod ekranın yarısını kaplasın ama kenardan taşmasın; ilk halinin en çok 4 katı
     const ilk = this.zoomIlk || z, hedef = Math.min(c.max, ilk * 4, z * Math.min(0.5 / b.en, 0.46 / (Math.max(Math.abs(b.x), Math.abs(b.y)) + b.en / 2)));
     if (hedef < z * 1.2) return;

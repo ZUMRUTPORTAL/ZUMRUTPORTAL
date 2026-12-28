@@ -338,8 +338,10 @@ function nisanUzagi(b, W, H) {
 /* Nişandaki barkodun boyu (en: çizgiler boyunca piksel), yeri, kenarının görüntüden taşıp taşmadığı ve üstünde parlama olup olmadığı. Kullanıcıya ne yapacağını söylemek içindir. */
 function barkodBoyu(g, b, W, H) {
   if (!(b.puan > 2)) return null;
+  const cizgi = cizgiSay(g, b, W, H);
+  if (cizgi < 16 && b.puan < 12) return null;   // düz zemin, gölge: çizgisi az, dokusu zayıf
   const c = Math.cos(b.aci), s = Math.sin(b.aci), v = (b.v0 + b.v1) / 2, uc = [b.u0, b.u1].map(u => [(u * c - v * s) / W, (u * s + v * c) / H]);
-  return { en: b.u1 - b.u0 - 16, yuk: b.v1 - b.v0, x: (uc[0][0] + uc[1][0]) / 2 - 0.5, y: (uc[0][1] + uc[1][1]) / 2 - 0.5, tasan: uc.some(([x, y]) => x < 0.015 || x > 0.985 || y < 0.015 || y > 0.985), parlak: parlakPay(g, b, W, H) > 0.07, sik: cizgiSay(g, b, W, H) >= 20 };
+  return { en: b.u1 - b.u0 - 16, yuk: b.v1 - b.v0, x: (uc[0][0] + uc[1][0]) / 2 - 0.5, y: (uc[0][1] + uc[1][1]) / 2 - 0.5, tasan: uc.some(([x, y]) => x < 0.015 || x > 0.985 || y < 0.015 || y > 0.985), parlak: parlakPay(g, b, W, H) > 0.07, sik: cizgi >= 20 };
 }
 // Bölgedeki çizgi kenarları: küçük ama tam barkodda 20'den çok, yakındaki barkodun bir parçasında azdır.
 function cizgiSay(g, b, W, H) {
