@@ -1182,7 +1182,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal, #eksikVarModal,
+#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal,
 #eksikKoliModal,
 #epostaModal,
 #sifreModal {
@@ -1198,6 +1198,7 @@ td {
 }
 
 #sifreModal, #epostaModal, #eksikSubeModal { z-index: 1200; }
+#mesajModal { z-index: 1210; }
 #resimOnizlemeModal { z-index: 1250; }
 
 .modal-kutu {
@@ -1247,7 +1248,7 @@ td {
 #adetModal .btn, #altModal .btn, #sigaraAdetModal .btn, #sigaraAdimSube .btn { min-height: 54px; font-size: 17px; }
 #sigaraAdet, #sigaraAd { text-align: center; font-weight: 700; padding: 12px; margin-top: 10px; font-size: 18px; }
 #sigaraAdet { font-size: 30px; }
-@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikVarModal, #eksikKoliModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
+@media (max-width: 640px) { #adetModal, #altModal, #sigaraModal, #sigaraAdetModal, #eksikSubeModal, #eksikVarModal, #eksikKoliModal, #hareketModal { align-items: flex-start; padding-top: 24px; } }   /* klavye açılınca düğmeler görünür kalsın */
 
 #modalAd { text-align: center; font-size: 18px; font-weight: 700; padding: 14px; margin-top: 10px; }
 #modalSira,
@@ -1391,22 +1392,26 @@ td {
   .orbit-actions .user-tag { order: 1; grid-column: 4 / 7; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .orbit-actions .sube-filtre { order: 2; grid-column: 1 / -1; }
   .orbit-actions .sube-filtre select { flex: 1; }
-  .orbit-icon, .orbit-pass, .orbit-exit { order: 3; grid-column: span 3; font-size: 12px; padding: 8px 6px; min-height: 40px; white-space: nowrap; }
-  .orbit-heading { display: block; }
-  .orbit-heading h1 { font-size: 24px; }
-  .orbit-heading p { display: none; }
-  .orbit-session { display: inline-flex; margin-top: 10px; }
+  .orbit-header { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .orbit-brand { grid-column: 1 / 3; }
+  .orbit-actions .user-tag { grid-column: 3 / 5; }
+  .orbit-actions .orbit-icon, .orbit-actions .orbit-pass, .orbit-actions .orbit-exit { order: 3; grid-column: span 1; min-width: 0; width: 100%; font-size: 11.5px; line-height: 1.2; padding: 6px 4px; min-height: 42px; white-space: normal; text-align: center; justify-content: center; }
+  /* Bölümler aşağı kaydırmadan görünsün: başlıklar yok, düğmeler ikişerli */
+  .orbit-heading, .orbit-section-title { display: none; }
   /* Telefonda önce iş düğmeleri, sonra özet kartları gelir */
   .orbit-hero { display: none; }
   #portalMenu:not([style*="none"]) { display: flex !important; flex-direction: column; }
   #portalMenu .kpi-grid { order: 5; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
   .kpi-card { padding: 12px; }
   .kpi-value { font-size: 22px; }
-  .portal-grid { grid-template-columns: 1fr; }
-  .portal-tile { min-height: 0; padding: 16px 64px 16px 16px; }
-  .portal-tile strong { margin-top: 0; }
-  .portal-tile .tile-badge { position: static; margin-bottom: 8px; width: max-content; }
-  .portal-tile::before { top: 50%; right: 16px; transform: translateY(-50%); }
+  .portal-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .portal-tile { min-height: 82px; padding: 12px; border-radius: 16px; }
+  .portal-tile strong { margin: 0; font-size: 16px; line-height: 1.25; }
+  .portal-tile > span:not(.tile-badge) { display: none; }
+  .portal-tile .tile-badge { position: static; display: inline-block; margin-bottom: 6px; padding: 4px 8px; font-size: 11.5px; line-height: 1.25; text-align: left; white-space: normal; }
+  .portal-tile::before { display: none; }
+  .portal-tile .yol { height: 34px; margin-top: 6px; }
+  .portal-tile .yol svg { width: 46px; height: 25px; bottom: 6px; }
   #surumRozet { position: static; text-align: center; padding: 14px 0 4px; }
   .row { flex-direction: column; }
   .row > * { width: 100%; }
@@ -1440,10 +1445,15 @@ td {
   .login-card { padding: 22px; }
 }
 /* Eksik listesi ve sigara deposu */
-.eksik-kart { --renk: #64748b; border: 1px solid #e2e7eb; border-left: 6px solid var(--renk); border-radius: 12px; padding: 12px; margin-top: 10px; background: #fff; }
-.eksik-kart.sube-osmangazi { --renk: #1d4ed8; }
-.eksik-kart.sube-hatip { --renk: #7c3aed; }
-.eksik-sube { display: inline-block; background: var(--renk); color: #fff; font-size: 13px; font-weight: 800; padding: 4px 10px; border-radius: 8px; margin-bottom: 6px; }
+/* Şube renkleri: Osmangazi turuncu, Hatıp mavi */
+.sube-osmangazi { --renk: #d14b00; --cizgi: #f97316; --zemin: #fff3e8; }
+.sube-hatip { --renk: #1d4ed8; --cizgi: #2563eb; --zemin: #edf3ff; }
+.eksik-kart { border: 2px solid var(--cizgi, #94a3b8); border-left-width: 9px; border-radius: 12px; padding: 12px; margin-top: 12px; background: var(--zemin, #fff); }
+.sube-etiket { display: inline-block; background: var(--renk, #64748b); color: #fff; font-size: 13px; font-weight: 800; padding: 2px 9px; border-radius: 7px; }
+#eksikSubeDugmeler .sube-osmangazi, #eksikSubeDugmeler .sube-hatip { background: var(--renk); color: #fff; }
+#eksikSekmeler button.sube-osmangazi, #eksikSekmeler button.sube-hatip { border: 2px solid var(--cizgi); color: var(--renk); background: var(--zemin); }
+#eksikSekmeler button.sube-osmangazi.active, #eksikSekmeler button.sube-hatip.active { background: var(--renk); color: #fff; }
+.eksik-sube { display: inline-block; background: var(--renk, #64748b); color: #fff; font-size: 16px; font-weight: 800; padding: 5px 12px; border-radius: 8px; margin-bottom: 6px; }
 .eksik-kart.bitti { background: #f8fafc; opacity: 0.75; }
 .eksik-ad { display: block; font-size: 17px; color: #202c38; overflow-wrap: anywhere; }
 .eksik-not { font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
@@ -1459,6 +1469,88 @@ td {
 .ana-ciz small { display: block; color: #64748b; font-size: 13px; }
 .ana-satir.cizili b { text-decoration: line-through; color: #64748b; }
 .ana-satir.cizili i { background: #178968; border-color: #178968; color: #fff; }
+.mesaj-yazi { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; text-align: left; color: #202c38; }
+#mesajModal .mesaj-yazi { max-height: 45vh; overflow-y: auto; margin: 6px 0 10px; }
+.tur-mesaj { --tur: #1d4ed8; }
+.tur-uyari { --tur: #b45309; }
+.tur-ihtar { --tur: #b91c1c; }
+.tur-gorev { --tur: #0f766e; }
+#mesajModal .modal-kutu { border-top: 10px solid var(--tur, #1d4ed8); }
+#mesajModal .modal-kutu h2 { color: var(--tur, #1d4ed8); }
+.mesaj-etiket { display: inline-block; margin-bottom: 4px; padding: 2px 9px; border-radius: 7px; background: var(--tur, #1d4ed8); color: #fff; font-size: 13px; font-weight: 800; }
+.gorev-kart { margin: 0 0 14px; padding: 12px 14px; border: 2px solid #0f766e; border-left-width: 9px; border-radius: 14px; background: #effaf8; text-align: left; }
+.gorev-kart > b { color: #0f766e; }
+.gorev-kart .mesaj-yazi { margin: 4px 0; font-size: 16px; }
+.gorev-kart small { color: #64748b; }
+.mesaj-bant { display: block; width: 100%; min-height: 52px; margin: 0 0 14px; padding: 12px 16px; border: 0; border-radius: 14px; background: #b0070f; color: #fff; font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.mesaj-giden { padding: 12px 0; border-bottom: 1px solid #e2e7eb; text-align: left; }
+.mesaj-giden .mesaj-yazi { font-size: 16px; }
+.mesaj-giden small { color: #64748b; font-weight: 500; }
+.mesaj-okuyan, .mesaj-bekler { margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; }
+.mesaj-okuyan { color: #12674f; }
+.mesaj-bekler { color: #9a3412; }
+.duyuru-ayrac { margin: 24px 0; border: 0; border-top: 2px solid #e2e7eb; }
+.reklam-pano { position: relative; margin: 0 0 18px; border-radius: 20px; overflow: hidden; background: #25313b; box-shadow: 0 10px 28px rgba(24, 32, 40, 0.16); touch-action: pan-y; }
+.reklam-serit { display: flex; transition: transform 0.55s ease; }
+.reklam { position: relative; flex: 0 0 100%; aspect-ratio: 16 / 7; max-height: 480px; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #b0070f, #6d040a); }
+.reklam.fotolu { background: #25313b; }
+.reklam-foto { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.reklam-foto:not([src]), .reklam-zemin:not([src]) { visibility: hidden; }
+.reklam-zemin { position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(18px) brightness(0.6); }
+.reklam-yazi { padding: 24px 28px 34px; color: #fff; text-align: center; overflow-wrap: anywhere; }
+.reklam-yazi b { display: block; font-size: clamp(30px, 5vw, 54px); font-weight: 900; line-height: 1.08; letter-spacing: -0.5px; text-wrap: balance; }
+.reklam-yazi span { display: block; margin-top: 10px; font-size: clamp(18px, 2.2vw, 26px); font-weight: 600; line-height: 1.3; }
+.reklam.fotolu .reklam-yazi { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 18px 28px; text-align: left; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); }
+.reklam.fotolu .reklam-yazi b { font-size: clamp(26px, 3.6vw, 42px); }
+.reklam.fotolu .reklam-yazi span { font-size: clamp(16px, 1.8vw, 22px); margin-top: 4px; }
+/* Sırası gelen reklam: fotoğraf yavaşça yaklaşır, yazı aşağıdan gelir, altta süre çubuğu dolar */
+.reklam.acik .reklam-foto { animation: reklamYaklas 5.5s ease-out both; }
+.reklam.acik .reklam-yazi > * { animation: reklamYazi 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.reklam.acik .reklam-yazi > span { animation-delay: 0.15s; }
+.reklam-sure { position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: #ffd34d; transform-origin: left; animation: reklamSure 5s linear both; }
+@keyframes reklamYaklas { from { transform: scale(1); } to { transform: scale(1.06); } }
+@keyframes reklamYazi { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+@keyframes reklamSure { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (max-width: 680px) {
+  .reklam-pano { margin-bottom: 12px; border-radius: 18px; }
+  .reklam { aspect-ratio: 6 / 5; max-height: 46vh; }
+  .reklam-foto { object-position: center top; }
+  .reklam-foto:last-child { object-position: center; }   /* yazısız reklamda fotoğraf ortada */
+  .reklam-yazi b { font-size: 38px; }
+  .reklam-yazi span { font-size: 21px; }
+  .reklam.fotolu .reklam-yazi b { font-size: 31px; }
+  .reklam.fotolu .reklam-yazi span { font-size: 18px; }
+}
+#adminSekmeDuyuru h3 { margin: 22px 0 8px; }
+#adminSekmeDuyuru > h3:first-child { margin-top: 0; }
+.reklam-noktalar { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; }
+.reklam-noktalar button { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.reklam-noktalar button::after { content: ""; display: block; width: 8px; height: 8px; margin: auto; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
+.reklam-noktalar button.acik::after { width: 18px; border-radius: 5px; background: #fff; }
+.reklam-satir { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e2e7eb; text-align: left; }
+.reklam-satir > img, .reklam-yazili { flex: none; width: 92px; height: 60px; border-radius: 10px; object-fit: cover; background: #e2e7eb; }
+.reklam-yazili { display: flex; align-items: center; justify-content: center; background: #b0070f; color: #fff; font-weight: 800; }
+.reklam-satir > div:last-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.reklam-satir span { display: block; font-size: 14px; color: #475569; }
+.reklam-satir em { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 6px; background: #e2e7eb; font-size: 12px; font-style: normal; font-weight: 700; }
+.reklam-satir.gizli > img, .reklam-satir.gizli > .reklam-yazili { opacity: 0.4; }
+.reklam-satir .action-group { flex-wrap: wrap; margin-top: 8px; }
+.reklam-satir .btn-inline { min-height: 42px; margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .reklam-serit { transition: none; } .reklam.acik .reklam-foto, .reklam.acik .reklam-yazi > *, .reklam-sure { animation: none; } }
+.ana-liste-karti { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid #e2e7eb; }
+#hareketModal { overflow-y: auto; }
+.hareket-dosya { padding: 10px 0; border-bottom: 1px solid #e2e7eb; text-align: left; overflow-wrap: anywhere; }
+.hareket-dosya small, .hareket-tur small { color: #64748b; }
+.hareket-sutunlar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.hareket-sutun { display: block; font-size: 13px; text-align: left; }
+.hareket-sutun select { width: 100%; margin: 3px 0 0; }
+.hareket-tur { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.hareket-tur input { flex: none; width: 22px; height: 22px; margin: 0; }
+.hareket-sonuc { text-align: left; }
+.hareket-sonuc table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; }
+.hareket-sonuc th, .hareket-sonuc td { padding: 6px 4px; border-bottom: 1px solid #e2e7eb; text-align: right; }
+.hareket-sonuc th:first-child, .hareket-sonuc td:first-child { text-align: left; overflow-wrap: anywhere; }
+#hareketModal h3 { margin: 14px 0 4px; font-size: 16px; text-align: left; }
 .ana-satir summary { margin-left: 40px; padding: 4px 0; color: #475569; font-size: 13px; cursor: pointer; }
 .eksik-yolda { margin-top: 8px; padding: 10px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; font-size: 14px; }
 .eksik-urunler { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
@@ -1700,7 +1792,16 @@ td {
       <div class="orbit-session"><span class="session-dot"></span> Canlı senkron aktif</div>
     </div>
 
-    <section class="orbit-hero">
+    <button type="button" id="mesajBant" class="mesaj-bant" style="display:none" onclick="mesajlariAc()"></button>
+    <div id="gorevlerim"></div>
+    <!-- Reklam panosu (duyuru.js): reklam varken karşılama kutusunun yerine geçer -->
+    <section id="reklamPano" class="reklam-pano" style="display:none" aria-label="Reklam panosu" ontouchstart="reklamBasla(event)" ontouchend="reklamBitir(event)">
+      <div id="reklamSerit" class="reklam-serit"></div>
+      <div id="reklamSure"></div>
+      <div id="reklamNoktalar" class="reklam-noktalar"></div>
+    </section>
+
+    <section class="orbit-hero" id="orbitHero">
       <div class="orbit-hero-copy">
         <span>AKILLI STOK İŞ AKIŞI</span>
         <h2>Depo işlerinize net bir başlangıç.</h2>
@@ -1747,6 +1848,10 @@ td {
         <strong>🚬 Sigara Deposu</strong>
         <span>Evdeki sigara stoğu: ekle, şubeye çıkar, ne kadar kaldığını gör. Yalnız yönetici.</span>
       </button>
+      <button id="portalDuyuruTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim','duyuru')">
+        <strong>📣 Mesaj ve Reklam</strong>
+        <span>Personele mesaj gönderin, kimin okuduğunu görün. Ana menüdeki reklam panosunu düzenleyin.</span>
+      </button>
       <button id="portalAdminTile" class="portal-tile tile-admin" style="display:none" onclick="portalBolumAc('yonetim')">
         <span id="tileKayitsizBadge" class="tile-badge">0 yeni bildirim</span>
         <strong>🛠️ Yönetim Bölümü</strong>
@@ -1778,13 +1883,21 @@ td {
       <div id="eksikFotoKutu" class="eksik-foto" style="display:none;"><img id="eksikFotoGoster" alt="Eksik ürünün fotoğrafı"><button type="button" class="btn-inline btn-gray" onclick="eksikFotoKaldir()">✕ Kaldır</button></div>
       <button type="button" class="btn btn-gray" onclick="eksikIstenenAc()">🧾 Birden çok barkod / çeşit ekle</button>
       <div id="eksikIstenenListe"></div>
-      <button class="btn btn-success" onclick="eksikEkle()">➕ Listeye Yaz</button>
+      <button class="btn btn-success" id="btnEksikEkle" onclick="eksikEkle()">➕ Listeye Yaz</button>
+      <button class="btn btn-primary" id="btnAnaEkle" style="display:none" onclick="eksikEkle(true)">📋 Ana Eksik'e Yaz</button>
     </div>
     <div class="card">
       <div id="eksikFarkKutu"></div>
       <button class="btn btn-warn" id="btnEkstra" style="display:none" onclick="ekstraAc()">➕ Arabaya ürün yükle (eksik yazılmadan)</button>
       <div class="tabs iki-sekme" id="eksikSekmeler"></div>
       <div id="arabaYukleme"></div>
+      <!-- Yalnız yönetici, Ana Eksik sekmesinde (pdf-liste.js) -->
+      <div id="anaListeKarti" class="ana-liste-karti" style="display:none">
+        <button type="button" class="btn btn-gray" onclick="document.getElementById('hareketDosya').click()">📊 Hareket listesi yükle</button>
+        <input type="file" id="hareketDosya" class="gizli-dosya" multiple accept=".xls,.xlsx,.xlsm,.xlsb,.csv,.txt" aria-label="Hareket listesi dosyası" onchange="hareketDosyaSecildi(this)">
+        <button type="button" class="btn btn-success" id="btnAnaPdf" onclick="anaListePdf()">📄 Ana Eksik listesini PDF indir</button>
+        <div class="not" id="hareketBilgi" role="status"></div>
+      </div>
       <div id="eksikListe"></div>
       <div id="teslimKontrol"></div>
       <button class="btn btn-gray" id="btnEksikBitenler" onclick="eksikBitenlerDegistir()">✅ Tamamlananları göster / gizle</button>
@@ -1982,6 +2095,7 @@ td {
       <button id="btnTabUrunler" onclick="adminSekmeDegis('urunler')">🏷️ Ürün Listesi</button>
       <button id="btnTabKarsilastir" onclick="adminSekmeDegis('karsilastir')">🔍 Fatura Karşılaştır</button>
       <button id="btnTabCop" onclick="adminSekmeDegis('cop')">🗑️ Çöp Kutusu (<span id="copSayac">0</span>)</button>
+      <button id="btnTabDuyuru" onclick="adminSekmeDegis('duyuru')">📣 Mesaj ve Reklam</button>
       <button id="btnTabGecmis" onclick="adminSekmeDegis('gecmis')">📜 İşlem Geçmişi</button>
       <button id="btnTabBulut" onclick="adminSekmeDegis('bulut')">☁️ Canlı Senkron</button>
     </div>
@@ -2160,6 +2274,38 @@ td {
     </div>
 
     <!-- ÇÖP KUTUSU -->
+    <div id="adminSekmeDuyuru" class="card" style="display:none;">
+      <h3>📣 Personele mesaj</h3>
+      <label for="mesajTuru">Türü</label>
+      <select id="mesajTuru">
+        <option value="mesaj">📣 Mesaj</option>
+        <option value="uyari">⚠️ Uyarı</option>
+        <option value="ihtar">🛑 İhtar</option>
+        <option value="gorev">📌 Özel görev (bitirdiğini de bildirir)</option>
+      </select>
+      <label for="mesajMetin">Yazı</label>
+      <textarea id="mesajMetin" maxlength="500" rows="4" placeholder="Örn: Yarın sayım var, 08:30'da burada olun."></textarea>
+      <label for="mesajKime">Kime</label>
+      <select id="mesajKime" onchange="mesajFormCiz()"></select>
+      <div id="mesajKisiler" style="display:none"></div>
+      <button class="btn btn-success" id="btnMesajGonder" onclick="mesajGonder()">📣 Gönder</button>
+      <h3>Gönderilen mesajlar</h3>
+      <div id="mesajGiden"></div>
+      <hr class="duyuru-ayrac">
+      <h3 id="reklamFormBaslik">Reklam ekle</h3>
+      <div class="not">Reklamlar ana menünün üstünde 5 saniyede bir döner. Yatay fotoğraf en iyi görünür.</div>
+      <button type="button" class="btn btn-gray" onclick="document.getElementById('reklamDosya').click()">🖼️ Fotoğraf seç</button>
+      <input type="file" id="reklamDosya" class="gizli-dosya" accept="image/*" aria-label="Reklam fotoğrafı" onchange="reklamFotoSecildi(this)">
+      <div id="reklamFotoKutu" class="eksik-foto" style="display:none;"><img id="reklamFotoGoster" alt="Seçilen reklam fotoğrafı"><button type="button" class="btn-inline btn-gray" onclick="reklamFotoKaldir()">✕ Kaldır</button></div>
+      <label for="reklamBaslik">Başlık (isteğe bağlı)</label>
+      <input type="text" id="reklamBaslik" maxlength="60" autocomplete="off" placeholder="Örn: HAFTANIN FIRSATI">
+      <label for="reklamMetin">Yazı (isteğe bağlı)</label>
+      <input type="text" id="reklamMetin" maxlength="200" autocomplete="off" placeholder="Örn: Sea Color saç boyası 2 al 1 öde">
+      <button class="btn btn-success" id="btnReklamKaydet" onclick="reklamKaydet()">➕ Panoya ekle</button>
+      <button class="btn btn-gray" id="btnReklamVazgec" style="display:none" onclick="reklamFormTemizle()">Vazgeç</button>
+      <h3>Panodaki reklamlar</h3>
+      <div id="reklamListe"></div>
+    </div>
     <div id="adminSekmeCop" class="card" style="display:none;">
       <h3><span>🗑️ Çöp Kutusu</span></h3>
       <div class="not">Silinen faturalar burada durur. Geri yükleyebilir veya kalıcı olarak silebilirsiniz. Şube seçimi üstteki şube süzgecine uyar.</div>
@@ -2284,6 +2430,23 @@ td {
     <p id="eksikSubeAd" style="font-weight:700;"></p>
     <div id="eksikSubeDugmeler"></div>
     <button class="btn btn-gray" id="eksikSubeVazgec" onclick="eksikSubeSec('')">Vazgeç</button>
+  </div>
+</div>
+<div id="mesajModal" role="dialog" aria-modal="true" aria-labelledby="mesajBaslik">
+  <div class="modal-kutu">
+    <h2 id="mesajBaslik">📣 Yöneticiden mesaj</h2>
+    <p id="mesajYazi" class="mesaj-yazi"></p>
+    <p class="not"><span id="mesajKimden"></span> <b id="mesajSira"></b></p>
+    <button class="btn btn-success" onclick="mesajOkudum()">✅ Okudum</button>
+    <button class="btn btn-gray" onclick="mesajKapat()">Kapat</button>
+  </div>
+</div>
+<div id="hareketModal" role="dialog" aria-modal="true" aria-label="Hareket listesi">
+  <div class="modal-kutu">
+    <h2>📊 Hareket listesi</h2>
+    <div id="hareketIcerik"></div>
+    <button class="btn btn-success" id="btnHareketKaydet" onclick="hareketKaydet()">✅ Doğru, kaydet</button>
+    <button class="btn btn-gray" onclick="hareketKapat()">Vazgeç</button>
   </div>
 </div>
 <div id="eksikVarModal" role="dialog" aria-modal="true">
@@ -2468,7 +2631,8 @@ function portalYetkiAyarla(rol) {
   if (navYonetim) navYonetim.style.display = acik ? 'inline-flex' : 'none';
   document.getElementById('portalManavTile').style.display = isAdmin ? 'block' : 'none';
   document.getElementById('portalSigaraTile').style.display = isAdmin ? 'block' : 'none';
-  ['btnTabFaturalar', 'btnTabKayitsiz', 'btnTabKullanicilar', 'btnTabKarsilastir', 'btnTabCop', 'btnTabGecmis', 'btnTabBulut'].forEach(id => {
+  document.getElementById('portalDuyuruTile').style.display = isAdmin ? 'block' : 'none';
+  ['btnTabFaturalar', 'btnTabKayitsiz', 'btnTabKullanicilar', 'btnTabKarsilastir', 'btnTabCop', 'btnTabGecmis', 'btnTabBulut', 'btnTabDuyuru'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = isAdmin ? '' : 'none';
   });
@@ -2488,6 +2652,7 @@ function portalAnaMenu() {
   ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
   navAktifAyarla('navAnaMenu');
   if (typeof portalOzetCiz === 'function') portalOzetCiz();
+  if (typeof mesajCiz === 'function') mesajCiz();   // iş sırasında gelen mesaj ana menüde açılır
   window.scrollTo(0, 0);
 }
 
@@ -2519,9 +2684,11 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261228-6"></script>
-<script src="katalog.js?v=20261228-6"></script>
-<script src="firebase-cloud.js?v=20261228-6"></script>
-<script src="bolumler.js?v=20261228-6"></script>
+<script src="barkod-okuyucu.js?v=20261229-1"></script>
+<script src="katalog.js?v=20261229-1"></script>
+<script src="firebase-cloud.js?v=20261229-1"></script>
+<script src="bolumler.js?v=20261229-1"></script>
+<script src="pdf-liste.js?v=20261229-1"></script>
+<script src="duyuru.js?v=20261229-1"></script>
 </body>
 </html>

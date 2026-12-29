@@ -158,12 +158,16 @@ function eksikCiz() {
   $("eksikFarkKutu").innerHTML = teslim ? farkKutusuHtml() : "";
   $("btnEkstra").style.display = teslim ? "" : "none";
   $("eksikYazKarti").style.display = teslim ? "none" : "";
+  const anaYonet = aktifKullanici.rol === "admin";   // yönetici doğrudan Ana Eksik'e yazar; o sekmedeyken yalnız o düğme durur
+  $("btnAnaEkle").style.display = anaYonet ? "" : "none";
+  $("btnEksikEkle").style.display = anaYonet && eksikFiltre === "ana" ? "none" : "";
+  if (typeof hareketBilgisiCiz === "function") hareketBilgisiCiz();
   $("btnEksikBitenler").innerText = teslim ? (aktifKullanici.rol === "admin" ? "📁 Kontrol ettiklerimi göster / gizle" : "✅ Teslim alınanları göster / gizle") : "✅ Tamamlananları göster / gizle";
   if (teslim) $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI].map(id =>
     '<button type="button" class="' + (teslimSube === id ? "active" : "") + '" onclick="teslimSubeSec(\'' + id + '\')">' + esc(id ? subeAdi(otekiSube(id)) + " → " + subeAdi(id) : "Tümü") +
       " (" + arabaGruplari(sekme("yolda").concat(yuklenen).filter(x => !id || x.subeId === id)).length + ")</button>").join("");
   else $("eksikSekmeler").innerHTML = ["", ...SUBE_IDLERI, "yolda", "ana"].map(id =>
-    '<button type="button" class="' + (eksikFiltre === id ? "active" : "") + '" onclick="eksikFiltreSec(\'' + id + '\')">' +
+    '<button type="button" class="' + (SUBE_IDLERI.includes(id) ? "sube-" + id + " " : "") + (eksikFiltre === id ? "active" : "") + '" onclick="eksikFiltreSec(\'' + id + '\')">' +
       esc(!id ? "Tümü" : id === "yolda" ? "🚚 Transfer Süreci" : id === "ana" ? "📋 Ana Eksik" : subeler[id]) + " (" + (id === "ana" ? anaGruplari(sekme(id)).filter(g => !g.every(x => x.alindi)).length : id === "yolda" ? arabaGruplari(sekme(id).concat(yuklenen)).length : sekme(id).length) + ")</button>").join("");
   const buSube = l => l.filter(x => !teslimSube || x.subeId === teslimSube), goster = teslim ? buSube(sekme("yolda")) : sekme(eksikFiltre);
   $("arabaYukleme").innerHTML = teslim ? duzeltHtml() + yuklemeHtml(buSube(yuklenen)) + '<h3 class="kontrol-baslik">🚚 Yoldaki arabalar (' + arabaGruplari(goster).length + ')</h3>'
@@ -495,7 +499,8 @@ async function eksikFotoAc(id) {
 }
 const fotoDugmesi = id => id ? ' <button type="button" class="foto-ac" data-id="' + esc(id) + '" onclick="eksikFotoAc(this.dataset.id)">📷 Fotoğraf</button>' : "";
 
-/* Ana Eksik: alışveriş listesi. Aynı ürünü iki şube de istiyorsa tek satırda yanında 2 yazar. Dokununca üstü çizilir (alındı); silme yine yalnız yazan ve yöneticide. */
+/* Ana Eksik: alışveriş listesi. Aynı ürünü iki şube de istiyorsa tek satırda yanında 2 yazar.
+   Yazan ya da yönetici dokununca ürün listeden kalkar; başkası silemez, dokununca üstü çizilir (alındı). */
 const eksikAyni = (x, y) => x.barkod && y.barkod ? x.barkod === y.barkod : aramaSade(x.ad).trim() === aramaSade(y.ad).trim();
 function anaGruplari(l) {
   const g = [];
@@ -503,14 +508,21 @@ function anaGruplari(l) {
   return g;
 }
 let anaAcik = new Set();   // ayrıntısı açık satırlar; liste canlı yenilenince kapanmasın
+const subeEtiketi = id => '<span class="sube-etiket sube-' + esc(id) + '">' + esc(subeAdi(id)) + '</span>';
 function anaListeHtml(l) {
   const cizili = g => g.every(x => x.alindi);
-  return '<div class="not">Alınan ürüne dokunun, üstü çizilir.</div>' + anaGruplari(l).sort((a, b) => cizili(a) - cizili(b)).map(g => {
-    const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), ids = esc(g.map(x => x.id).join(","));
-    return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" aria-pressed="' + c + '" data-ids="' + ids + '" onclick="anaCiz(this.dataset.ids,' + !c + ')"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
-      '<small>' + esc([...new Set(g.map(x => subeAdi(x.subeId)))].join(" + ")) + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(varYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + varYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' + g.filter(x => x.foto).map(x => fotoDugmesi(x.foto)).join("") +
+  return '<div class="not">' + (l.every(anaSilebilir) ? "Alınan ürüne dokunun, listeden kalkar." : "Alınan ürüne dokunun. Sizin yazdığınız listeden kalkar, başkasının yazdığının üstü çizilir.") + '</div>' + anaGruplari(l).sort((a, b) => cizili(a) - cizili(b)).map(g => {
+    const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), sil = g.every(anaSilebilir), ids = esc(g.map(x => x.id).join(","));
+    return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" ' + (sil ? 'aria-label="' + esc(g[0].ad) + ' listeden kaldır"' : 'aria-pressed="' + c + '"') + ' data-ids="' + ids + '" onclick="' + (sil ? "anaKaldir(this.dataset.ids)" : "anaCiz(this.dataset.ids," + !c + ")") + '"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
+      '<small>' + [...new Set(g.map(x => x.subeId))].map(subeEtiketi).join(" ") + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(varYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + varYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' + g.filter(x => x.foto).map(x => fotoDugmesi(x.foto)).join("") +
       '<details data-id="' + esc(g[0].id) + '"' + (anaAcik.has(g[0].id) ? " open" : "") + ' ontoggle="this.open?anaAcik.add(this.dataset.id):anaAcik.delete(this.dataset.id)"><summary>Ayrıntı</summary>' + g.map(eksikKartHtml).join("") + '</details></div>';
   }).join("");
+}
+const anaSilebilir = x => x.uid === aktifKullanici.id || (aktifKullanici.rol === "admin" && (tumSube() || x.subeId === aktifKullanici.subeId));   // firestore.rules eksikSahibi ile aynı
+async function anaKaldir(ids) {
+  const kim = ids.split(","), l = eksikler.filter(x => kim.includes(x.id) && x.durum === "acik" && x.ana && anaSilebilir(x));
+  if (!l.length || !confirm(l[0].ad + " Ana Eksik listesinden kaldırılsın mı?")) return;
+  await eksikYaz(eksikSilYaz(l).commit(), "✓ Listeden kalktı: " + l[0].ad);
 }
 async function anaCiz(ids, alindi) {
   const w = db.batch(), ts = firebase.firestore.FieldValue.serverTimestamp(), l = ids.split(",").filter(id => eksikler.some(x => x.id === id && x.durum === "acik" && x.ana && !!x.alindi !== alindi));
@@ -591,7 +603,7 @@ function eksikSecimSor(baslik, ad, secenekler, zorunlu) {   // [[kimlik, yazı, 
   $("eksikSubeVazgec").style.display = zorunlu ? "none" : "";
   $("eksikSubeBaslik").innerText = baslik;
   $("eksikSubeAd").innerText = ad;
-  $("eksikSubeDugmeler").innerHTML = secenekler.map(([id, yazi, yesil]) => '<button type="button" class="btn ' + (yesil ? "btn-success" : "btn-primary") + '" data-id="' + esc(id) + '" onclick="eksikSubeSec(this.dataset.id)">' + esc(yazi) + '</button>').join("");
+  $("eksikSubeDugmeler").innerHTML = secenekler.map(([id, yazi, yesil]) => '<button type="button" class="btn ' + (SUBE_IDLERI.includes(id) ? "sube-" + id : yesil ? "btn-success" : "btn-primary") + '" data-id="' + esc(id) + '" onclick="eksikSubeSec(this.dataset.id)">' + esc(yazi) + '</button>').join("");
   $("eksikSubeModal").style.display = "flex";
   if (eksikSubeCevap) eksikSubeCevap("");
   return new Promise(tamam => { eksikSubeCevap = tamam; });
@@ -833,24 +845,33 @@ async function eksikFotoSecildi(input) {
 }
 function eksikFotoKaldir() { eksikFotoYeni = ""; eksikFotoCiz(); }
 
-async function eksikEkle() {
+async function eksikEkle(ana) {   // ana: yönetici, şube listesine uğramadan Ana Eksik'e yazar
   if (!aktifKullanici || eksikYaziliyor) return;
   const foto = eksikFotoYeni, yazilan = urunAdiSade($("eksikUrun").value) || (eksikIstenen[0] || {}).ad || (foto ? FOTOLU_AD : "");
   if (!yazilan) { uyari("Eksik ürünün adını yazın, barkodunu okutun ya da fotoğrafını çekin", true); $("eksikUrun").focus(); return; }
   // Kutuya barkod yazıldıysa listedeki adı bulunur; listede yoksa adı sorulur.
   if (!eksikSecilen && (/^\d{6,14}$/.test(yazilan) || urunAdi(yazilan)) && !eksikUrunSec(barkodCoz(yazilan))) return;
   const ad = eksikSecilen ? eksikSecilen.ad : yazilan, barkod = eksikSecilen && !eksikSecilen.b.startsWith("BZ-") ? eksikSecilen.b : "";
-  const subeId = await eksikSubeSor(ad);   // personel iki şubede de çalışır: her seferinde sorulur
-  if (!subeId || !aktifKullanici) return;
-  if (ad !== FOTOLU_AD && eksikler.some(x => x.subeId === subeId && (barkod ? x.barkod === barkod : kucukHarf(x.ad) === kucukHarf(ad))) &&
-    !confirm(ad + " bu şubenin listesinde zaten var. Yine de yazılsın mı?")) return;
+  ana = (ana === true || eksikFiltre === "ana") && aktifKullanici.rol === "admin";   // o sekmede Enter de Ana Eksik'e yazar
+  // personel iki şubede de çalışır: her seferinde sorulur
+  const secim = await (ana ? eksikSecimSor("Hangi şube için alınacak?", ad, SUBE_IDLERI.map(id => [id, "🏬 " + subeler[id]]).concat([["ikisi", "🏬🏬 İkisi de"]])) : eksikSubeSor(ad));
+  if (!secim || !aktifKullanici) return;
+  const secilen = secim === "ikisi" ? SUBE_IDLERI : [secim], ayni = x => barkod ? x.barkod === barkod : kucukHarf(x.ad) === kucukHarf(ad);
+  if (ad !== FOTOLU_AD && eksikler.some(x => secilen.includes(x.subeId) && ayni(x) && (!ana || (x.durum === "acik" && x.ana))) &&
+    !confirm(ad + (ana ? " Ana Eksik listesinde" : " bu şubenin listesinde") + " zaten var. Yine de yazılsın mı?")) return;
   eksikYaziliyor = true;
-  const w = db.batch(), belge = db.collection("eksikler").doc(), ts = sunucuSaati(), [f] = koliFotolar(w, [{ foto }], belge.id, ts);
-  w.set(belge, {
-    ad, barkod, not: $("eksikNot").value.trim().slice(0, 200), subeId, ...(eksikIstenen.length ? { istenen: eksikIstenen } : {}), ...(f.foto ? { foto: f.foto } : {}),
-    uid: aktifKullanici.id, personel: aktifKullanici.ad || "", durum: "acik", cevaplar: [], createdAt: ts
+  const w = db.batch(), ts = sunucuSaati(), not = $("eksikNot").value.trim().slice(0, 200), anaAlan = ana ? { ana: true, anaUid: aktifKullanici.id, anaAd: aktifKullanici.ad || "", anaAt: ts } : {};
+  secilen.forEach(subeId => {
+    // Şubenin kendi listesinde bekleyen aynı ürün ikinci kez yazılmaz, Ana Eksik'e geçer
+    const bekleyen = ana && ad !== FOTOLU_AD && !not && !foto && !eksikIstenen.length && eksikler.find(x => x.subeId === subeId && x.durum === "acik" && !x.ana && ayni(x));
+    if (bekleyen) { w.update(eksikBelge(bekleyen.id), anaAlan); return; }
+    const belge = db.collection("eksikler").doc(), [f] = koliFotolar(w, [{ foto }], belge.id, ts);
+    w.set(belge, {
+      ad, barkod, not, subeId, ...(eksikIstenen.length ? { istenen: eksikIstenen } : {}), ...(f.foto ? { foto: f.foto } : {}), ...anaAlan,
+      uid: aktifKullanici.id, personel: aktifKullanici.ad || "", durum: "acik", cevaplar: [], createdAt: ts
+    });
   });
-  const oldu = await eksikYaz(w.commit(), "🛒 Listeye yazıldı: " + ad);
+  const oldu = await eksikYaz(w.commit(), (ana ? "📋 Ana Eksik'e yazıldı: " : "🛒 Listeye yazıldı: ") + ad);
   eksikYaziliyor = false;
   if (!oldu) return;
   eksikSecilen = null;
@@ -998,10 +1019,15 @@ function eksikAnaYaz(id, ana, cevap) {   // cevap: "Var: 4 adet"; aynı yazmada 
 async function eksikSil(id) {
   const x = eksikler.find(e => e.id === id);
   if (!x || !confirm(x.ad + " eksik listesinden silinsin mi?")) return;
+  await eksikYaz(eksikSilYaz([x]).commit(), "Silindi: " + x.ad);
+}
+function eksikSilYaz(l) {
   const w = db.batch();
-  w.delete(db.collection("eksikler").doc(id));
-  if (x.foto && aktifKullanici.rol === "admin") w.delete(db.collection("eksikFoto").doc(x.foto));   // kural fotoğrafı yalnız yöneticiye sildirir
-  await eksikYaz(w.commit(), "Silindi: " + x.ad);
+  l.forEach(x => {
+    w.delete(db.collection("eksikler").doc(x.id));
+    if (x.foto && aktifKullanici.rol === "admin") w.delete(db.collection("eksikFoto").doc(x.foto));   // kural fotoğrafı yalnız yöneticiye sildirir
+  });
+  return w;
 }
 
 async function eksikBitenleriYukle() {
@@ -1580,9 +1606,10 @@ async function sigaraGeriAl(id) {
 /* ---------- AÇILIŞ / KAPANIŞ ---------- */
 function bolumleriSifirla() {
   bolumKameraKapat();
+  if (typeof duyuruSifirla === "function") duyuruSifirla();
   if (eksikSubeCevap) eksikSubeSec("");
   eksikKoli = null; eksikIstenen = []; eksikIstenenCiz(); eksikFotoKaldir();
-  eksikler = []; eksikFarklar = []; kontrolBekleyen = []; eksikBitenler = teslimGecmis = teslimSon = null; eksikFotolar.clear(); eksikSecilen = null; eksikHata = "";
+  eksikler = []; eksikFarklar = []; if (typeof satisSifirla === "function") satisSifirla(); kontrolBekleyen = []; eksikBitenler = teslimGecmis = teslimSon = null; eksikFotolar.clear(); eksikSecilen = null; eksikHata = "";
   altKat = {}; altHata = ""; altDevam = ""; altIs = null; altFotolar = null; altFotoSon = null;
   sigaraDepo = []; sigaraHareketler = []; sigaraDinleniyor = false; sigaraHata = ""; sigara = null; sigaraStok = { kaynak: [], l: [] };
   $("eksikSubeModal").style.display = $("eksikKoliModal").style.display = $("sigaraModal").style.display = $("sigaraAdetModal").style.display = $("altModal").style.display = $("altFotoModal").style.display = "none";
@@ -1590,5 +1617,6 @@ function bolumleriSifirla() {
 function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı yenilenince
   bolumleriSifirla();
   canliAbonelikler.push(eksikDinle(), altDinle());
+  if (typeof duyuruBaslat === "function") duyuruBaslat();   // duyuru.js: yönetici mesajları, reklam panosu
   if (aktifKullanici && aktifKullanici.rol === "admin") { canliAbonelikler.push(eksikFarkDinle(), kontrolDinle()); eskiTeslimleriEkle(); }
 }
