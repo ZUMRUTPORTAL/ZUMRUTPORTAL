@@ -576,7 +576,7 @@ function portalOzetCiz() {
 function adminSekmeDegis(t) {
   // Yönetici olmayan ama ürün listesi yetkisi olan personel yalnızca "Ürün Listesi" sekmesini görür.
   if (aktifKullanici && aktifKullanici.rol !== "admin") t = "urunler";
-  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "manav"].forEach(x => {
+  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "manav", "duyuru"].forEach(x => {
     const panel = $("adminSekme" + x[0].toUpperCase() + x.slice(1));
     const btn = $("btnTab" + x[0].toUpperCase() + x.slice(1));
     if (panel) panel.style.display = x === t ? "block" : "none";
@@ -588,6 +588,7 @@ function adminSekmeDegis(t) {
   if (sekmeler) sekmeler.style.display = t === "manav" ? "none" : "";
   if (ad) ad.textContent = t === "manav" ? "🥬 Manav Mal Alım" : "🛠️ Yönetim Bölümü";
   if (t === "manav") manavCiz();
+  if (t === "duyuru") duyuruAc();
   if (t === "karsilastir") karsFaturaListesiDoldur();
   if (t === "gecmis" && !islemKayitlari.length) islemGecmisiYukle();
 }

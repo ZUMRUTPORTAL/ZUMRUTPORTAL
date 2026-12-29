@@ -304,6 +304,41 @@ service cloud.firestore {
    allow delete: if false;
   }
 
+  // Yönetici mesajları: personel yalnız kendine gelen ve okumadığı mesajı görür; "okudum" (kendi adını bekleyenlerden çıkarmak) dışında değiştiremez.
+  match /mesajlar/{id} {
+   allow read: if activeUser() && (request.auth.uid in resource.data.bekleyen || (isAdmin() && (tumSube() || resource.data.gonderenUid == request.auth.uid)));
+   allow create: if isAdmin() && request.resource.data.gonderenUid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['tur','metin','kime','bekleyen','okuyan','biten','gonderenUid','gonderen','createdAt']) && request.resource.data.tur in ['mesaj','uyari','ihtar','gorev']
+     && request.resource.data.metin is string && request.resource.data.metin.size() > 0 && request.resource.data.metin.size() <= 500
+     && request.resource.data.kime is map && request.resource.data.kime.size() > 0 && request.resource.data.kime.size() <= 100
+     && request.resource.data.bekleyen is list && request.resource.data.bekleyen.size() == request.resource.data.kime.size() && request.resource.data.kime.keys().hasAll(request.resource.data.bekleyen)
+     && request.resource.data.okuyan == {} && request.resource.data.biten == {} && request.resource.data.createdAt == request.time;
+   allow update: if activeUser() && request.auth.uid in resource.data.bekleyen
+     && (mesajOkudu(resource.data.tur != 'gorev') || (resource.data.tur == 'gorev' && gorevBitti()));
+   function mesajOkudu(biter) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bekleyen','okuyan'])
+     && request.resource.data.bekleyen == (biter ? resource.data.bekleyen.removeAll([request.auth.uid]) : resource.data.bekleyen)
+     && !(request.auth.uid in resource.data.okuyan) && request.resource.data.okuyan.diff(resource.data.okuyan).affectedKeys().hasOnly([request.auth.uid])
+     && request.resource.data.okuyan[request.auth.uid] == request.time; }
+   function gorevBitti() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bekleyen','biten'])
+     && request.resource.data.bekleyen == resource.data.bekleyen.removeAll([request.auth.uid])
+     && request.resource.data.biten.diff(resource.data.biten).affectedKeys().hasOnly([request.auth.uid])
+     && request.resource.data.biten[request.auth.uid] == request.time; }
+   allow delete: if isAdmin() && (tumSube() || resource.data.gonderenUid == request.auth.uid);
+  }
+
+  // Reklam panosu: herkes görür, yalnız yönetici düzenler. Fotoğraflar ayrı belgede.
+  match /reklam/{id} {
+   allow get: if activeUser() && id == 'liste';
+   allow create, update: if isAdmin() && id == 'liste' && request.resource.data.keys().hasOnly(['ogeler','uid','updatedAt'])
+     && request.resource.data.ogeler is list && request.resource.data.ogeler.size() <= 15 && request.resource.data.uid == request.auth.uid && request.resource.data.updatedAt == request.time;
+  }
+  match /reklamFoto/{id} {
+   allow get: if activeUser();
+   allow create: if isAdmin() && request.resource.data.keys().hasOnly(['foto','uid','createdAt']) && request.resource.data.uid == request.auth.uid
+     && request.resource.data.foto is string && request.resource.data.foto.size() < 500000 && request.resource.data.createdAt == request.time;
+   allow delete: if isAdmin();
+  }
+
   match /{document=**} { allow read, write: if false; }
  }
 }
