@@ -1,0 +1,28 @@
+{
+ "name": "Zümrüt Gross Portal",
+ "short_name": "Zümrüt Gross",
+ "start_url": "./",
+ "scope": "./",
+ "display": "browser",
+ "background_color": "#a30101",
+ "theme_color": "#a30101",
+ "lang": "tr",
+ "icons": [
+  {
+   "src": "ikon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "ikon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "ikon-maske-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
