@@ -183,10 +183,10 @@ async function hareketKaydet() {
   if (!r || eksikGidiyor) return;
   // Adıyla gelen satırlar listedeki tek ürünle eşleşiyorsa onun barkoduna yazılır
   const adla = new Map();
-  tumUrunListeleri().forEach(l => { for (const b in l) { const a = "ad:" + aramaSade(l[b]).replace(/\s+/g, " ").trim(); adla.set(a, adla.has(a) && adla.get(a) !== b ? "" : b); } });
+  tumUrunListeleri().forEach(l => { for (const b in l) { const a = adAnahtari(l[b]); adla.set(a, adla.has(a) && adla.get(a) !== b ? "" : b); } });
   const satis = {}, ad = {};
   for (const a in r.satis) {
-    const v = r.satis[a], b = a.startsWith("ad:") ? adla.get(a) || a : a;
+    const v = r.satis[a], b = a.startsWith("ad:") ? adla.get(adAnahtari(r.ad[a] || a.slice(3))) || a : a;
     if (!v[0] && !v[1]) continue;
     satis[b] = satis[b] ? [uclu(satis[b][0] + v[0]), uclu(satis[b][1] + v[1])] : v;
     if (r.ad[a] && !listedekiAd(b)) ad[b] = r.ad[a];
@@ -214,9 +214,76 @@ function cesitAyir(ad) {   // → {cesit: çoğul mu, kelime: aranacak kökler}
   const s = sozler(ad), c = s.filter(x => CESIT_SOZ.test(x)), kalan = s.filter(x => !CESIT_SOZ.test(x) && !/^(adet|koli|paket)$/.test(x));
   return { cesit: !!c.length || kalan.some(x => COGUL_SOZ.test(x)), kelime: kalan.length ? kalan.map(kok) : s.map(kok) };
 }
+/* AD EŞLEŞTİRME: elle yazılan ad ile listedeki ad aynı yazılmaz ("SÜT 1 LT" / "SUT 1000ML", "BİSKÜVİ" / "BISK.").
+   Ad, sözcüklere ve ölçülere ayrılır; ölçüler g ve ml'ye çevrilip sayı olarak karşılaştırılır (1, 10'un içinde bulunmaz). */
+const OLCU = { g: ["g", 1], gr: ["g", 1], gram: ["g", 1], kg: ["g", 1000], kilo: ["g", 1000], ml: ["ml", 1], cl: ["ml", 10], l: ["ml", 1000], lt: ["ml", 1000], litre: ["ml", 1000], li: ["li", 1], lu: ["li", 1], cm: ["cm", 1], mm: ["cm", 0.1] };
+function adParcala(ad) {   // → {soz: [sözcük], sayi: [{n, u, d}]}: n yazılan sayı, u ölçü türü, d çevrilmiş değer
+  const soz = [], sayi = [], t = aramaSade(ad).replace(/(\d),(?=\d)/g, "$1."), re = /(\d+(?:\.\d+)?)|([a-z]+)/g;
+  let m, son = null, sonYer = 0;
+  while ((m = re.exec(t))) {
+    if (m[1]) sayi.push(son = { n: +m[1], u: "", d: +m[1] });
+    else {
+      const o = son && /^[\s.']*$/.test(t.slice(sonYer, m.index)) ? OLCU[m[2]] : null;
+      if (o) { son.u = o[0]; son.d = Math.round(son.n * o[1] * 1000) / 1000; } else soz.push(m[2]);
+      son = null;
+    }
+    sonYer = re.lastIndex;
+  }
+  return { soz, sayi };
+}
+const sayiAyni = (q, p) => q.u && p.u ? q.u === p.u && q.d === p.d : q.n === p.n;
+const sayilarUyar = (q, p) => q.every(x => p.some(y => sayiAyni(x, y)));
+const adAnahtari = ad => { const p = adParcala(ad); return p.soz.concat(p.sayi.map(x => x.d + x.u)).sort().join(" "); };
+const dizinAdi = u => u.p || (u.p = adParcala(u.ad));
+function harfFarki(a, b, sinir) {   // sınırı aşınca durur; yer değiştiren iki harf tek hata sayılır
+  if (Math.abs(a.length - b.length) > sinir) return sinir + 1;
+  let o2 = null, o = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const y = [i]; let en = i;
+    for (let j = 1; j <= b.length; j++) {
+      y[j] = Math.min(o[j] + 1, y[j - 1] + 1, o[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (o2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) y[j] = Math.min(y[j], o2[j - 2] + 1);
+      if (y[j] < en) en = y[j];
+    }
+    if (en > sinir) return sinir + 1;
+    o2 = o; o = y;
+  }
+  return o[b.length];
+}
+function sozBenzer(q, p) {   // kısaltma ya da harf hatası
+  if (p.length >= 3 && q.startsWith(p)) return true;
+  if (q.length < 5 || p.length < 4 || q[0] !== p[0]) return false;
+  const s = q.length >= 9 ? 2 : 1;
+  return harfFarki(q, p, s) <= s;
+}
+/* Yazılan adın listedeki karşılığı → {u: [ürün], tam, not}. tam: yazım farkı dışında aynı.
+   Değilse sırayla: kısaltma / harf hatası, bir sözcüğü eksik, boyu farklı olanlar; hepsi PDF'te "benzer" diye yazılır ki yanlış ürün sanılmasın. */
+const BENZER_SINIR = 8;
+function listedeBul(ad, dizin) {
+  const { cesit } = cesitAyir(ad), q = adParcala(ad), anahtar = adAnahtari(ad), bos = { u: [], tam: false, not: "Ürün listesinde bulunamadı" };
+  if (!cesit) { const ayni = dizin.filter(u => (u.a === undefined ? (u.a = adAnahtari(u.ad)) : u.a) === anahtar); if (ayni.length) return { u: ayni, tam: true, not: "" }; }
+  const adla = cesitUrunleri(ad, dizin), uyan = adla.filter(u => sayilarUyar(q.sayi, dizinAdi(u).sayi));
+  if (uyan.length) return { u: uyan, tam: true, not: "" };
+  const kelime = q.soz.filter(x => x.length > 1 && !CESIT_SOZ.test(x) && !/^(adet|koli|paket)$/.test(x));
+  if (!kelime.length) return bos;
+  const bellek = kelime.map(() => new Map()), varMi = (i, p) => { let v = bellek[i].get(p); if (v === undefined) bellek[i].set(p, v = p.includes(kok(kelime[i])) || sozBenzer(kelime[i], p) || sozBenzer(kok(kelime[i]), kok(p))); return v; };
+  const benzer = [], eksik = [], boy = [];
+  for (const u of dizin) {
+    const p = dizinAdi(u); let yok = 0, ilk = true;
+    for (let i = 0; i < kelime.length && yok < 2; i++) if (!p.soz.some(x => varMi(i, x)) && !(kelime[i].length >= 5 && (u.k || (u.k = p.soz.join(""))).includes(kelime[i]))) { yok++; if (!i) ilk = false; }
+    if (yok > 1 || (yok && (kelime.length < 3 || !ilk))) continue;   // ilk sözcük (marka) hep tutmalı
+    const s = sayilarUyar(q.sayi, p.sayi);
+    if (!yok) (s ? benzer : boy).push(u); else if (s && q.sayi.length) eksik.push(u);
+  }
+  const sec = l => l.sort((a, b) => dizinAdi(a).soz.length - dizinAdi(b).soz.length).slice(0, BENZER_SINIR);
+  if (benzer.length) return { u: sec(benzer), tam: false, not: "Benzer adlı ürün" };
+  if (eksik.length) return { u: sec(eksik), tam: false, not: "Benzer adlı ürün" };
+  if (boy.length) return { u: sec(boy), tam: false, not: "Bu boyu listede yok, öteki boyları" };
+  return bos;
+}
 // Adı verilen çeşidin ürünleri: [{b, ad}]. Grup sözcüğü (saç boyası) adda geçmese de grubu aynıysa sayılır ("SEA COLOR 7.1 KUMRAL").
 function cesitUrunleri(ad, dizin) {
-  const { kelime } = cesitAyir(ad), grup = excelBilgisi(ad, {}, "").grup, gk = new Set(sozler(grup).map(kok)), asil = kelime.filter(k => !gk.has(k)), l = [];
+  const harfli = adParcala(ad).soz.map(kok), hepsi = cesitAyir(ad).kelime, yazi = hepsi.filter(k => harfli.includes(k)), kelime = yazi.length ? yazi : hepsi, grup = excelBilgisi(ad, {}, "").grup, gk = new Set(sozler(grup).map(kok)), asil = kelime.filter(k => !gk.has(k)), l = [];
   if (!kelime.length) return l;
   for (const u of dizin) {
     if (!(asil.length ? asil : kelime).every(k => u.s.includes(k))) continue;
@@ -234,30 +301,37 @@ const CESIT_SINIR = 40;
 /* l: Ana Eksik'teki açık kayıtlar; fiyat: barkod, şube → son alış; satis: satisOzet ya da null.
    → [{grup, satirlar: [{ad, alt, alis, a1, a3, cesit: [{ad, alis, a1, a3}], not}]}] */
 function anaListeHazirla(l, fiyat, satis) {
-  const dizin = urunDizini(satis), adla = new Map(), gruplar = new Map(), buyuk = t => String(t || "").toLocaleUpperCase("tr-TR").trim();
-  dizin.forEach(u => { const a = u.s.trim().replace(/\s+/g, " "); adla.has(a) ? adla.get(a).push(u) : adla.set(a, [u]); });
-  const sat = b => { if (!satis) return [null, null]; return satis.satis[b] || satis.satis[barkodCoz(b)] || [0, 0]; };
+  const dizin = urunDizini(satis), adla = new Map(), sifirsiz = new Map(), sade = b => /^\d+$/.test(b) ? b.replace(/^0+/, "") : b, gruplar = new Map(), buyuk = t => String(t || "").toLocaleUpperCase("tr-TR").trim();
+  dizin.forEach(u => { const a = u.a = adAnahtari(u.ad); adla.has(a) ? adla.get(a).push(u) : adla.set(a, [u]); });
+  if (satis) for (const b in satis.satis) sifirsiz.set(sade(b), satis.satis[b]);   // dosyada baştaki sıfırlar düşmüş olabilir
+  const sat = b => { if (!satis) return [null, null]; return satis.satis[b] || satis.satis[barkodCoz(b)] || sifirsiz.get(sade(b)) || [0, 0]; };
   anaGruplari(l).filter(g => !g.every(x => x.alindi)).forEach(g => {
     const x = g[0], subeler_ = [...new Set(g.map(y => y.subeId))], b = (g.find(y => y.barkod) || {}).barkod || "", bilgi = excelBilgisi(x.ad, {}, b);
     const istenen = [];
     g.forEach(y => (y.istenen || []).forEach(k => { const v = istenen.find(q => kalemAnahtari(q) === kalemAnahtari(k)); v ? v.adet = uclu(v.adet + k.adet) : istenen.push(Object.assign({}, k)); }));
     const s = { ad: buyuk(x.ad), alt: [subeler_.map(subeAdi).join(" + ")].concat([...new Set(g.map(y => y.not).filter(Boolean))]).join(" · "), cesit: [], not: "" };
-    const tek = q => { s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q); }, topla = u => {
+    const tek = (q, isim) => {   // fiyatı ya da satışı bu barkodda yoksa tamamen aynı adlı öteki barkodlarına bakılır
+      const oteki = (adla.get(adAnahtari(listedekiAd(q) || isim || "")) || []).filter(u => u.b !== q);
+      s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q);
+      for (let i = 0; s.alis === null && i < oteki.length; i++) s.alis = fiyat(oteki[i].b, subeler_);
+      if (satis && !s.a1 && !s.a3) oteki.forEach(u => { const [p, r] = sat(u.b); s.a1 = uclu(s.a1 + p); s.a3 = uclu(s.a3 + r); });
+    }, topla = (u, tamAd) => {
       const c = u.map(k => { const [a1, a3] = sat(k.b); return { ad: k.ad, b: k.b, istenen: k.istenen, alis: fiyat(k.b, subeler_), a1, a3 }; }).sort((p, q) => (q.a3 || 0) - (p.a3 || 0) || (q.a1 || 0) - (p.a1 || 0) || p.ad.localeCompare(q.ad, "tr"));
       const satan = satis && !u[0].istenen ? c.filter(k => k.a1 || k.a3) : c, goster = (satan.length ? satan : c).slice(0, CESIT_SINIR), kalan = c.length - goster.length;
       const t = i => satis ? uclu(c.reduce((n, k) => n + (k[i] || 0), 0)) : null;
       // Çeşidin adından başlıkta zaten yazan sözcükler atılır; geriye bir şey kalmazsa barkodu yazılır
-      const bas = new Set(cesitAyir(x.ad).kelime);
+      const bas = new Set(tamAd ? [] : cesitAyir(x.ad).kelime);   // benzer üründe ad kısaltılmaz: hangi ürün olduğu görünsün
       s.cesit = goster.map(k => { const kisa = buyuk(k.ad).split(/\s+/).filter(w => !bas.has(kok(sozler(w).join(" ")))).join(" "); return Object.assign(k, { ad: (kisa || (k.b && !/^(BZ-|ad:)/.test(k.b) ? "Barkod " + k.b : buyuk(k.ad))) + (k.istenen ? "  (" + k.istenen + ")" : "") }); });
       s.a1 = t("a1"); s.a3 = t("a3");
       s.not = kalan ? (satan.length && satan.length <= CESIT_SINIR ? "Satışı olmayan " + kalan + " çeşit daha var" : kalan + " çeşit daha var") : "";
     };
-    if (b) tek(b);
-    else if (istenen.length) topla(istenen.map(k => ({ b: k.b || "", ad: k.ad, istenen: adetYaz(k) })));
+    if (b) tek(b, x.ad);
+    if (b && (listedekiAd(b) || s.alis !== null || s.a1 || s.a3)) { /* barkodundan bulundu */ }
+    else if (istenen.length) topla(istenen.map(k => { const r = k.b ? null : listedeBul(k.ad, dizin); return { b: k.b || (r.tam && r.u.length === 1 ? r.u[0].b : ""), ad: k.ad, istenen: adetYaz(k) }; }));
     else if (x.ad !== FOTOLU_AD) {
-      const ayni = adla.get(aramaSade(x.ad).replace(/\s+/g, " ").trim()) || [], { cesit } = cesitAyir(x.ad);
-      const u = !cesit && ayni.length ? ayni : cesitUrunleri(x.ad, dizin);
-      if (u.length === 1) tek(u[0].b); else if (u.length) topla(u);
+      const r = listedeBul(x.ad, dizin), u = r.u;
+      if (u.length === 1) tek(u[0].b, u[0].ad); else if (u.length) topla(u, !r.tam);
+      if (!r.tam) s.not = u.length === 1 ? r.not + ": " + buyuk(u[0].ad) : [r.not, s.not].filter(Boolean).join(" · ");
     }
     if (x.ad === FOTOLU_AD) s.not = "Fotoğrafı portalda";
     const grup = bilgi.grup || "DİĞER";
@@ -413,4 +487,4 @@ function dosyaIndir(blob, ad) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
-if (typeof module !== "undefined") module.exports = { hareketSutunlari, hareketTopla, hareketTurleri, hareketGun, hareketSayi, hareketTuru, ayGeri, cesitAyir, cesitUrunleri, urunDizini, anaListeHazirla, pdfDiz, pdfSigdir, pdfYaz };
+if (typeof module !== "undefined") module.exports = { hareketSutunlari, hareketTopla, hareketTurleri, hareketGun, hareketSayi, hareketTuru, ayGeri, cesitAyir, cesitUrunleri, urunDizini, adParcala, listedeBul, anaListeHazirla, pdfDiz, pdfSigdir, pdfYaz };

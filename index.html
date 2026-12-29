@@ -1685,6 +1685,8 @@ td {
     </div>
     <div id="adimAd">
       <input type="text" id="modalAd" maxlength="120" autocomplete="off" enterkeyhint="next" placeholder="Örn: ÜLKER BİSKÜVİ 150 G" aria-labelledby="modalSoru" onkeydown="if(event.key==='Enter'){event.preventDefault();adimAdOnayla();}">
+      <input type="file" id="modalFoto" class="gizli-dosya" accept="image/*" capture="environment" aria-label="Ürün fotoğrafı" onchange="modalFotoSecildi(this)">
+      <button type="button" class="btn btn-warn" id="btnModalFoto" onclick="$('modalFoto').click()">📸 Fotoğraf ekle</button>
       <button class="btn btn-success" onclick="adimAdOnayla()">Devam ➜</button>
       <button class="btn btn-gray" onclick="adimAdOnayla(true)">Adını bilmiyorum, geç</button>
       <button class="btn btn-gray" onclick="adetIptal()">✖️ Vazgeç</button>
@@ -2060,6 +2062,7 @@ td {
           <button class="btn btn-purple" id="btnFaturaKaydet" onclick="faturaKaydet()">💾 Faturayı Tamamla ve Kaydet</button>
           <button class="btn btn-gray" onclick="taslakTemizle()">🧹 Listeyi Temizle</button>
         </div>
+        <div id="kayitSonucu" role="status" style="display:none;margin-top:12px;padding:12px;border:1px solid #86efac;border-radius:10px;background:#f0fdf4;color:#14532d;"></div>
       </div>
     </div>
 
@@ -2688,11 +2691,11 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261229-1"></script>
-<script src="katalog.js?v=20261229-1"></script>
-<script src="firebase-cloud.js?v=20261229-1"></script>
-<script src="bolumler.js?v=20261229-1"></script>
-<script src="pdf-liste.js?v=20261229-1"></script>
-<script src="duyuru.js?v=20261229-1"></script>
+<script src="barkod-okuyucu.js?v=20261229-2"></script>
+<script src="katalog.js?v=20261229-2"></script>
+<script src="firebase-cloud.js?v=20261229-2"></script>
+<script src="bolumler.js?v=20261229-2"></script>
+<script src="pdf-liste.js?v=20261229-2"></script>
+<script src="duyuru.js?v=20261229-2"></script>
 </body>
 </html>
