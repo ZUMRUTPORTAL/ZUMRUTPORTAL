@@ -6,26 +6,28 @@
 const hareketBaslik = v => aramaSade(v).replace(/\s+/g, " ").trim();
 const HAREKET_ARA = {   // sütun → aranan başlıklar, önce gelen kazanır
   b: [/barkod/],
+  kod: [/^(stok|urun|mal|malzeme) ?(kart ?)?(kodu?|no|numarasi)$/, /^(?!.*(grup|ozel|marka|birim|depo|cari|barkod)).*(stok|urun|mal|malzeme).*kod/, /^kodu?$/],
   ad: [/^(stok|urun|mal|malzeme) ?(hizmet )?(adi?|ismi?|cinsi?)$/, /(stok|urun|mal).*(adi?|isim|ismi|cinsi)\b/, /^(adi?|isim|cinsi?)$/],
   t: [/^(islem|hareket|fis|evrak|fatura|belge) ?tarihi?$/, /^tarihi?$/, /tarih(?!.*(vade|kayit|degis|sevk))/],
   m: [/(satis|satilan|cikan|cikis).*(miktar|ade[dt])|(miktar|ade[dt]).*(satis|satilan|cikan|cikis)/, /^(satis|satilan|cikis|cikan)$/, /^(net |toplam )?(miktari?|adedi?|adet)$/, /^(?!.*(giris|giren|alis|alinan|kalan|bakiye|mevcut|devir)).*(miktar|ade[dt])/],
   tur: [/(islem|hareket|fis|evrak|belge|fatura).*(tur|tip|cins)|^(tur|tip)u?i?$/, /giris.*cikis|^g ?\/? ?c$/, /^(islem|hareket)( adi)?$/, /^aciklama$/]
 };
 function hareketSutunlari(satirlar) {   // başlık satırını ve sütunları bulur; bulunamayan sütun -1
-  let en = null;
+  let en = null, kart = null;   // kart: satış yazmayan, stok koduyla barkodu yan yana yazan liste
   for (let i = 0; i < Math.min(satirlar.length, 30); i++) {
     const h = Array.from(satirlar[i] || [], hareketBaslik), k = { bas: i, basliklar: Array.from(satirlar[i] || [], v => String(v == null ? "" : v).trim()) }, dolu = new Set();
     let puan = 0;
-    for (const a of ["b", "t", "m", "ad", "tur"]) {
+    for (const a of ["b", "t", "m", "kod", "ad", "tur"]) {
       k[a] = -1;
       for (const re of HAREKET_ARA[a]) { const n = h.findIndex((x, j) => x && !dolu.has(j) && re.test(x)); if (n >= 0) { k[a] = n; break; } }
-      if (k[a] >= 0) { dolu.add(k[a]); puan += a === "tur" ? 1 : 2; }
+      if (k[a] >= 0) { dolu.add(k[a]); puan += a === "tur" || a === "kod" ? 1 : 2; }
     }
-    if ((k.b >= 0 || k.ad >= 0) && k.m >= 0 && (!en || puan > en.puan)) en = Object.assign(k, { puan });
+    if ((k.b >= 0 || k.ad >= 0 || k.kod >= 0) && k.m >= 0 && (!en || puan > en.puan)) en = Object.assign(k, { puan });
+    if (k.b >= 0 && k.kod >= 0 && !kart) kart = Object.assign({}, k, { puan });
   }
-  if (en) return en;
+  if (en || kart) return en || kart;
   const i = satirlar.findIndex(s => (s || []).filter(v => String(v == null ? "" : v).trim()).length >= 3);
-  return { bas: Math.max(0, i), basliklar: Array.from(satirlar[Math.max(0, i)] || [], v => String(v == null ? "" : v).trim()), b: -1, ad: -1, t: -1, m: -1, tur: -1, puan: 0 };
+  return { bas: Math.max(0, i), basliklar: Array.from(satirlar[Math.max(0, i)] || [], v => String(v == null ? "" : v).trim()), b: -1, kod: -1, ad: -1, t: -1, m: -1, tur: -1, puan: 0 };
 }
 const hareketTek = k => k.m >= 0 && /satis|satilan|cikan|cikis/.test(hareketBaslik(k.basliklar[k.m]));   // sütun zaten yalnız satışı yazıyor
 function hareketGun(v) {   // hücre → 20261228 (yıl ay gün); okunamazsa 0
@@ -68,8 +70,9 @@ function hareketTurleri(dosyalar) {
   return [...m].map(([ad, satir]) => ({ ad, satir, isaret: hareketTuru(ad) })).sort((a, b) => b.satir - a.satir);
 }
 /* dosyalar: [{satirlar, k, donem}]; donem yalnız tarihsiz dosyada: 1 ya da 3 ay. isaretler: işlem türü → 1 / -1 / 0. bugun: yıl ay gün.
-   Dönem, dosyadaki en yeni günden geriye sayılır. Sonuç: {bas, son, satis: {anahtar: [1 ay, 3 ay]}, ad: {anahtar: ad}, satir, sayilan} — anahtar barkod, barkod yoksa "ad:" + ad */
-function hareketTopla(dosyalar, isaretler, bugun) {
+   Dönem, dosyadaki en yeni günden geriye sayılır. Sonuç: {bas, son, satis: {anahtar: [1 ay, 3 ay]}, ad: {anahtar: ad}, satir, sayilan} — anahtar barkod, barkod yoksa "ad:" + ad, o da yoksa "kod:" + stok kodu.
+   kodBul(stok kodu, ad) → barkod anahtarı ya da "" (stokKoduBul) */
+function hareketTopla(dosyalar, isaretler, bugun, kodBul) {
   let son = 0, ilk = 0, satir = 0, sayilan = 0;
   const tarihli = dosyalar.filter(d => d.k.t >= 0), satis = {}, ad = {};
   tarihli.forEach(({ satirlar, k }) => { for (let i = k.bas + 1; i < satirlar.length; i++) { const g = hareketGun((satirlar[i] || [])[k.t]); if (g && g <= bugun) { if (g > son) son = g; if (!ilk || g < ilk) ilk = g; } } });
@@ -80,7 +83,8 @@ function hareketTopla(dosyalar, isaretler, bugun) {
       const s = satirlar[i] || [], m = hareketSayi(s[k.m]);
       if (!m) continue;
       const isim = k.ad >= 0 ? String(s[k.ad] == null ? "" : s[k.ad]).trim() : "", b = k.b >= 0 ? String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "") : "";
-      if (!isim && !b) continue;
+      const kod = !b && k.kod >= 0 ? stokKodu(s[k.kod]) : "";
+      if (!isim && !b && !kod) continue;
       satir++;
       let n = m;
       if (k.tur >= 0 && !(tek && k.tur < 0)) { const y = isaretler.get(String(s[k.tur] == null ? "" : s[k.tur]).trim()) || 0; if (!y) continue; n = Math.abs(m) * y; }
@@ -88,12 +92,54 @@ function hareketTopla(dosyalar, isaretler, bugun) {
       if (k.t >= 0) { const g = hareketGun(s[k.t]); if (!g || g > bugun || g <= uc) continue; a3 = n; if (g > bir) a1 = n; }
       else if (donem === 1) a1 = n; else a3 = n;
       sayilan++;
-      const a = b || "ad:" + aramaSade(isim).replace(/\s+/g, " ").trim(), v = satis[a] || (satis[a] = [0, 0]);
+      const a = b || (kod && kodBul && kodBul(kod, isim)) || (isim ? "ad:" + aramaSade(isim).replace(/\s+/g, " ").trim() : "kod:" + kod), v = satis[a] || (satis[a] = [0, 0]);
       v[0] = uclu(v[0] + a1); v[1] = uclu(v[1] + a3);
       if (isim) ad[a] = isim;
     }
   });
   return { bas: son ? (ilk > uc ? ilk : uc) : 0, son, satis, ad, satir, sayilan };
+}
+
+/* ---------- STOK KODUNDAN EŞLEŞTİRME ----------
+   Portalın ürün listesinde stok kodu yoktur. Kodun barkodu sırayla şuralardan bulunur: birlikte seçilen "stok kodu + barkod" listesi,
+   önceki yüklemede öğrenilenler (satisOzet.kod), kodun kendisi barkodsa ürün listesi. Bulunamazsa stok adına bakılır. */
+const stokKodu = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim().toUpperCase();
+const kodSifirsiz = k => /^\d+$/.test(k) ? k.replace(/^0+(?=\d)/, "") : k;   // Excel 000123'ü 123 yapabilir
+const stokKarti = (d, l) => d.k.b >= 0 && d.k.kod >= 0 && (d.k.m < 0 || (d.k.t < 0 && d.k.tur < 0 && !hareketTek(d.k) && l.some(x => x !== d && x.k.b < 0 && x.k.m >= 0)));
+function kodHaritasi(kartlar) {   // → Map(stok kodu → [barkodlar])
+  const m = new Map(), gevsek = new Map();
+  kartlar.forEach(({ satirlar, k }) => { for (let i = k.bas + 1; i < satirlar.length; i++) {
+    const s = satirlar[i] || [], kod = stokKodu(s[k.kod]), b = String(s[k.b] == null ? "" : s[k.b]).replace(/\s/g, "");
+    if (!kod || !b) continue;
+    const l = m.get(kod);
+    if (!l) { m.set(kod, [b]); const g = kodSifirsiz(kod); gevsek.set(g, gevsek.has(g) ? "" : kod); } else if (!l.includes(b)) l.push(b);
+  } });
+  gevsek.forEach((kod, g) => { if (kod && !m.has(g)) m.set(g, m.get(kod)); });   // sıfırsız yazılışı tek bir koda uyuyorsa
+  return m;
+}
+function stokKoduBul(harita, bilinen) {   // → (kod, ad) => barkod, aynı adlı ürünlerde "#ad", bulunamazsa ""
+  const bellek = new Map(), anahtar = b => adParcala(listedekiAd(b)).a;
+  const bul = (kod, ad) => {
+    const l = harita.get(kod) || harita.get(kodSifirsiz(kod)) || [], v = l.filter(listedekiAd), adlar = [...new Set(v.map(anahtar))];
+    if (v.length === 1) return v[0];
+    if (v.length) {   // bir kodun birkaç barkodu: aynı ürünse ortak satış, ayrı ürünlerse adı tutan
+      if (adlar.length === 1) return "#" + adlar[0];
+      const a = adParcala(ad).a, x = v.filter(b => anahtar(b) === a);
+      f.adla.add(kod);
+      return x.length === 1 ? x[0] : x.length ? "#" + a : "";
+    }
+    if (l.length === 1) return l[0];   // barkodu belli, ürün listede yok
+    const e = bilinen[kod];
+    if (e && (e[0] === "#" || listedekiAd(e))) return e;
+    // Kodun kendisi listede barkod: uzunsa barkodun ta kendisi; kısa kod başka ürünün kodu olabilir, adı da tutmalı
+    if (!listedekiAd(kod)) return "";
+    if (/^\d{8,14}$/.test(kod)) return kod;
+    f.adla.add(kod);
+    return anahtar(kod) === adParcala(ad).a ? kod : "";
+  };
+  const f = (kod, ad) => { const k = kod + "|" + ad; let x = bellek.get(k); if (x === undefined) { bellek.set(k, x = bul(kod, ad)); if (x) f.bulunan.set(kod, x); } return x; };
+  f.bulunan = new Map(); f.adla = new Set();   // adla: karar ada da bağlı, hatırlanmaz
+  return f;
 }
 
 /* ---------- STOK ADINDAN EŞLEŞTİRME (barkodsuz hareket listesi) ----------
@@ -222,7 +268,7 @@ function adEslestir(ad, D, kesim) {   // kesim: adKesimi
 }
 
 /* ---------- SATIŞ ADETLERİNİ SAKLAMA ---------- */
-let satisOzet = null, satisOkundu = false;   // {t, bas, son, dosya, satis, ad, es}; satis anahtarı barkod, "#ad" (aynı adlı ürünler) ya da "ad:…" (listede yok)
+let satisOzet = null, satisOkundu = false;   // {t, bas, son, dosya, satis, ad, es, kod: {stok kodu: barkod}}; satis anahtarı barkod, "#ad" (aynı adlı ürünler) ya da "ad:…" (listede yok)
 const SATIS_PARCA = 300000;
 async function satisYaz(o) {
   const metin = JSON.stringify(o), w = db.batch(), n = Math.ceil(metin.length / SATIS_PARCA);
@@ -239,7 +285,8 @@ async function satisOku(yeniden) {
   satisOkundu = true;
   return satisOzet;
 }
-function satisSifirla() { satisOzet = null; satisOkundu = false; hareketKapat(); }   // oturum değişince
+let kodListesi = [];   // "stok kodu + barkod" listesi, sayfa açık kaldıkça durur
+function satisSifirla() { satisOzet = null; satisOkundu = false; kodListesi = []; hareketKapat(); }   // oturum değişince
 function hareketBilgisiCiz() {
   const k = $("anaListeKarti");
   if (!k) return;
@@ -296,10 +343,13 @@ async function hareketDosyaSecildi(input) {
       });
     }
     if (!dosyalar.length) { alert("Dosyada satır bulunamadı."); return; }
+    const kart = dosyalar.filter(d => stokKarti(d, dosyalar));
+    if (kart.length) { kodListesi = kart; kart.forEach(d => dosyalar.splice(dosyalar.indexOf(d), 1)); }
+    if (!dosyalar.length) { alert("🔑 Stok kodu listesi alındı: " + sayiYaz(kodHaritasi(kodListesi).size) + " kod.\n\nŞimdi aynı düğmeden hareket listesini seçin."); return; }
     if (dosyalar.some(d => d.k.b < 0)) await digerListeleriYukle().catch(() => {});   // adla eşleşme iki şubenin listesinde de aranır
     if (dosyalar.some(d => d.k.b < 0) && !tumUrunListeleri().some(l => Object.keys(l).length)) { alert("Ürün listesi henüz yüklenmedi, stok adları eşleştirilemez. Biraz bekleyip yeniden deneyin."); return; }
     await satisOku().catch(() => {});
-    hareketYuk = { dosyalar, turler: hareketTurleri(dosyalar) };
+    hareketYuk = { dosyalar, turler: hareketTurleri(dosyalar), harita: kodHaritasi(kodListesi.concat(dosyalar.filter(d => d.k.b >= 0 && d.k.kod >= 0))) };
     hareketCiz();
     $("hareketModal").style.display = "flex";
   } catch (e) { alert("Dosya okunamadı: " + hataMetni(e)); }
@@ -315,28 +365,33 @@ function hareketSutunSec(i, alan, v) {
 function hareketDonemSec(i, v) { hareketYuk.dosyalar[i].donem = +v; hareketCiz(); }
 function hareketTurSec(i, acik) { const t = hareketYuk.turler[i]; t.isaret = acik ? hareketTuru(t.ad) || (/iade/.test(hareketBaslik(t.ad)) ? -1 : 1) : 0; hareketCiz(); }
 function hareketCiz() {
-  const { dosyalar, turler } = hareketYuk, eksik = dosyalar.some(d => d.k.m < 0 || (d.k.b < 0 && d.k.ad < 0));
-  const sec = (i, k, alan, ad) => '<label class="hareket-sutun">' + ad + '<select onchange="hareketSutunSec(' + i + ',\'' + alan + '\',this.value)"><option value="-1">' + (alan === "tur" || alan === "t" ? "Yok" : "Seçin") + '</option>' +
+  const { dosyalar, turler } = hareketYuk, eksik = dosyalar.some(d => d.k.m < 0 || (d.k.b < 0 && d.k.ad < 0 && d.k.kod < 0)), kodlu = dosyalar.some(d => d.k.b < 0 && d.k.kod >= 0);
+  const sec = (i, k, alan, ad) => '<label class="hareket-sutun">' + ad + '<select onchange="hareketSutunSec(' + i + ',\'' + alan + '\',this.value)"><option value="-1">' + (alan === "tur" || alan === "t" || alan === "kod" ? "Yok" : "Seçin") + '</option>' +
     k.basliklar.map((b, n) => b ? '<option value="' + n + '"' + (k[alan] === n ? " selected" : "") + '>' + esc(b) + '</option>' : "").join("") + '</select></label>';
-  const r = hareketYuk.sonuc = eksik ? null : hareketTopla(dosyalar, new Map(turler.map(t => [t.ad, t.isaret])), gunNo(new Date()));
+  const r = hareketYuk.sonuc = eksik ? null : hareketTopla(dosyalar, new Map(turler.map(t => [t.ad, t.isaret])), gunNo(new Date()), hareketYuk.kodBul = stokKoduBul(hareketYuk.harita, (satisOzet && satisOzet.kod) || {}));
   const es = r ? hareketEsle(r) : [];
   const ozet = r ? Object.entries(r.satis).filter(([, v]) => v[0] || v[1]).sort((a, b) => b[1][1] - a[1][1]) : [];
   $("hareketIcerik").innerHTML = dosyalar.map((d, i) => '<div class="hareket-dosya"><b>' + esc(d.ad) + '</b> <small>' + sayiYaz(d.satirlar.length - d.k.bas - 1) + ' satır</small><div class="hareket-sutunlar">' +
-      sec(i, d.k, "b", "Barkod") + sec(i, d.k, "ad", "Ürün adı") + sec(i, d.k, "t", "Tarih") + sec(i, d.k, "tur", "İşlem türü") + sec(i, d.k, "m", "Miktar") + '</div>' +
+      sec(i, d.k, "b", "Barkod") + sec(i, d.k, "kod", "Stok kodu") + sec(i, d.k, "ad", "Ürün adı") + sec(i, d.k, "t", "Tarih") + sec(i, d.k, "tur", "İşlem türü") + sec(i, d.k, "m", "Miktar") + '</div>' +
       (d.k.t < 0 ? '<label class="hareket-sutun">Bu dosyada tarih yok. Hangi dönemin satışı?<select onchange="hareketDonemSec(' + i + ',this.value)"><option value="1"' + (d.donem === 1 ? " selected" : "") + '>Son 1 ay</option><option value="3"' + (d.donem === 3 ? " selected" : "") + '>Son 3 ay</option></select></label>' : "") + '</div>').join("") +
     (turler.length ? '<h3>Satış sayılacak işlemler</h3>' + turler.slice(0, 30).map((t, i) => '<label class="hareket-tur"><input type="checkbox"' + (t.isaret ? " checked" : "") + ' onchange="hareketTurSec(' + i + ',this.checked)"> <span>' + esc(t.ad || "(boş)") + ' <small>' + sayiYaz(t.satir) + ' satır' + (t.isaret < 0 ? " · satıştan düşülür" : "") + '</small></span></label>').join("") :
       r && !dosyalar.every(d => hareketTek(d.k)) ? '<div class="bolum-hata" style="display:block">Dosyada satış ile alışı ayıran sütun yok. Bütün satırlar satış sayılıyor.</div>' : "") +
-    (eksik ? '<div class="bolum-hata" style="display:block">Sütunlar bulunamadı. Yukarıdan ürün (barkod ya da ad) ve miktar sütunlarını seçin.</div>' :
+    (eksik ? '<div class="bolum-hata" style="display:block">Sütunlar bulunamadı. Yukarıdan ürün (barkod, stok kodu ya da ad) ve miktar sütunlarını seçin.</div>' :
       '<h3>Sonuç</h3><div class="hareket-sonuc">' + (r.son ? "Dönem: <b>" + gunYaz(r.bas) + " – " + gunYaz(r.son) + "</b><br>" : "") + "Satışı olan ürün: <b>" + sayiYaz(ozet.length) + "</b>" +
       (ozet.length ? '<table><tr><th>En çok satanlar</th><th>1 ay</th><th>3 ay</th></tr>' + ozet.slice(0, 5).map(([a, v]) => '<tr><td>' + esc(r.ad[a] || urunAdi(a) || a) + '</td><td>' + sayiYaz(v[0]) + '</td><td>' + sayiYaz(v[1]) + '</td></tr>').join("") + '</table>' : "") + '</div>' +
-      (r.son && r.bas > ayGeri(r.son, 3) + 3 ? '<div class="bolum-hata" style="display:block">Dosya 3 aydan kısa: ilk hareket ' + gunYaz(r.bas) + '. 3 aylık satış eksik görünür.</div>' : "") + (es.length ? hareketEsYaz(es) : ""));
+      (r.son && r.bas > ayGeri(r.son, 3) + 3 ? '<div class="bolum-hata" style="display:block">Dosya 3 aydan kısa: ilk hareket ' + gunYaz(r.bas) + '. 3 aylık satış eksik görünür.</div>' : "") + (kodlu ? hareketKodYaz(r) : "") + (es.length ? hareketEsYaz(es) : ""));
   $("btnHareketKaydet").disabled = !ozet.length;
+}
+function hareketKodYaz(r) {
+  const n = hareketYuk.kodBul.bulunan.size, kalan = Object.keys(r.satis).filter(a => /^(ad|kod):/.test(a) && (r.satis[a][0] || r.satis[a][1])).length;
+  return '<h3>Stok kodundan eşleşme</h3><div class="hareket-sonuc">🔑 Kodundan bulundu: <b>' + sayiYaz(n) + '</b>' + (kalan ? '<br>Kodundan bulunamadı: <b>' + sayiYaz(kalan) + '</b>' + (hareketYuk.dosyalar.some(d => d.k.b < 0 && d.k.ad >= 0) ? " (stok adına bakıldı, aşağıda)" : "") : "") + '</div>' +
+    (kalan && !kodListesi.length ? '<p class="not">💡 Programınızdan stok koduyla barkodu birlikte yazan listeyi alın, bu dosyayla birlikte seçin. Ürünler kodundan kesin bulunur, kodlar hatırlanır.</p>' : "");
 }
 async function hareketKaydet() {
   const r = hareketYuk && hareketYuk.sonuc;
   if (!r || eksikGidiyor) return;
   // Adıyla gelen satır eşleştiği ürünün barkoduna, aynı adlı birkaç barkod varsa ortak "#ad" anahtarına yazılır
-  const satis = {}, ad = {}, es = {};
+  const satis = {}, ad = {}, es = {}, kod = Object.assign({}, satisOzet && satisOzet.kod, Object.fromEntries([...hareketYuk.kodBul.bulunan].filter(x => !hareketYuk.kodBul.adla.has(x[0]))));
   for (const a in r.satis) {
     const v = r.satis[a], e = hareketYuk.es && hareketYuk.es.get(a);
     if (!v[0] && !v[1]) continue;
@@ -345,7 +400,7 @@ async function hareketKaydet() {
     if (e && e.sec !== e.oto && e.k) es[a] = e.sec ? e.k.p.a : 0;   // yöneticinin kararı: bir sonraki dosyada sorulmaz
     if (r.ad[a] && b[0] !== "#" && !listedekiAd(b)) ad[b] = r.ad[a];
   }
-  const o = { t: Date.now(), bas: r.bas, son: r.son, dosya: hareketYuk.dosyalar.map(d => d.ad).join(", ").slice(0, 200), satis, ad, es: Object.assign({}, (satisOzet && satisOzet.es) || {}, es) };
+  const o = { t: Date.now(), bas: r.bas, son: r.son, dosya: hareketYuk.dosyalar.map(d => d.ad).join(", ").slice(0, 200), satis, ad, es: Object.assign({}, (satisOzet && satisOzet.es) || {}, es), kod };
   $("btnHareketKaydet").disabled = eksikGidiyor = true;
   try {
     await satisYaz(o);

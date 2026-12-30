@@ -3529,11 +3529,7 @@ async function excelIndir(ozelId) {
   const id = ozelId || $("faturaSecici").value;
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
-  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
-  const ws = kalemSayfasi(satirlariHazirla(f, await faturaFiyatlari([f])));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Fatura");
-  XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
+  excelDosyasiIndir([f], await faturaFiyatlari([f]), (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
 }
 
 async function csvIndir(ozelId) {
@@ -3584,7 +3580,6 @@ function topluGunCiz() {
 }
 async function topluSubeIndir(sube) {
   if (!aktifKullanici || aktifKullanici.rol !== "admin" || topluHazirlaniyor) return;
-  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
   const gun = $("topluGun").value, l = topluSubeleri().filter(id => !sube || id === sube).map(id => [id, topluGunFaturalari(id)]).filter(x => x[1].length);
   if (!l.length) { alert("Bu gün için fatura yok."); return; }
   topluHazirlaniyor = true;
@@ -3592,11 +3587,9 @@ async function topluSubeIndir(sube) {
   try {
     const fiyatlar = await faturaFiyatlari(l.flatMap(x => x[1]));
     for (let i = 0; i < l.length; i++) {
-      const [id, faturalar] = l[i], wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, kalemSayfasi(faturalar.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
-      XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(faturalar), "Fatura Özeti");
+      const [id, faturalar] = l[i];
       if (i) await new Promise(r => setTimeout(r, 900));   // art arda iki indirmede tarayıcı ikinciyi yutmasın
-      XLSX.writeFile(wb, "Toplu_" + buyukAd(subeAdi(id)).replace(/[^A-Z0-9]+/g, "_") + "_" + gun + ".xlsx");
+      excelDosyasiIndir(faturalar, fiyatlar, "Toplu_" + buyukAd(subeAdi(id)).replace(/[^A-Z0-9]+/g, "_") + "_" + gun + ".xlsx");
     }
     uyari("📦 İndirildi: " + l.map(([id, f]) => subeAdi(id) + " " + tumKalemler(f).length + " kalem").join(" · "), false, 4000);
   } catch (e) { uyari("Excel hazırlanamadı", true); alert("Excel hazırlanamadı: " + hataMetni(e)); }
