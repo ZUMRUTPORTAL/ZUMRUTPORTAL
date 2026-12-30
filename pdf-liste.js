@@ -461,15 +461,25 @@ const CESIT_SINIR = 40, CESIT_HEPSI = 150;   // adında "çeşit" yazanda satı�
 function anaListeHazirla(l, fiyat, satis) {
   let adD = null;
   const dizin = urunDizini(satis), adla = new Map(), gruplar = new Map(), buyuk = t => String(t || "").toLocaleUpperCase("tr-TR").trim();
+  const anahtarla = new Map();   // ölçüsü ve sözcükleri aynı olan adlar (1 LT = 1000ML)
+  dizin.forEach(u => { const k = adParcala(u.ad).a; if (k !== "|") anahtarla.has(k) ? anahtarla.get(k).push(u) : anahtarla.set(k, [u]); });
   dizin.forEach(u => { const a = u.s.trim().replace(/\s+/g, " "); adla.has(a) ? adla.get(a).push(u) : adla.set(a, [u]); });
-  const satAnahtar = b => { if (!satis || !b) return ""; for (const k of [b, barkodCoz(b), "#" + adParcala(listedekiAd(b)).a]) if (satis.satis[k]) return k; return ""; };
+  const sifirsiz = new Map();   // dosyada barkodun başındaki sıfırlar düşmüş olabilir
+  if (satis) for (const k in satis.satis) if (/^\d+$/.test(k)) sifirsiz.set(kodSifirsiz(k), k);
+  const satAnahtar = b => { if (!satis || !b) return ""; for (const k of [b, barkodCoz(b), /^\d+$/.test(b) ? sifirsiz.get(kodSifirsiz(b)) : "", "#" + adParcala(listedekiAd(b)).a]) if (k && satis.satis[k]) return k; return ""; };
   const sat = b => satis ? satis.satis[satAnahtar(b)] || [0, 0] : [null, null];
   anaGruplari(l).filter(g => !g.every(x => x.alindi)).forEach(g => {
     const x = g[0], subeler_ = [...new Set(g.map(y => y.subeId))], b = (g.find(y => y.barkod) || {}).barkod || "", bilgi = excelBilgisi(x.ad, {}, b);
     const istenen = [];
     g.forEach(y => (y.istenen || []).forEach(k => { const v = istenen.find(q => kalemAnahtari(q) === kalemAnahtari(k)); v ? v.adet = uclu(v.adet + k.adet) : istenen.push(Object.assign({}, k)); }));
     const s = { ad: buyuk(x.ad), alt: [subeler_.map(subeAdi).join(" + ")].concat([...new Set(g.map(y => y.not).filter(Boolean))]).join(" · "), cesit: [], not: "" };
-    const tek = q => { s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q); if (satAnahtar(q)[0] === "#") s.not = "Aynı adlı ürünlerin toplam satışı"; }, topla = (u, hepsi) => {
+    const tek = q => {   // fiyatı ya da satışı bu barkodda yoksa tamamen aynı adlı öteki barkodlarına bakılır
+      const oteki = (anahtarla.get(adParcala(listedekiAd(q)).a) || []).filter(u => u.b !== q);
+      s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q);
+      for (let i = 0; s.alis === null && i < oteki.length; i++) s.alis = fiyat(oteki[i].b, subeler_);
+      if (satAnahtar(q)[0] === "#") s.not = "Aynı adlı ürünlerin toplam satışı";
+      else if (satis && !s.a1 && !s.a3) { oteki.forEach(u => { const [p, r] = sat(u.b); s.a1 = uclu(s.a1 + p); s.a3 = uclu(s.a3 + r); }); if (s.a1 || s.a3) s.not = "Aynı adlı ürünlerin toplam satışı"; }
+    }, topla = (u, hepsi) => {
       const c = u.map(k => { const [a1, a3] = sat(k.b); return { ad: k.ad, b: k.b, istenen: k.istenen, alis: fiyat(k.b, subeler_), a1, a3 }; }).sort((p, q) => (q.a3 || 0) - (p.a3 || 0) || (q.a1 || 0) - (p.a1 || 0) || p.ad.localeCompare(q.ad, "tr"));
       const satan = satis && !u[0].istenen && !hepsi ? c.filter(k => k.a1 || k.a3) : c, goster = (satan.length ? satan : c).slice(0, hepsi ? CESIT_HEPSI : CESIT_SINIR), kalan = c.length - goster.length;
       const t = i => { if (!satis) return null; const g = new Set(); return uclu(c.reduce((n, k) => { const y = satAnahtar(k.b); if (y[0] === "#") { if (g.has(y)) return n; g.add(y); } return n + (k[i] || 0); }, 0)); };
@@ -480,7 +490,8 @@ function anaListeHazirla(l, fiyat, satis) {
       s.not = kalan ? (satan.length && satan.length <= CESIT_SINIR ? "Satışı olmayan " + kalan + " çeşit daha var" : kalan + " çeşit daha var") : "";
     };
     if (b) tek(b);
-    else if (istenen.length) topla(istenen.map(k => ({ b: k.b || "", ad: k.ad, istenen: adetYaz(k) })));
+    if (b && (listedekiAd(b) || s.alis !== null || s.a1 || s.a3)) { /* barkodundan bulundu */ }
+    else if (istenen.length) topla(istenen.map(k => { const r = k.b ? [] : anahtarla.get(adParcala(k.ad).a) || []; return { b: k.b || (r.length === 1 ? r[0].b : ""), ad: k.ad, istenen: adetYaz(k) }; }));
     else if (x.ad !== FOTOLU_AD) {
       const ayni = adla.get(aramaSade(x.ad).replace(/\s+/g, " ").trim()) || [], { cesit } = cesitAyir(x.ad);
       const ortak = new Set(), u = (!cesit && ayni.length && adParcala(x.ad).o.length ? ayni : [...new Set(ayni.concat(cesitUrunleri(x.ad, dizin)))]).filter(k => { const a = satAnahtar(k.b); if (a[0] !== "#") return true; if (ortak.has(a)) return false; ortak.add(a); return true; });   // aynı adlı ürünlerin ortak satışı bir kez yazılır
@@ -488,7 +499,7 @@ function anaListeHazirla(l, fiyat, satis) {
       else {   // hiçbiri tutmadı: ilk sözcüğü (markası) aynı, ölçüsü çelişmeyen en benzer ürün; adı notta yazılır
         adD = adD || adDizini([Object.fromEntries(dizin.map(q => [q.b, q.ad]))]);
         const ilk = adParcala(x.ad).s[0], e = ilk && (adEslestir(x.ad, adD).aday || []).find(q => q.puan >= 0.6 && q.k.p.s.some(w => yakinSozler(ilk, adD).get(w) >= 0.8));
-        if (e) { tek(e.k.b[0]); s.not = "Benzeri: " + buyuk(e.k.ad); }
+        if (e) { tek(e.k.b[0]); s.not = "Benzeri: " + buyuk(e.k.ad); } else s.not = "Ürün listesinde bulunamadı";
       }
     }
     if (x.ad === FOTOLU_AD) s.not = "Fotoğrafı portalda";
