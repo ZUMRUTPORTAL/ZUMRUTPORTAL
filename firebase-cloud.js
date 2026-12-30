@@ -3228,6 +3228,7 @@ function filtrelenmisFaturalar() {
 function faturaListesiGuncelle() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
   hizliTarihIsaretle();
+  topluGunCiz();
   const s = $("faturaSecici");
   const old = s.value;
   const rows = filtrelenmisFaturalar();
@@ -3508,14 +3509,28 @@ function satirlariHazirla(f, fiyatlar) {
   });
 }
 
+const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11];
+function kalemSayfasi(satirlar) {
+  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlar));
+  ws["!cols"] = KALEM_GENISLIK.map(wch => ({ wch }));
+  return ws;
+}
+function faturaOzetSayfasi(faturalar) {
+  const ws = XLSX.utils.aoa_to_sheet([["Fatura Başlığı", "Personel", "Fatura Tarihi", "Kalem Sayısı", "Toplam Adet", "Şube", "Toplam KG"]].concat(faturalar.map(f => {
+    const kalemler = f.kalemler || [], toplam = miktarTopla(kalemler);
+    return [f.baslik || "", f.personel || "", f.tarih || "", kalemler.length, toplam.adet, subeAdi(faturaSubeId(f)), toplam.kg];
+  })));
+  ws["!cols"] = [26, 20, 20, 14, 14].map(wch => ({ wch }));
+  return ws;
+}
+
 async function excelIndir(ozelId) {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("Excel indirme yalnızca yöneticiye açıktır."); return; }
   const id = ozelId || $("faturaSecici").value;
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
-  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlariHazirla(f, await faturaFiyatlari([f]))));
-  ws["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }, { wch: 11 }];
+  const ws = kalemSayfasi(satirlariHazirla(f, await faturaFiyatlari([f])));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Fatura");
   XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
@@ -3541,31 +3556,51 @@ async function topluExcelIndir() {
   if (!rows.length) { alert("Dışa aktarılacak fatura bulunamadı."); return; }
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
 
-  const ozetBaslik = ["Fatura Başlığı", "Personel", "Fatura Tarihi", "Kalem Sayısı", "Toplam Adet", "Şube", "Toplam KG"];
-  const ozetSatirlar = rows.map(f => {
-    const kalemler = f.kalemler || [];
-    const toplam = miktarTopla(kalemler);
-    return [f.baslik || "", f.personel || "", f.tarih || "", kalemler.length, toplam.adet, subeAdi(faturaSubeId(f)), toplam.kg];
-  });
-
-  const tumKalemSatirlar = [];
-  const fiyatlar = await faturaFiyatlari(rows);
-  rows.forEach(f => {
-    satirlariHazirla(f, fiyatlar).forEach(s => tumKalemSatirlar.push(s));
-  });
-
-  const wb = XLSX.utils.book_new();
-  const wsOzet = XLSX.utils.aoa_to_sheet([ozetBaslik].concat(ozetSatirlar));
-  wsOzet["!cols"] = [{ wch: 26 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 14 }];
-  XLSX.utils.book_append_sheet(wb, wsOzet, "Fatura Özeti");
-
-  const wsKalem = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(tumKalemSatirlar));
-  wsKalem["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 18 }, { wch: 30 }, { wch: 11 }];
-  XLSX.utils.book_append_sheet(wb, wsKalem, "Tüm Kalemler");
+  const fiyatlar = await faturaFiyatlari(rows), wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(rows), "Fatura Özeti");
+  XLSX.utils.book_append_sheet(wb, kalemSayfasi(rows.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
 
   const dosyaAdi = "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xlsx";
   XLSX.writeFile(wb, dosyaAdi);
   uyari("📦 " + rows.length + " fatura Excel olarak indirildi.");
+}
+
+/* GÜNÜN TOPLU EXCEL'İ: seçilen günün bütün faturalarındaki ürünler, her şube için tek dosyada.
+   İlk sayfa tek tek inen faturayla aynı sütunlardadır (etiket programı ilk sayfayı okur). Ekrandaki süzgeçlere ve üstteki şube seçimine bakmaz. */
+let topluHazirlaniyor = false;
+function topluSubeleri() { return SUBE_IDLERI.filter(id => tumSube() || aktifKullanici.subeId === id); }
+function topluGunFaturalari(sube) {
+  const g = $("topluGun").value;
+  return Object.values(tumFaturalar).filter(f => faturaSubeId(f) === sube && (f.kalemler || []).length && tarihYmd(faturaTarihi(f)) === g).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
+}
+function topluGunCiz() {
+  const g = $("topluGun"), bugun = tarihYmd(new Date());
+  if (!g.value || (g.value === g.dataset.bugun && g.value !== bugun)) g.value = bugun;   // sayfa ertesi güne açık kaldıysa yeni güne geçer
+  g.dataset.bugun = bugun;
+  const l = topluSubeleri().map(id => [id, topluGunFaturalari(id)]), dolu = l.filter(x => x[1].length).length;
+  $("topluSubeler").innerHTML = l.map(([id, f]) => '<button type="button" class="sube-' + id + '" onclick="topluSubeIndir(\'' + id + '\')"' + (f.length ? "" : " disabled") + '><b>📊 ' + esc(subeAdi(id)) + '</b><span>' +
+    (f.length ? f.length + " fatura · " + tumKalemler(f).length + " kalem" : "bu gün fatura yok") + '</span></button>').join("") +
+    (dolu > 1 ? '<button type="button" class="toplu-iki" onclick="topluSubeIndir()"><b>⬇️ İkisini birden indir</b><span>2 ayrı Excel iner</span></button>' : "");
+}
+async function topluSubeIndir(sube) {
+  if (!aktifKullanici || aktifKullanici.rol !== "admin" || topluHazirlaniyor) return;
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
+  const gun = $("topluGun").value, l = topluSubeleri().filter(id => !sube || id === sube).map(id => [id, topluGunFaturalari(id)]).filter(x => x[1].length);
+  if (!l.length) { alert("Bu gün için fatura yok."); return; }
+  topluHazirlaniyor = true;
+  uyari("⏳ Excel hazırlanıyor…", false, 20000);
+  try {
+    const fiyatlar = await faturaFiyatlari(l.flatMap(x => x[1]));
+    for (let i = 0; i < l.length; i++) {
+      const [id, faturalar] = l[i], wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, kalemSayfasi(faturalar.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
+      XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(faturalar), "Fatura Özeti");
+      if (i) await new Promise(r => setTimeout(r, 900));   // art arda iki indirmede tarayıcı ikinciyi yutmasın
+      XLSX.writeFile(wb, "Toplu_" + buyukAd(subeAdi(id)).replace(/[^A-Z0-9]+/g, "_") + "_" + gun + ".xlsx");
+    }
+    uyari("📦 İndirildi: " + l.map(([id, f]) => subeAdi(id) + " " + tumKalemler(f).length + " kalem").join(" · "), false, 4000);
+  } catch (e) { uyari("Excel hazırlanamadı", true); alert("Excel hazırlanamadı: " + hataMetni(e)); }
+  finally { topluHazirlaniyor = false; }
 }
 
 /* YENİ SÜRÜM UYARISI */

@@ -96,8 +96,133 @@ function hareketTopla(dosyalar, isaretler, bugun) {
   return { bas: son ? (ilk > uc ? ilk : uc) : 0, son, satis, ad, satir, sayilan };
 }
 
+/* ---------- STOK ADINDAN EŞLEŞTİRME (barkodsuz hareket listesi) ----------
+   Ad, sözcük ve ölçü olarak ayrılır. Ölçü (gram, litre, adet, numara) farklıysa iki ad ne kadar benzerse benzesin eşleşmez. */
+const OLCU_BIRIM = { kg: ["g", 1000], kilo: ["g", 1000], gr: ["g", 1], gram: ["g", 1], grm: ["g", 1], g: ["g", 1], lt: ["ml", 1000], litre: ["ml", 1000], l: ["ml", 1000], ml: ["ml", 1], cl: ["ml", 10], cc: ["ml", 1], li: ["li", 1], lu: ["li", 1], lik: ["li", 1], luk: ["li", 1], adet: ["li", 1], ad: ["li", 1], mt: ["m", 1], metre: ["m", 1], m: ["m", 1], cm: ["cm", 1], mm: ["mm", 1] };
+const OLCU_RE = new RegExp("(\\d+(?:\\.\\d+)?) ?(" + Object.keys(OLCU_BIRIM).sort((a, b) => b.length - a.length).join("|") + ")(?![a-z])", "g");
+function adParcala(ad) {   // → {s: sözcükler, o: ["400g", "6li", "n7.1"], a: sırasız anahtar, d: bitişik anahtar}
+  const o = [];
+  let t = aramaSade(ad).replace(/['’`´]/g, "").replace(/\s+/g, " ").replace(/(\d)[.](\d{3})(?= ?(g|gr|ml)(?![a-z]))/g, "$1$2").replace(/(\d),(\d)/g, "$1.$2");
+  t = t.replace(OLCU_RE, (_, n, b) => { const [tip, kat] = OLCU_BIRIM[b]; o.push(Math.round(n * kat * 1000) / 1000 + tip); return " "; });
+  t = t.replace(/(\d+(?:\.\d+)?)/g, (_, n) => { o.push("n" + +n); return " "; });
+  const s = t.replace(/[^a-z]+/g, " ").trim().split(" ").filter(Boolean);
+  o.sort();
+  return { s, o, a: s.slice().sort().join(" ") + "|" + o.join(" "), d: s.join("") + "|" + o.join(" ") };
+}
+const adHam = v => aramaSade(v).replace(/\s+/g, " ").trim();
+const olcuTipi = x => x[0] === "n" ? "n" : x.replace(/^[\d.]+/, "");
+function olcuFarki(a, b) {   // -1: çelişiyor, 0: aynı, 1+: yalnız birinde yazan ölçü sayısı
+  if (a.join() === b.join()) return 0;
+  let eksik = 0;
+  for (const t of new Set(a.concat(b).map(olcuTipi))) {
+    const x = a.filter(v => olcuTipi(v) === t).join(), y = b.filter(v => olcuTipi(v) === t).join();
+    if (x === y) continue;
+    if (x && y) return -1;
+    eksik++;
+  }
+  return eksik;
+}
+function harfFarki(a, b, sinir) {   // yazım farkı (harf ekleme, silme, değişme, yer değiştirme); sınırı aşınca sinir + 1
+  if (Math.abs(a.length - b.length) > sinir) return sinir + 1;
+  let p2 = [], p = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const c = [i]; let en = i;
+    for (let j = 1; j <= b.length; j++) {
+      c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], p2[j - 2] + 1);
+      if (c[j] < en) en = c[j];
+    }
+    if (en > sinir) return sinir + 1;
+    p2 = p; p = c;
+  }
+  return p[b.length];
+}
+function adDizini(listeler) {   // listeler: [{barkod: ad}] → eşleştirme dizini; aynı adlı ürünler tek kayıtta
+  const kayit = [], a = new Map(), d = new Map(), soz = new Map(), ham = new Map(), gorulen = new Set();
+  listeler.forEach(l => { for (const b in l) {
+    if (gorulen.has(b)) continue;
+    gorulen.add(b);
+    const p = adParcala(l[b]);
+    if (p.a === "|") continue;
+    let k = a.get(p.a);
+    if (!k) { a.set(p.a, k = { ad: l[b], b: [], p, no: kayit.length }); kayit.push(k); if (!d.has(p.d)) d.set(p.d, k); new Set(p.s).forEach(w => soz.has(w) ? soz.get(w).push(k.no) : soz.set(w, [k.no])); }
+    k.b.push(b);
+    ham.set(adHam(l[b]), k);
+  } });
+  const harf = new Map();   // ilk harf → sözcükler
+  for (const w of soz.keys()) harf.has(w[0]) ? harf.get(w[0]).push(w) : harf.set(w[0], [w]);
+  return { kayit, a, d, soz, harf, ham: [...ham].sort((x, y) => x[0] < y[0] ? -1 : 1), yakin: new Map(), agirlik: w => Math.log(1 + kayit.length / (soz.has(w) ? soz.get(w).length : 1)) };
+}
+function yakinSozler(w, D) {   // w sözcüğünün listedeki karşılıkları: Map(sözcük → benzerlik)
+  let m = D.yakin.get(w);
+  if (m) return m;
+  m = new Map();
+  const bilinen = D.soz.has(w);
+  if (bilinen) m.set(w, 1);
+  if (w.length >= 3) for (const x of D.harf.get(w[0]) || []) {
+    if (x === w || x.length < 3) continue;
+    if (x.startsWith(w) || w.startsWith(x)) m.set(x, !bilinen || kok(w) === kok(x) ? 0.9 : 0.5);   // kısaltma ya da ek: CIK → CIKOLATALI, PEYNIRI → PEYNIR. İkisi de listede geçen ayrı sözcükse (KARE, KAREMELLI) yetmez
+    else if (!bilinen && w.length >= 5 && x.length >= 5) { const s = Math.min(w.length, x.length) >= 9 ? 2 : 1, f = harfFarki(w, x, s); if (f <= s) m.set(x, f === 1 ? 0.88 : 0.8); }   // listede hiç geçmeyen sözcük: yazım yanlışı olabilir
+  }
+  D.yakin.set(w, m);
+  return m;
+}
+// Rapor uzun adları aynı uzunlukta kesmişse o uzunluk, yoksa 0
+function adKesimi(adlar) {
+  const n = new Map();
+  let en = 0;
+  adlar.forEach(a => { const u = a.trim().length; n.set(u, (n.get(u) || 0) + 1); if (u > en) en = u; });
+  return en >= 15 && n.get(en) >= 5 && n.get(en) >= 3 * (n.get(en - 1) || 0) ? en : 0;
+}
+function kesikAdlar(ad, D) {   // bu harflerle başlayan ürün kayıtları (en çok 4)
+  const h = adHam(ad), l = new Set();
+  let a = 0, b = D.ham.length;
+  while (a < b) { const o = (a + b) >> 1; if (D.ham[o][0] < h) a = o + 1; else b = o; }
+  for (; a < D.ham.length && l.size < 4 && D.ham[a][0].startsWith(h); a++) l.add(D.ham[a][1]);
+  return [...l];
+}
+/* → {tur: "K" birebir, "Y" benzer, "O" öneri (kendiliğinden sayılmaz), "" yok; k: ürün kaydı, puan} */
+function adEslestir(ad, D, kesim) {   // kesim: adKesimi
+  const q = adParcala(ad), yok = { tur: "", k: null, puan: 0 };
+  const tam = q.a !== "|" && (D.a.get(q.a) || D.d.get(q.d));
+  if (tam) return { tur: "K", k: tam, puan: 1 };
+  if (!q.s.length) return yok;
+  if (kesim && ad.trim().length === kesim) { const l = kesikAdlar(ad, D); if (l.length) return { tur: l.length === 1 ? "Y" : "O", k: l[0], puan: 0.95 }; }
+  const qs = [...new Set(q.s)], ps = new Map(), sirali = qs.map(w => { const y = yakinSozler(w, D); let n = 0; for (const x of y.keys()) n += D.soz.get(x).length; return { w, y, n }; }).sort((x, y) => x.n - y.n);
+  let bakilan = 0;
+  for (const { y, n } of sirali) {
+    if (!n) continue;
+    if (bakilan && bakilan + n > 6000) break;   // "ve", "mavi" gibi her yerde geçen sözcükler tek başına aday getirmez
+    bakilan += n;
+    const buSoz = new Map();
+    for (const [x, b] of y) { const g = b * D.agirlik(x); for (const i of D.soz.get(x)) if (!(buSoz.get(i) >= g)) buSoz.set(i, g); }
+    for (const [i, g] of buSoz) ps.set(i, (ps.get(i) || 0) + g);
+  }
+  const aday = [];
+  for (const i of [...ps].sort((x, y) => y[1] - x[1]).slice(0, 60).map(x => x[0])) {
+    const k = D.kayit[i], fark = olcuFarki(q.o, k.p.o);
+    if (fark < 0) continue;
+    const kalan = new Set(k.p.s);
+    let ortak = 0, top = 0, bos = 0;
+    for (const w of qs) {   // her sözcüğe üründeki en yakın sözcük
+      const y = yakinSozler(w, D); let en = 0, x = "";
+      for (const v of kalan) { const b = y.get(v) || 0; if (b > en) { en = b; x = v; } }
+      const g = D.agirlik(x || w);
+      top += g; if (en) { ortak += g * en; kalan.delete(x); } else bos++;
+    }
+    let pt = 0;
+    for (const w of new Set(k.p.s)) pt += D.agirlik(w);
+    aday.push({ k, puan: 2 * ortak / (top + pt) - 0.06 * fark, bos: bos + kalan.size, fark });
+  }
+  aday.sort((x, y) => y.puan - x.puan);
+  const en = aday[0];
+  if (!en || en.puan < 0.6) return yok;
+  const ara = en.puan - (aday[1] ? aday[1].puan : 0);
+  return { tur: en.puan >= 0.8 && !en.fark && !en.bos && ara >= 0.04 ? "Y" : "O", k: en.k, puan: en.puan, aday: aday.slice(0, 10) };
+}
+
 /* ---------- SATIŞ ADETLERİNİ SAKLAMA ---------- */
-let satisOzet = null, satisOkundu = false;   // {t, bas, son, dosya, satis, ad}
+let satisOzet = null, satisOkundu = false;   // {t, bas, son, dosya, satis, ad, es}; satis anahtarı barkod, "#ad" (aynı adlı ürünler) ya da "ad:…" (listede yok)
 const SATIS_PARCA = 300000;
 async function satisYaz(o) {
   const metin = JSON.stringify(o), w = db.batch(), n = Math.ceil(metin.length / SATIS_PARCA);
@@ -126,7 +251,32 @@ function hareketBilgisiCiz() {
 }
 
 /* ---------- YÜKLEME PENCERESİ ---------- */
-let hareketYuk = null;   // {dosyalar: [{ad, satirlar, k, donem}], turler: [...], sonuc}
+let hareketYuk = null;   // {dosyalar: [{ad, satirlar, k, donem}], turler: [...], sonuc, D: ad dizini, es: ad anahtarı → eşleşme}
+/* Barkodu yazmayan satırların listedeki ürünü. e.sec: satışı o ürüne sayılsın mı. Yöneticinin önceki yüklemedeki kararı (satisOzet.es) hatırlanır. */
+function hareketEsle(r) {
+  const y = hareketYuk, l = Object.keys(r.satis).filter(a => a.startsWith("ad:") && (r.satis[a][0] || r.satis[a][1]));
+  if (!l.length) return [];
+  if (!y.D) { y.D = adDizini(tumUrunListeleri()); y.es = new Map(); y.kesim = adKesimi(l.map(a => r.ad[a])); }
+  const eski = (satisOzet && satisOzet.es) || {};
+  return l.map(a => {
+    let e = y.es.get(a);
+    if (!e) {
+      const karar = eski[a], bilinen = karar && y.D.a.get(karar);
+      e = Object.assign({ a, ad: r.ad[a] }, bilinen ? { tur: "Y", k: bilinen, puan: 1 } : adEslestir(r.ad[a], y.D, y.kesim));
+      e.sec = karar === 0 ? false : !!bilinen || e.tur === "K" || e.tur === "Y"; e.oto = e.tur === "K" || (e.tur === "Y" && !bilinen);
+      y.es.set(a, e);
+    }
+    e.v = r.satis[a];
+    return e;
+  }).sort((x, y) => y.v[1] - x.v[1] || y.v[0] - x.v[0]);
+}
+function hareketEsSec(kutu) { const e = hareketYuk && hareketYuk.es.get(kutu.dataset.a); if (e) e.sec = kutu.checked; }
+function hareketEsYaz(l) {
+  const K = l.filter(e => e.tur === "K"), Y = l.filter(e => e.tur === "Y"), O = l.filter(e => e.tur === "O"), yok = l.length - K.length - Y.length - O.length, SINIR = 150;
+  const kutu = (baslik, not, q) => q.length ? '<details class="hareket-es"><summary>' + baslik + ' <b>(' + sayiYaz(q.length) + ')</b></summary><p class="not">' + not + '</p>' + q.slice(0, SINIR).map(e => '<label class="hareket-tur"><input type="checkbox" data-a="' + esc(e.a) + '"' + (e.sec ? " checked" : "") + ' onchange="hareketEsSec(this)"> <span>' + esc(e.ad) + '<small>→ ' + esc(e.k.ad) + ' · 3 ay: ' + sayiYaz(e.v[1]) + '</small></span></label>').join("") + (q.length > SINIR ? '<p class="not">En çok satan ' + SINIR + ' tanesi gösteriliyor.</p>' : "") + '</details>' : "";
+  return '<h3>Stok adından eşleşme</h3><div class="hareket-sonuc">✅ Adı aynı: <b>' + sayiYaz(K.length) + '</b><br>🔎 Adı benziyor, eşleşti: <b>' + sayiYaz(Y.length) + '</b><br>❔ Emin olamadım: <b>' + sayiYaz(O.length) + '</b><br>➖ Listede yok: <b>' + sayiYaz(yok) + '</b></div>' +
+    kutu("🔎 Benzeyip eşleşenler", "Yanlış olanın işaretini kaldırın.", Y) + kutu("❔ Emin olamadıklarım", "Doğru olanı işaretleyin. İşaretlenmeyen ürüne sayılmaz.", O);
+}
 function hareketMetni(tampon) {   // CSV: UTF-8 değilse Windows Türkçesi
   try { return new TextDecoder("utf-8", { fatal: true }).decode(tampon).replace(/^\uFEFF/, ""); } catch (e) { return new TextDecoder("windows-1254").decode(tampon); }
 }
@@ -146,6 +296,9 @@ async function hareketDosyaSecildi(input) {
       });
     }
     if (!dosyalar.length) { alert("Dosyada satır bulunamadı."); return; }
+    if (dosyalar.some(d => d.k.b < 0)) await digerListeleriYukle().catch(() => {});   // adla eşleşme iki şubenin listesinde de aranır
+    if (dosyalar.some(d => d.k.b < 0) && !tumUrunListeleri().some(l => Object.keys(l).length)) { alert("Ürün listesi henüz yüklenmedi, stok adları eşleştirilemez. Biraz bekleyip yeniden deneyin."); return; }
+    await satisOku().catch(() => {});
     hareketYuk = { dosyalar, turler: hareketTurleri(dosyalar) };
     hareketCiz();
     $("hareketModal").style.display = "flex";
@@ -166,6 +319,7 @@ function hareketCiz() {
   const sec = (i, k, alan, ad) => '<label class="hareket-sutun">' + ad + '<select onchange="hareketSutunSec(' + i + ',\'' + alan + '\',this.value)"><option value="-1">' + (alan === "tur" || alan === "t" ? "Yok" : "Seçin") + '</option>' +
     k.basliklar.map((b, n) => b ? '<option value="' + n + '"' + (k[alan] === n ? " selected" : "") + '>' + esc(b) + '</option>' : "").join("") + '</select></label>';
   const r = hareketYuk.sonuc = eksik ? null : hareketTopla(dosyalar, new Map(turler.map(t => [t.ad, t.isaret])), gunNo(new Date()));
+  const es = r ? hareketEsle(r) : [];
   const ozet = r ? Object.entries(r.satis).filter(([, v]) => v[0] || v[1]).sort((a, b) => b[1][1] - a[1][1]) : [];
   $("hareketIcerik").innerHTML = dosyalar.map((d, i) => '<div class="hareket-dosya"><b>' + esc(d.ad) + '</b> <small>' + sayiYaz(d.satirlar.length - d.k.bas - 1) + ' satır</small><div class="hareket-sutunlar">' +
       sec(i, d.k, "b", "Barkod") + sec(i, d.k, "ad", "Ürün adı") + sec(i, d.k, "t", "Tarih") + sec(i, d.k, "tur", "İşlem türü") + sec(i, d.k, "m", "Miktar") + '</div>' +
@@ -175,23 +329,23 @@ function hareketCiz() {
     (eksik ? '<div class="bolum-hata" style="display:block">Sütunlar bulunamadı. Yukarıdan ürün (barkod ya da ad) ve miktar sütunlarını seçin.</div>' :
       '<h3>Sonuç</h3><div class="hareket-sonuc">' + (r.son ? "Dönem: <b>" + gunYaz(r.bas) + " – " + gunYaz(r.son) + "</b><br>" : "") + "Satışı olan ürün: <b>" + sayiYaz(ozet.length) + "</b>" +
       (ozet.length ? '<table><tr><th>En çok satanlar</th><th>1 ay</th><th>3 ay</th></tr>' + ozet.slice(0, 5).map(([a, v]) => '<tr><td>' + esc(r.ad[a] || urunAdi(a) || a) + '</td><td>' + sayiYaz(v[0]) + '</td><td>' + sayiYaz(v[1]) + '</td></tr>').join("") + '</table>' : "") + '</div>' +
-      (r.son && r.bas > ayGeri(r.son, 3) + 3 ? '<div class="bolum-hata" style="display:block">Dosya 3 aydan kısa: ilk hareket ' + gunYaz(r.bas) + '. 3 aylık satış eksik görünür.</div>' : ""));
+      (r.son && r.bas > ayGeri(r.son, 3) + 3 ? '<div class="bolum-hata" style="display:block">Dosya 3 aydan kısa: ilk hareket ' + gunYaz(r.bas) + '. 3 aylık satış eksik görünür.</div>' : "") + (es.length ? hareketEsYaz(es) : ""));
   $("btnHareketKaydet").disabled = !ozet.length;
 }
 async function hareketKaydet() {
   const r = hareketYuk && hareketYuk.sonuc;
   if (!r || eksikGidiyor) return;
-  // Adıyla gelen satırlar listedeki tek ürünle eşleşiyorsa onun barkoduna yazılır
-  const adla = new Map();
-  tumUrunListeleri().forEach(l => { for (const b in l) { const a = "ad:" + aramaSade(l[b]).replace(/\s+/g, " ").trim(); adla.set(a, adla.has(a) && adla.get(a) !== b ? "" : b); } });
-  const satis = {}, ad = {};
+  // Adıyla gelen satır eşleştiği ürünün barkoduna, aynı adlı birkaç barkod varsa ortak "#ad" anahtarına yazılır
+  const satis = {}, ad = {}, es = {};
   for (const a in r.satis) {
-    const v = r.satis[a], b = a.startsWith("ad:") ? adla.get(a) || a : a;
+    const v = r.satis[a], e = hareketYuk.es && hareketYuk.es.get(a);
     if (!v[0] && !v[1]) continue;
+    const b = !e || !e.sec ? a : e.k.b.length === 1 ? e.k.b[0] : "#" + e.k.p.a;
     satis[b] = satis[b] ? [uclu(satis[b][0] + v[0]), uclu(satis[b][1] + v[1])] : v;
-    if (r.ad[a] && !listedekiAd(b)) ad[b] = r.ad[a];
+    if (e && e.sec !== e.oto && e.k) es[a] = e.sec ? e.k.p.a : 0;   // yöneticinin kararı: bir sonraki dosyada sorulmaz
+    if (r.ad[a] && b[0] !== "#" && !listedekiAd(b)) ad[b] = r.ad[a];
   }
-  const o = { t: Date.now(), bas: r.bas, son: r.son, dosya: hareketYuk.dosyalar.map(d => d.ad).join(", ").slice(0, 200), satis, ad };
+  const o = { t: Date.now(), bas: r.bas, son: r.son, dosya: hareketYuk.dosyalar.map(d => d.ad).join(", ").slice(0, 200), satis, ad, es: Object.assign({}, (satisOzet && satisOzet.es) || {}, es) };
   $("btnHareketKaydet").disabled = eksikGidiyor = true;
   try {
     await satisYaz(o);
@@ -214,15 +368,31 @@ function cesitAyir(ad) {   // → {cesit: çoğul mu, kelime: aranacak kökler}
   const s = sozler(ad), c = s.filter(x => CESIT_SOZ.test(x)), kalan = s.filter(x => !CESIT_SOZ.test(x) && !/^(adet|koli|paket)$/.test(x));
   return { cesit: !!c.length || kalan.some(x => COGUL_SOZ.test(x)), kelime: kalan.length ? kalan.map(kok) : s.map(kok) };
 }
-// Adı verilen çeşidin ürünleri: [{b, ad}]. Grup sözcüğü (saç boyası) adda geçmese de grubu aynıysa sayılır ("SEA COLOR 7.1 KUMRAL").
-function cesitUrunleri(ad, dizin) {
-  const { kelime } = cesitAyir(ad), grup = excelBilgisi(ad, {}, "").grup, gk = new Set(sozler(grup).map(kok)), asil = kelime.filter(k => !gk.has(k)), l = [];
-  if (!kelime.length) return l;
-  for (const u of dizin) {
-    if (!(asil.length ? asil : kelime).every(k => u.s.includes(k))) continue;
-    if (kelime.every(k => u.s.includes(k)) || (asil.length && excelBilgisi(u.ad, {}, u.b).grup === grup)) l.push(u);
-  }
-  return l;
+/* Elle yazılmış adın listedeki ürünleri: [{b, ad}]. "çağlak tereyağ" → Çağlak'ın bütün tereyağları, "torku şeker 5 kg" → 5000G yazanlar da.
+   Grup sözcüğü (saç boyası) adda geçmese de grubu aynıysa sayılır ("SEA COLOR 7.1 KUMRAL"). Yazılan ölçü üründe yoksa ürün alınmaz. */
+function sozVar(k, s, hepsi) {   // k sözcüğü ürün adında var mı: aynısı, başı ya da başka aranan sözcüğe bitişik (ARIELMATIK)
+  return s.some(t => t.startsWith(k) || (t.length > k.length && t.includes(k) && hepsi.some(h => h !== k && t.startsWith(h))));
+}
+function olcuVar(m, o) {   // birimsiz yazılan 5: 5'li, 5 kg, 5 lt
+  if (o.includes(m)) return true;
+  if (m[0] !== "n") return false;
+  const n = +m.slice(1);
+  return o.some(x => { const v = parseFloat(x.replace(/^n/, "")), t = olcuTipi(x); return v === n || ((t === "g" || t === "ml") && v === n * 1000); });
+}
+function cesitUrunleri(ad, dizin, gevsek) {   // gevsek: hiç sonuç çıkmayınca listede geçen sözcüklerde de bir harf hatası sayılır (TERYAG)
+  const temiz = aramaSade(ad).replace(/['’`´]/g, "").split(/\s+/).filter(w => !CESIT_SOZ.test(w.replace(/[^a-z]/g, "")) && !/^(koli|paket)$/.test(w)).join(" "), p = adParcala(temiz || ad);
+  const kelime = [...new Set(p.s.map(kok))], grup = excelBilgisi(ad, {}, "").grup, gk = new Set(sozler(grup).map(kok)), asil = kelime.filter(k => !gk.has(k));
+  if (!kelime.length && !p.o.length) return [];
+  if (!dizin.soz) { dizin.soz = new Set(); dizin.forEach(u => { u.p = adParcala(u.ad); u.p.s.forEach(w => dizin.soz.add(w)); }); }
+  // Harf hatası: uzun sözcüğün bir harf farklısı, listede hiç geçmeyen kısa sözcüğün de bir harf farklısı sayılır
+  const bitisik = new Set();   // listede hiç geçmeyen uzun sözcük iki sözcüğün bitişiği olabilir: SEACOLOR
+  const benzer = new Map(kelime.map(k => { const l = []; if (k.length >= 5) { const bilinen = [...dizin.soz].some(w => w.startsWith(k)); if (!bilinen && k.length >= 6) bitisik.add(k); if (k.length >= 7 || !bilinen || gevsek) for (const w of dizin.soz) if (w[0] === k[0] && !w.startsWith(k) && harfFarki(k, kok(w), 1) <= 1) l.push(w); } return [k, l]; }));
+  const var_ = (k, u) => sozVar(k, u.p.s, kelime) || benzer.get(k).some(w => u.p.s.includes(w)) || (bitisik.has(k) && u.p.s.join("").includes(k));
+  const l = dizin.filter(u => {
+    if (!p.o.every(m => olcuVar(m, u.p.o)) || !(asil.length ? asil : kelime).every(k => var_(k, u))) return false;
+    return kelime.every(k => var_(k, u)) || (asil.length && excelBilgisi(u.ad, {}, u.b).grup === grup);
+  });
+  return l.length || gevsek ? l : cesitUrunleri(ad, dizin, true);
 }
 function urunDizini(satis) {   // bütün listelerdeki ve hareket listesindeki ürünler, aramaya hazır
   const m = new Map();
@@ -230,22 +400,24 @@ function urunDizini(satis) {   // bütün listelerdeki ve hareket listesindeki �
   if (satis) for (const b in satis.ad) if (!m.has(b)) m.set(b, satis.ad[b]);
   return [...m].map(([b, ad]) => { const t = altAd(b), tam = t && !aramaSade(ad).includes(aramaSade((altKat[b] || {}).renk || "")) ? ad + " " + altKat[b].renk : ad; return { b, ad: tam, s: " " + aramaSade(tam) }; });
 }
-const CESIT_SINIR = 40;
+const CESIT_SINIR = 40, CESIT_HEPSI = 150;   // adında "çeşit" yazanda satışı olmayanlar da listelenir
 /* l: Ana Eksik'teki açık kayıtlar; fiyat: barkod, şube → son alış; satis: satisOzet ya da null.
    → [{grup, satirlar: [{ad, alt, alis, a1, a3, cesit: [{ad, alis, a1, a3}], not}]}] */
 function anaListeHazirla(l, fiyat, satis) {
+  let adD = null;
   const dizin = urunDizini(satis), adla = new Map(), gruplar = new Map(), buyuk = t => String(t || "").toLocaleUpperCase("tr-TR").trim();
   dizin.forEach(u => { const a = u.s.trim().replace(/\s+/g, " "); adla.has(a) ? adla.get(a).push(u) : adla.set(a, [u]); });
-  const sat = b => { if (!satis) return [null, null]; return satis.satis[b] || satis.satis[barkodCoz(b)] || [0, 0]; };
+  const satAnahtar = b => { if (!satis || !b) return ""; for (const k of [b, barkodCoz(b), "#" + adParcala(listedekiAd(b)).a]) if (satis.satis[k]) return k; return ""; };
+  const sat = b => satis ? satis.satis[satAnahtar(b)] || [0, 0] : [null, null];
   anaGruplari(l).filter(g => !g.every(x => x.alindi)).forEach(g => {
     const x = g[0], subeler_ = [...new Set(g.map(y => y.subeId))], b = (g.find(y => y.barkod) || {}).barkod || "", bilgi = excelBilgisi(x.ad, {}, b);
     const istenen = [];
     g.forEach(y => (y.istenen || []).forEach(k => { const v = istenen.find(q => kalemAnahtari(q) === kalemAnahtari(k)); v ? v.adet = uclu(v.adet + k.adet) : istenen.push(Object.assign({}, k)); }));
     const s = { ad: buyuk(x.ad), alt: [subeler_.map(subeAdi).join(" + ")].concat([...new Set(g.map(y => y.not).filter(Boolean))]).join(" · "), cesit: [], not: "" };
-    const tek = q => { s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q); }, topla = u => {
+    const tek = q => { s.alis = fiyat(q, subeler_); [s.a1, s.a3] = sat(q); if (satAnahtar(q)[0] === "#") s.not = "Aynı adlı ürünlerin toplam satışı"; }, topla = (u, hepsi) => {
       const c = u.map(k => { const [a1, a3] = sat(k.b); return { ad: k.ad, b: k.b, istenen: k.istenen, alis: fiyat(k.b, subeler_), a1, a3 }; }).sort((p, q) => (q.a3 || 0) - (p.a3 || 0) || (q.a1 || 0) - (p.a1 || 0) || p.ad.localeCompare(q.ad, "tr"));
-      const satan = satis && !u[0].istenen ? c.filter(k => k.a1 || k.a3) : c, goster = (satan.length ? satan : c).slice(0, CESIT_SINIR), kalan = c.length - goster.length;
-      const t = i => satis ? uclu(c.reduce((n, k) => n + (k[i] || 0), 0)) : null;
+      const satan = satis && !u[0].istenen && !hepsi ? c.filter(k => k.a1 || k.a3) : c, goster = (satan.length ? satan : c).slice(0, hepsi ? CESIT_HEPSI : CESIT_SINIR), kalan = c.length - goster.length;
+      const t = i => { if (!satis) return null; const g = new Set(); return uclu(c.reduce((n, k) => { const y = satAnahtar(k.b); if (y[0] === "#") { if (g.has(y)) return n; g.add(y); } return n + (k[i] || 0); }, 0)); };
       // Çeşidin adından başlıkta zaten yazan sözcükler atılır; geriye bir şey kalmazsa barkodu yazılır
       const bas = new Set(cesitAyir(x.ad).kelime);
       s.cesit = goster.map(k => { const kisa = buyuk(k.ad).split(/\s+/).filter(w => !bas.has(kok(sozler(w).join(" ")))).join(" "); return Object.assign(k, { ad: (kisa || (k.b && !/^(BZ-|ad:)/.test(k.b) ? "Barkod " + k.b : buyuk(k.ad))) + (k.istenen ? "  (" + k.istenen + ")" : "") }); });
@@ -256,8 +428,13 @@ function anaListeHazirla(l, fiyat, satis) {
     else if (istenen.length) topla(istenen.map(k => ({ b: k.b || "", ad: k.ad, istenen: adetYaz(k) })));
     else if (x.ad !== FOTOLU_AD) {
       const ayni = adla.get(aramaSade(x.ad).replace(/\s+/g, " ").trim()) || [], { cesit } = cesitAyir(x.ad);
-      const u = !cesit && ayni.length ? ayni : cesitUrunleri(x.ad, dizin);
-      if (u.length === 1) tek(u[0].b); else if (u.length) topla(u);
+      const ortak = new Set(), u = (!cesit && ayni.length && adParcala(x.ad).o.length ? ayni : [...new Set(ayni.concat(cesitUrunleri(x.ad, dizin)))]).filter(k => { const a = satAnahtar(k.b); if (a[0] !== "#") return true; if (ortak.has(a)) return false; ortak.add(a); return true; });   // aynı adlı ürünlerin ortak satışı bir kez yazılır
+      if (u.length === 1) tek(u[0].b); else if (u.length) topla(u, sozler(x.ad).some(w => CESIT_SOZ.test(w)));
+      else {   // hiçbiri tutmadı: ilk sözcüğü (markası) aynı, ölçüsü çelişmeyen en benzer ürün; adı notta yazılır
+        adD = adD || adDizini([Object.fromEntries(dizin.map(q => [q.b, q.ad]))]);
+        const ilk = adParcala(x.ad).s[0], e = ilk && (adEslestir(x.ad, adD).aday || []).find(q => q.puan >= 0.6 && q.k.p.s.some(w => yakinSozler(ilk, adD).get(w) >= 0.8));
+        if (e) { tek(e.k.b[0]); s.not = "Benzeri: " + buyuk(e.k.ad); }
+      }
     }
     if (x.ad === FOTOLU_AD) s.not = "Fotoğrafı portalda";
     const grup = bilgi.grup || "DİĞER";
@@ -413,4 +590,4 @@ function dosyaIndir(blob, ad) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
-if (typeof module !== "undefined") module.exports = { hareketSutunlari, hareketTopla, hareketTurleri, hareketGun, hareketSayi, hareketTuru, ayGeri, cesitAyir, cesitUrunleri, urunDizini, anaListeHazirla, pdfDiz, pdfSigdir, pdfYaz };
+if (typeof module !== "undefined") module.exports = { adParcala, adKesimi, adDizini, adEslestir, olcuFarki, hareketSutunlari, hareketTopla, hareketTurleri, hareketGun, hareketSayi, hareketTuru, ayGeri, cesitAyir, cesitUrunleri, urunDizini, anaListeHazirla, pdfDiz, pdfSigdir, pdfYaz };

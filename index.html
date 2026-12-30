@@ -1450,6 +1450,17 @@ td {
 }
 /* Eksik listesi ve sigara deposu */
 /* Şube renkleri: Osmangazi turuncu, Hatıp mavi */
+.toplu-kutu { border: 1px solid #d5dde5; border-radius: 12px; padding: 14px; margin-bottom: 18px; background: #f8fafc; }
+.toplu-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.toplu-bas b { font-size: 16px; }
+.toplu-bas input { width: auto; min-width: 150px; margin: 0; }
+#topluSubeler { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+#topluSubeler button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; padding: 10px; border: 0; border-radius: 10px; background: var(--renk, #334155); color: #fff; font: inherit; cursor: pointer; }
+#topluSubeler button b { font-size: 16px; }
+#topluSubeler button span { font-size: 13px; }
+#topluSubeler button:only-child, #topluSubeler .toplu-iki { grid-column: 1 / -1; }
+#topluSubeler .toplu-iki { min-height: 46px; font-weight: 700; }
+#topluSubeler button:disabled { background: #e2e8f0; color: #475569; cursor: default; }
 .sube-osmangazi { --renk: #d14b00; --cizgi: #f97316; --zemin: #fff3e8; }
 .sube-hatip { --renk: #1d4ed8; --cizgi: #2563eb; --zemin: #edf3ff; }
 .eksik-kart { border: 2px solid var(--cizgi, #94a3b8); border-left-width: 9px; border-radius: 12px; padding: 12px; margin-top: 12px; background: var(--zemin, #fff); }
@@ -1550,6 +1561,10 @@ td {
 .hareket-sutun select { width: 100%; margin: 3px 0 0; }
 .hareket-tur { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 .hareket-tur input { flex: none; width: 22px; height: 22px; margin: 0; }
+.hareket-es { margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 12px; }
+.hareket-es summary { min-height: 46px; display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; }
+.hareket-es .hareket-tur { padding: 6px 0; border-top: 1px solid #e2e7eb; }
+.hareket-es small { display: block; font-weight: 500; }
 .hareket-sonuc { text-align: left; }
 .hareket-sonuc table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; }
 .hareket-sonuc th, .hareket-sonuc td { padding: 6px 4px; border-bottom: 1px solid #e2e7eb; text-align: right; }
@@ -2114,6 +2129,15 @@ td {
           <button class="btn-del" style="background:#7f1d1d;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Toplu Çöpe At</button>
         </span>
       </h3>
+
+      <div class="toplu-kutu">
+        <div class="toplu-bas">
+          <b>📦 Günün Toplu Excel'i</b>
+          <input type="date" id="topluGun" aria-label="Toplu Excel günü" onchange="topluGunCiz()">
+        </div>
+        <div class="not">Seçtiğiniz gün gelen bütün faturalardaki ürünler, her şube için tek Excel'de.</div>
+        <div id="topluSubeler"></div>
+      </div>
 
       <div class="filter-grid fatura-filtre">
         <div>
@@ -2688,11 +2712,11 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261229-1"></script>
-<script src="katalog.js?v=20261229-1"></script>
-<script src="firebase-cloud.js?v=20261229-1"></script>
-<script src="bolumler.js?v=20261229-1"></script>
-<script src="pdf-liste.js?v=20261229-1"></script>
-<script src="duyuru.js?v=20261229-1"></script>
+<script src="barkod-okuyucu.js?v=20261230-1"></script>
+<script src="katalog.js?v=20261230-1"></script>
+<script src="firebase-cloud.js?v=20261230-1"></script>
+<script src="bolumler.js?v=20261230-1"></script>
+<script src="pdf-liste.js?v=20261230-1"></script>
+<script src="duyuru.js?v=20261230-1"></script>
 </body>
 </html>
