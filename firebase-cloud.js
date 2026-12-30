@@ -3568,7 +3568,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir: etiket programının okuduğu sütunların yeri değişmez
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir. Fatura Excel'inde "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (excel-yaz.js)
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.

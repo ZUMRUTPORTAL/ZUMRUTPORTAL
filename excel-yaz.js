@@ -1,9 +1,10 @@
 /* FATURA EXCEL'İ: alış fiyatı hesaplayan .xlsx dosyası.
    Kullanılan tablo kitaplığının ücretsiz sürümü renk, açılır liste ve sabit sütun yazamadığından dosya burada kurulur.
-   İlk 20 sütun hep aynıdır (etiket ve stok programları bunları okur). Sondaki sarı kutulara tedarikçi faturasındaki fiyat yazılır;
-   adet başı net alış (KDV hariç) hesaplanır ve "A.Birim Fiyat-1" sütununa geçer. Kutu boşsa oradaki kayıtlı fiyat kalır. */
-const FIYAT_BASLIK = ["Fatura Fiyatı", "Fiyat Birimi", "Kutu İçi Adet", "İskonto-1 %", "İskonto-2 %", "İskonto-3 %", "Net Alış (Adet)", "Net Tutar"];
-const SUTUN_ALIS = 5, SUTUN_ADET = 3, SUTUN_GIRIS = 20;   // F, D ve U sütunları
+   Sondaki sarı kutulara tedarikçi faturasındaki fiyat yazılır; adet başı net alış (KDV hariç) "Alış Kdv"nin yanında çıkar ve
+   "A.Birim Fiyat-1" sütununa geçer. Kutu boşsa oradaki kayıtlı fiyat kalır. */
+const FIYAT_BASLIK = ["Fatura Fiyatı", "Fiyat Birimi", "Kutu İçi Adet", "İskonto-1 %", "İskonto-2 %", "İskonto-3 %", "Net Tutar"], NET_BASLIK = "Net Alış (Adet)";
+const SUTUN_ALIS = 5, SUTUN_ADET = 3, SUTUN_NET = 7, SUTUN_GIRIS = 21;   // F, D, H ve V sütunları
+const excelYeri = k => k < SUTUN_NET ? k : k + 1;   // BASLIKLAR'daki sıra → dosyadaki sütun: H'ye net alış girdiği için sonrakiler bir kayar
 
 function sutunAdi(n) { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
 const xmlYaz = s => String(s == null ? "" : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -26,20 +27,21 @@ const EXCEL_STIL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<st
   '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="1"><dxf><font><b/><color rgb="FFB91C1C"/></font><fill><patternFill><bgColor rgb="FFFEE2E2"/></patternFill></fill></dxf></dxfs></styleSheet>';
 
 function kalemSayfaXml(satirlar, genislik) {
-  const n = satirlar.length + 1, [U, V, W, X, Y, Z, NET, TUTAR] = FIYAT_BASLIK.map((_, i) => sutunAdi(SUTUN_GIRIS + i)), ad = sutunAdi(SUTUN_ADET);
-  const xml = ['<row r="1">' + BASLIKLAR.map((b, i) => hucreXml(sutunAdi(i) + 1, b, 1)).join("") + FIYAT_BASLIK.map((b, i) => hucreXml(sutunAdi(SUTUN_GIRIS + i) + 1, b, i < 6 ? 2 : 4)).join("") + "</row>"];
+  const n = satirlar.length + 1, [U, V, W, X, Y, Z, TUTAR] = FIYAT_BASLIK.map((_, i) => sutunAdi(SUTUN_GIRIS + i)), NET = sutunAdi(SUTUN_NET), ad = sutunAdi(SUTUN_ADET);
+  const araya = (l, x) => l.slice(0, SUTUN_NET).concat([x], l.slice(SUTUN_NET));
+  const xml = ['<row r="1">' + araya(BASLIKLAR.map((b, i) => hucreXml(sutunAdi(excelYeri(i)) + 1, b, 1)), hucreXml(NET + 1, NET_BASLIK, 4)).join("") + FIYAT_BASLIK.map((b, i) => hucreXml(sutunAdi(SUTUN_GIRIS + i) + 1, b, i < 6 ? 2 : 4)).join("") + "</row>"];
   satirlar.forEach((s, i) => {
     const r = i + 2, kayitli = typeof s[SUTUN_ALIS] === "number" ? s[SUTUN_ALIS] : "";
-    xml.push('<row r="' + r + '">' + s.map((v, k) => k === SUTUN_ALIS ? hucreXml("F" + r, kayitli, 0, "IF(ISNUMBER(" + NET + r + ")," + NET + r + "," + (kayitli === "" ? '""' : kayitli) + ")") : hucreXml(sutunAdi(k) + r, v)).join("") +
+    const net = hucreXml(NET + r, "", 5, "IF(N(" + U + r + ')<=0,"",IF(AND(LEFT(' + V + r + ',1)="K",N(' + W + r + ')<=0),"KUTU İÇİ ADET YAZIN",ROUND(' + U + r + "/IF(LEFT(" + V + r + ',1)="K",' + W + r + ",1)*" + [X, Y, Z].map(k => "(1-N(" + k + r + ")/100)").join("*") + ",4)))");
+    xml.push('<row r="' + r + '">' + araya(s.map((v, k) => k === SUTUN_ALIS ? hucreXml("F" + r, kayitli, 0, "IF(ISNUMBER(" + NET + r + ")," + NET + r + "," + (kayitli === "" ? '""' : kayitli) + ")") : hucreXml(sutunAdi(excelYeri(k)) + r, v)), net).join("") +
       [U, V, W, X, Y, Z].map(k => hucreXml(k + r, k === V ? "ADET" : "", 3)).join("") +
-      hucreXml(NET + r, "", 5, "IF(N(" + U + r + ')<=0,"",IF(AND(LEFT(' + V + r + ',1)="K",N(' + W + r + ')<=0),"KUTU İÇİ ADET YAZIN",ROUND(' + U + r + "/IF(LEFT(" + V + r + ',1)="K",' + W + r + ",1)*" + [X, Y, Z].map(k => "(1-N(" + k + r + ")/100)").join("*") + ",4)))") +
-      hucreXml(TUTAR + r, "", 5, "IF(ISNUMBER(" + NET + r + "),ROUND(" + NET + r + "*" + ad + r + ',2),"")') + "</row>");
+      hucreXml(TUTAR + r, "", 5, "IF(ISNUMBER(" + NET + r + "),ROUND(" + NET + r + "*" + ad + r + ",2)," + NET + r + ")") + "</row>");   // eksik yazılınca uyarı burada da görünür
   });
   const kural = (tur, islem, alan, a, b, baslik, metin) => '<dataValidation type="' + tur + '"' + (islem ? ' operator="' + islem + '"' : "") + ' allowBlank="1" showErrorMessage="1" showInputMessage="1" errorTitle="' + baslik + '" error="' + metin + '" promptTitle="' + baslik + '" prompt="' + metin + '" sqref="' + alan + '"><formula1>' + a + "</formula1>" + (b === "" ? "" : "<formula2>" + b + "</formula2>") + "</dataValidation>";
   const alan = (a, b) => a + "2:" + (b || a) + n;
   return sayfaXml('<sheetView tabSelected="1" workbookViewId="0"><pane xSplit="4" ySplit="1" topLeftCell="' + U + '2" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="' + U + '2" sqref="' + U + '2"/></sheetView>',
-    genislik.concat([10, 11].slice(0, BASLIKLAR.length - genislik.length), [14, 13, 14, 12, 12, 12, 17, 14]), xml, !satirlar.length ? "" :
-    '<conditionalFormatting sqref="' + alan(NET) + '"><cfRule type="expression" dxfId="0" priority="1"><formula>LEFT(' + NET + '2,4)="KUTU"</formula></cfRule></conditionalFormatting><dataValidations count="4">' +
+    araya(genislik.concat([10, 11].slice(0, BASLIKLAR.length - genislik.length)), 17).concat([14, 13, 14, 12, 12, 12, 22]), xml, !satirlar.length ? "" :
+    '<conditionalFormatting sqref="' + alan(NET) + " " + alan(TUTAR) + '"><cfRule type="expression" dxfId="0" priority="1"><formula>LEFT($' + NET + '2,4)="KUTU"</formula></cfRule></conditionalFormatting><dataValidations count="4">' +
     kural("decimal", "greaterThanOrEqual", alan(U), 0, "", "Fatura fiyatı", "Faturadaki birim fiyat, KDV hariç, iskonto düşmeden. Örnek: 760,38") +
     kural("list", "", alan(V), '"ADET,KUTU"', "", "Fiyat birimi", "Fiyat bir adedinse ADET (AD), kolinin ya da kutunun ise KUTU (KL) seçin.") +
     kural("whole", "greaterThanOrEqual", alan(W), 1, "", "Kutu içi adet", "Yalnız KUTU seçince yazın: bir kolide kaç adet var? Örnek: 12") +
@@ -47,12 +49,12 @@ function kalemSayfaXml(satirlar, genislik) {
 }
 /* Fatura özeti; son sütun girilen fiyatlarla çıkan net tutardır, kâğıt faturadaki "Net Tutar" ile karşılaştırılır. */
 function ozetSayfaXml(faturalar, satirSayisi) {
-  const b = ["Fatura Başlığı", "Personel", "Fatura Tarihi", "Kalem Sayısı", "Toplam Adet", "Şube", "Toplam KG", "Girilen Net Tutar (KDV hariç)"], n = satirSayisi + 1, alan = k => "'Kalemler'!$" + k + "$2:$" + k + "$" + n, T = sutunAdi(SUTUN_GIRIS + 7);
+  const b = ["Fatura Başlığı", "Personel", "Fatura Tarihi", "Kalem Sayısı", "Toplam Adet", "Şube", "Toplam KG", "Girilen Net Tutar (KDV hariç)"], n = satirSayisi + 1, alan = k => "'Kalemler'!$" + k + "$2:$" + k + "$" + n, T = sutunAdi(SUTUN_GIRIS + FIYAT_BASLIK.length - 1), yer = ad => sutunAdi(excelYeri(BASLIKLAR.indexOf(ad)));
   return sayfaXml('<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView>', [26, 20, 20, 14, 14, 12, 12, 30],
     ['<row r="1">' + b.map((x, i) => hucreXml(sutunAdi(i) + 1, x, 1)).join("") + "</row>"].concat(faturalar.map((f, i) => {
       const r = i + 2, t = miktarTopla(f.kalemler || []);
       return '<row r="' + r + '">' + [f.baslik || "", f.personel || "", f.tarih || "", (f.kalemler || []).length, t.adet, subeAdi(faturaSubeId(f)), t.kg].map((v, k) => hucreXml(sutunAdi(k) + r, v)).join("") +
-        hucreXml("H" + r, 0, 6, "SUMPRODUCT((" + alan("K") + "=A" + r + ")*(" + alan("L") + "=C" + r + ")*(" + alan("J") + "=B" + r + ")," + alan(T) + ")") + "</row>";
+        hucreXml("H" + r, 0, 6, "SUMPRODUCT((" + alan(yer("Fatura Başlığı")) + "=A" + r + ")*(" + alan(yer("Fatura Tarihi")) + "=C" + r + ")*(" + alan(yer("Personel")) + "=B" + r + ")," + alan(T) + ")") + "</row>";
     })));
 }
 

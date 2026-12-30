@@ -1554,6 +1554,9 @@ td {
 @media (prefers-reduced-motion: reduce) { .reklam-serit { transition: none; } .reklam.acik .reklam-foto, .reklam.acik .reklam-yazi > *, .reklam-sure { animation: none; } }
 .ana-liste-karti { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid #e2e7eb; }
 #hareketModal { overflow-y: auto; }
+#hareketSubeler { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 10px; }
+#hareketSubeler .btn { background: var(--renk); color: #fff; margin: 0; }
+#hareketSubeler .not { margin: 6px 0 0; }
 .hareket-dosya { padding: 10px 0; border-bottom: 1px solid #e2e7eb; text-align: left; overflow-wrap: anywhere; }
 .hareket-dosya small, .hareket-tur small { color: #64748b; }
 .hareket-sutunlar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
@@ -1914,7 +1917,7 @@ td {
       <div id="arabaYukleme"></div>
       <!-- Yalnız yönetici, Ana Eksik sekmesinde (pdf-liste.js) -->
       <div id="anaListeKarti" class="ana-liste-karti" style="display:none">
-        <button type="button" class="btn btn-gray" onclick="document.getElementById('hareketDosya').click()">📊 Hareket listesi yükle</button>
+        <div id="hareketSubeler"></div>
         <input type="file" id="hareketDosya" class="gizli-dosya" multiple accept=".xls,.xlsx,.xlsm,.xlsb,.csv,.txt" aria-label="Hareket listesi dosyası" onchange="hareketDosyaSecildi(this)">
         <button type="button" class="btn btn-success" id="btnAnaPdf" onclick="anaListePdf()">📄 Ana Eksik listesini PDF indir</button>
         <div class="not" id="hareketBilgi" role="status"></div>
@@ -2474,7 +2477,7 @@ td {
 </div>
 <div id="hareketModal" role="dialog" aria-modal="true" aria-label="Hareket listesi">
   <div class="modal-kutu">
-    <h2>📊 Hareket listesi</h2>
+    <h2 id="hareketBaslik">📊 Hareket listesi</h2>
     <div id="hareketIcerik"></div>
     <button class="btn btn-success" id="btnHareketKaydet" onclick="hareketKaydet()">✅ Doğru, kaydet</button>
     <button class="btn btn-gray" onclick="hareketKapat()">Vazgeç</button>
@@ -2715,12 +2718,12 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261230-2"></script>
-<script src="katalog.js?v=20261230-2"></script>
-<script src="firebase-cloud.js?v=20261230-2"></script>
-<script src="bolumler.js?v=20261230-2"></script>
-<script src="excel-yaz.js?v=20261230-2"></script>
-<script src="pdf-liste.js?v=20261230-2"></script>
-<script src="duyuru.js?v=20261230-2"></script>
+<script src="barkod-okuyucu.js?v=20261230-3"></script>
+<script src="katalog.js?v=20261230-3"></script>
+<script src="firebase-cloud.js?v=20261230-3"></script>
+<script src="bolumler.js?v=20261230-3"></script>
+<script src="excel-yaz.js?v=20261230-3"></script>
+<script src="pdf-liste.js?v=20261230-3"></script>
+<script src="duyuru.js?v=20261230-3"></script>
 </body>
 </html>
