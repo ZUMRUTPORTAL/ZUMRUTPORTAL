@@ -1186,7 +1186,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal,
+#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal, #alisModal,
 #eksikKoliModal,
 #epostaModal,
 #sifreModal {
@@ -1554,6 +1554,44 @@ td {
 @media (prefers-reduced-motion: reduce) { .reklam-serit { transition: none; } .reklam.acik .reklam-foto, .reklam.acik .reklam-yazi > *, .reklam-sure { animation: none; } }
 .ana-liste-karti { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid #e2e7eb; }
 #hareketModal { overflow-y: auto; }
+
+/* ALIŞ FİYATI GİRİŞİ (alis-fiyat.js) */
+#alisModal { align-items: stretch; }
+#alisModal .modal-kutu { width: min(1100px, 100%); max-width: none; max-height: none; margin: auto; display: flex; flex-direction: column; height: min(100%, 900px); padding: 16px; text-align: left; overflow: hidden; }
+#alisModal h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
+#alisListe { flex: 1; overflow-y: auto; margin: 10px -4px; padding: 0 4px; -webkit-overflow-scrolling: touch; }
+.alis-satir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; align-items: end; padding: 12px; margin-bottom: 10px; border: 1px solid #d5dde5; border-left: 5px solid #cbd5e1; border-radius: 12px; background: #fff; }
+.alis-satir.tamam { border-left-color: #16a34a; }
+.alis-satir.hatali { border-left-color: #dc2626; background: #fef2f2; }
+.alis-ad, .alis-net { grid-column: 1 / -1; }
+.alis-ad b { display: block; overflow-wrap: anywhere; }
+.alis-ad span, .alis-net { font-size: 13px; color: #526070; }
+.alis-net b { color: #166534; font-size: 16px; }
+.alis-net span { display: block; }
+.alis-net .artti, #alisToplam .artti { color: #b91c1c; }
+.alis-net .dustu { color: #166534; }
+.alis-satir label { margin: 0; font-size: 13px; }
+.alis-satir input { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 17px; }
+.alis-koli { visibility: hidden; }
+.alis-satir.koli .alis-koli { visibility: visible; }
+.alis-birim { display: flex; min-height: 46px; align-items: center; }
+.alis-birim button { flex: 1; min-height: 46px; border: 1px solid #94a3b8; background: #fff; color: #334155; font-weight: 700; font-size: 15px; cursor: pointer; }
+.alis-birim button:first-child { border-radius: 10px 0 0 10px; }
+.alis-birim button:last-child { border-radius: 0 10px 10px 0; border-left: 0; }
+.alis-birim button.active { background: #334155; color: #fff; }
+#alisToplam { padding: 10px 0; border-top: 1px solid #d5dde5; font-size: 15px; }
+#alisModal .row .btn { margin-top: 0; }
+@media (max-width: 899px) {
+  #alisModal { padding: 8px; }
+  #alisModal .modal-kutu { padding: 12px; }
+  #alisModal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #alisModal .row .btn { min-height: 44px; padding: 8px; margin: 0; }
+  #btnAlisExcel { grid-column: 1 / -1; }
+}
+@media (min-width: 900px) {
+  .alis-satir { grid-template-columns: 2.4fr 1.1fr 1.1fr 1fr 1.1fr 2.2fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
+  .alis-ad, .alis-net { grid-column: auto; }
+}
 #hareketSubeler { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 10px; }
 #hareketSubeler .btn { background: var(--renk); color: #fff; margin: 0; }
 #hareketSubeler .not { margin: 6px 0 0; }
@@ -2201,6 +2239,7 @@ td {
       </div>
 
       <div class="row">
+        <button class="btn btn-warn" onclick="alisGirAc()">💰 Alış fiyatlarını yaz</button>
         <button class="btn btn-success" onclick="excelIndir()">📊 Seçiliyi Excel (.xlsx) İndir</button>
         <button class="btn btn-gray" onclick="csvIndir()">📄 Seçiliyi CSV İndir</button>
         <button class="btn btn-info" onclick="topluExcelIndir()">📦 Filtrelenen Tümünü Excel İndir</button>
@@ -2475,6 +2514,19 @@ td {
     <button class="btn btn-gray" onclick="mesajKapat()">Kapat</button>
   </div>
 </div>
+<div id="alisModal" role="dialog" aria-modal="true" aria-labelledby="alisBaslik">
+  <div class="modal-kutu">
+    <h2 id="alisBaslik">💰 Alış fiyatları</h2>
+    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın.</div>
+    <div id="alisListe"></div>
+    <div id="alisToplam" role="status"></div>
+    <div class="row">
+      <button class="btn btn-success" id="btnAlisExcel" onclick="alisKaydet(true)">📊 Kaydet ve Excel indir</button>
+      <button class="btn btn-info" id="btnAlisKaydet" onclick="alisKaydet()">💾 Yalnız kaydet</button>
+      <button class="btn btn-gray" onclick="alisKapat()">Kapat</button>
+    </div>
+  </div>
+</div>
 <div id="hareketModal" role="dialog" aria-modal="true" aria-label="Hareket listesi">
   <div class="modal-kutu">
     <h2 id="hareketBaslik">📊 Hareket listesi</h2>
@@ -2722,7 +2774,7 @@ function portalBolumAc(bolum, altSekme) {
 <script src="katalog.js?v=20261230-3"></script>
 <script src="firebase-cloud.js?v=20261230-3"></script>
 <script src="bolumler.js?v=20261230-3"></script>
-<script src="excel-yaz.js?v=20261230-3"></script>
+<script src="alis-fiyat.js?v=20261230-3"></script>
 <script src="pdf-liste.js?v=20261230-3"></script>
 <script src="duyuru.js?v=20261230-3"></script>
 </body>

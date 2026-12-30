@@ -411,6 +411,7 @@ auth.onAuthStateChanged(user => {
     duzenlemeDurumTemizle();
     kayitKilidi(false);
     kayitSonucuGizle();
+    if (typeof alisSifirla === "function") alisSifirla();
     bildirilenler.clear();
     $("anaUygulama").style.display = "none";
     $("loginOverlay").style.display = "flex";
@@ -1651,11 +1652,14 @@ async function fiyatlariOku(id = urunListeId) {
 }
 // Fatura dışa aktarımında fiyatlar okunamazsa dosya yine iner, fiyat sütunları boş kalır ve neden söylenir.
 // Her faturaya kendi şubesinin fiyatları: dönen fonksiyon faturadan fiyat haritasını verir.
-async function faturaFiyatlari(faturalar) {
+async function faturaFiyatlari(faturalar, hazir) {   // listedeki fiyatlar; faturaya fiyat yazıldıysa (alis-fiyat.js) alış o olur
   const m = {}, liste = f => subeListeId(faturaSubeId(f));
-  try { for (const id of new Set(faturalar.map(liste))) m[id] = await fiyatlariOku(id); }
-  catch (e) { alert("Fiyatlar okunamadı, dosya fiyatsız indirilecek: " + hataMetni(e)); }
-  return f => m[liste(f)] || {};
+  let giris = {};
+  try {
+    for (const id of new Set(faturalar.map(liste))) m[id] = hazir || await fiyatlariOku(id);
+    giris = await alislariOku(faturalar.map(f => f.id).filter(Boolean));
+  } catch (e) { alert("Fiyatlar okunamadı, dosya fiyatsız indirilecek: " + hataMetni(e)); }
+  return f => alisUygula(m[liste(f)] || {}, giris[f.id]);
 }
 
 /* MANAV: halden dönünce fiyat girme ekranı (yalnızca yönetici). Ürünler, stok dosyasında grup adı MANAV olanlardır. */
@@ -3027,7 +3031,7 @@ function kayitSonucuGoster(id, baslik, kalemSayisi) {
   const el = $("kayitSonucu");
   if (!el) return;
   el.innerHTML = '<div>✅ <b>' + esc(baslik) + '</b> kaydedildi (' + kalemSayisi + ' kalem).</div>' +
-    (aktifKullanici.rol === "admin" ? '<button type="button" class="btn btn-success" data-id="' + esc(id) + '" onclick="excelIndir(this.dataset.id)">📊 Bu faturanın Excel\'ini indir</button>' : "");
+    (aktifKullanici.rol === "admin" ? '<button type="button" class="btn btn-success" data-id="' + esc(id) + '" onclick="alisGirAc(this.dataset.id)">💰 Alış fiyatlarını yaz</button><button type="button" class="btn btn-gray" data-id="' + esc(id) + '" onclick="excelIndir(this.dataset.id)">📊 Bu faturanın Excel\'ini indir</button>' : "");
   el.style.display = "block";
 }
 function kayitSonucuGizle() { if ($("kayitSonucu")) $("kayitSonucu").style.display = "none"; }
@@ -3568,7 +3572,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir. Fatura Excel'inde "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (excel-yaz.js)
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -3610,9 +3614,10 @@ function satirlariHazirla(f, fiyatlar) {
 }
 
 const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11];
-function kalemSayfasi(satirlar) {
-  const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR].concat(satirlar));
-  ws["!cols"] = KALEM_GENISLIK.map(wch => ({ wch }));
+function kalemSayfasi(satirlar) {   // "Alış Kdv"nin yanına adet başı net alış girer. Hücrelerde formül olmaz: stok programı yalnız düz rakam okuyor.
+  const ALIS = 5, YER = 7, araya = (l, x) => l.slice(0, YER).concat([x], l.slice(YER));
+  const ws = XLSX.utils.aoa_to_sheet([araya(BASLIKLAR, "Net Alış (Adet)")].concat(satirlar.map(r => araya(r, r[ALIS]))));
+  ws["!cols"] = araya(KALEM_GENISLIK, 16).map(wch => ({ wch }));
   return ws;
 }
 function faturaOzetSayfasi(faturalar) {
@@ -3624,12 +3629,15 @@ function faturaOzetSayfasi(faturalar) {
   return ws;
 }
 
-async function excelIndir(ozelId) {
+async function excelIndir(ozelId, liste) {   // liste: az önce okunmuş fiyat listesi (alis-fiyat.js)
   if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("Excel indirme yalnızca yöneticiye açıktır."); return; }
   const id = ozelId || $("faturaSecici").value;
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
-  excelDosyasiIndir([f], await faturaFiyatlari([f]), (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi; CSV indiriliyor."); csvIndir(id); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, kalemSayfasi(satirlariHazirla(f, await faturaFiyatlari([f], liste))), "Fatura");
+  XLSX.writeFile(wb, (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xlsx");
 }
 
 async function csvIndir(ozelId) {
@@ -3680,6 +3688,7 @@ function topluGunCiz() {
 }
 async function topluSubeIndir(sube) {
   if (!aktifKullanici || aktifKullanici.rol !== "admin" || topluHazirlaniyor) return;
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
   const gun = $("topluGun").value, l = topluSubeleri().filter(id => !sube || id === sube).map(id => [id, topluGunFaturalari(id)]).filter(x => x[1].length);
   if (!l.length) { alert("Bu gün için fatura yok."); return; }
   topluHazirlaniyor = true;
@@ -3687,9 +3696,11 @@ async function topluSubeIndir(sube) {
   try {
     const fiyatlar = await faturaFiyatlari(l.flatMap(x => x[1]));
     for (let i = 0; i < l.length; i++) {
-      const [id, faturalar] = l[i];
+      const [id, faturalar] = l[i], wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, kalemSayfasi(faturalar.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
+      XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(faturalar), "Fatura Özeti");
       if (i) await new Promise(r => setTimeout(r, 900));   // art arda iki indirmede tarayıcı ikinciyi yutmasın
-      excelDosyasiIndir(faturalar, fiyatlar, "Toplu_" + buyukAd(subeAdi(id)).replace(/[^A-Z0-9]+/g, "_") + "_" + gun + ".xlsx");
+      XLSX.writeFile(wb, "Toplu_" + buyukAd(subeAdi(id)).replace(/[^A-Z0-9]+/g, "_") + "_" + gun + ".xlsx");
     }
     uyari("📦 İndirildi: " + l.map(([id, f]) => subeAdi(id) + " " + tumKalemler(f).length + " kalem").join(" · "), false, 4000);
   } catch (e) { uyari("Excel hazırlanamadı", true); alert("Excel hazırlanamadı: " + hataMetni(e)); }
@@ -3876,6 +3887,7 @@ async function copKaliciSil(id) {
   if (!confirm("'" + f.baslik + "' faturası KALICI olarak silinecek. Bu işlem geri alınamaz. Devam edilsin mi?")) return;
   try {
     await db.collection("invoices").doc(id).delete();
+    if (aktifKullanici.rol === "admin") alisBelge(id).delete().catch(() => {});   // yazılmış alış fiyatları da gider
     islemKaydet("fatura_kalici_sil", "'" + f.baslik + "' kalıcı olarak silindi (" + (f.personel || "") + ")", id, faturaSubeId(f));
     delete copFaturalar[id];
     copKutusuCiz();
