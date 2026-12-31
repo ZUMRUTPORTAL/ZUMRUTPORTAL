@@ -1567,14 +1567,18 @@ td {
 .alis-ad, .alis-net { grid-column: 1 / -1; }
 .alis-ad b { display: block; overflow-wrap: anywhere; }
 .alis-ad span, .alis-net { font-size: 13px; color: #526070; }
+.alis-duzelt { display: block; margin-top: 6px; min-height: 34px; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
+.alis-ad .izin-satir { display: flex; font-weight: 600; }
+.alis-ad .izin-satir input { width: 22px; min-height: 22px; flex: none; }
+.alis-duzelt-dugme { display: flex; gap: 8px; margin-top: 6px; }
 .alis-net b { color: #166534; font-size: 16px; }
 .alis-net span { display: block; }
 .alis-net .artti, #alisToplam .artti { color: #b91c1c; }
 .alis-net .dustu { color: #166534; }
 .alis-satir label { margin: 0; font-size: 13px; }
 .alis-satir input { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 17px; }
-.alis-koli { visibility: hidden; }
-.alis-satir.koli .alis-koli { visibility: visible; }
+.alis-koli { display: none; }
+.alis-satir.koli .alis-koli { display: block; }
 .alis-birim { display: flex; min-height: 46px; align-items: center; }
 .alis-birim button { flex: 1; min-height: 46px; border: 1px solid #94a3b8; background: #fff; color: #334155; font-weight: 700; font-size: 15px; cursor: pointer; }
 .alis-birim button:first-child { border-radius: 10px 0 0 10px; }
@@ -1590,8 +1594,10 @@ td {
   #btnAlisExcel { grid-column: 1 / -1; }
 }
 @media (min-width: 900px) {
-  .alis-satir { grid-template-columns: 2.4fr 1.1fr 1.1fr 1fr 1.1fr 2.2fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
+  .alis-satir { grid-template-columns: 2.2fr 1.1fr 1.1fr .9fr 1fr 1.1fr 2.2fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
   .alis-ad, .alis-net { grid-column: auto; }
+  .alis-koli { display: block; visibility: hidden; }   /* sütunlar kaymasın */
+  .alis-satir.koli .alis-koli { visibility: visible; }
 }
 #hareketSubeler { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 10px; }
 #hareketSubeler .btn { background: var(--renk); color: #fff; margin: 0; }
@@ -2581,8 +2587,8 @@ td {
 </div>
 <div id="alisModal" role="dialog" aria-modal="true" aria-labelledby="alisBaslik">
   <div class="modal-kutu">
-    <h2 id="alisBaslik">💰 Alış fiyatları</h2>
-    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın.</div>
+    <h2 id="alisBaslik">💰 Alış ve satış fiyatları</h2>
+    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın. Satış fiyatını yalnız değiştirecekseniz yazın (KDV dahil raf fiyatı): Excel'de yalnız o ürünlerin Özelkod-1'i ETIKET olur.</div>
     <div id="alisListe"></div>
     <div id="alisToplam" role="status"></div>
     <div class="row">
@@ -2840,14 +2846,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-4"></script>
-<script src="katalog.js?v=20261231-4"></script>
-<script src="firebase-cloud.js?v=20261231-4"></script>
-<script src="bolumler.js?v=20261231-4"></script>
-<script src="alis-fiyat.js?v=20261231-4"></script>
-<script src="pdf-liste.js?v=20261231-4"></script>
-<script src="duyuru.js?v=20261231-4"></script>
-<script src="tahsilat.js?v=20261231-4"></script>
-<script src="yedek.js?v=20261231-4"></script>
+<script src="barkod-okuyucu.js?v=20261231-5"></script>
+<script src="katalog.js?v=20261231-5"></script>
+<script src="firebase-cloud.js?v=20261231-5"></script>
+<script src="bolumler.js?v=20261231-5"></script>
+<script src="alis-fiyat.js?v=20261231-5"></script>
+<script src="pdf-liste.js?v=20261231-5"></script>
+<script src="duyuru.js?v=20261231-5"></script>
+<script src="tahsilat.js?v=20261231-5"></script>
+<script src="yedek.js?v=20261231-5"></script>
 </body>
 </html>

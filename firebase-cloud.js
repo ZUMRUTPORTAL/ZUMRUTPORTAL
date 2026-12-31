@@ -2103,7 +2103,8 @@ async function manavKaydet() {
 
 // Etiket programı için: satış fiyatı değişen ürün, indirilen Excel'de "Grup Adı -2" = ETİKET ile gelir.
 const ETIKET_ISARETI = "ETİKET";
-const OZELKOD = ["ETIKET", "HATIPSTOK"];   // indirilen Excel'de her ürünün Özelkod-1 ve Özelkod-2 değeri (stok programının sütun adları)
+// İndirilen Excel'de Özelkod-1: yalnız satış fiyatı değişen üründe ETIKET, ötekilerde boş. Özelkod-2 her üründe aynıdır (stok programının sütun adları).
+const ozelkod = degisti => [degisti ? "ETIKET" : "", "HATIPSTOK"];
 function etiketMi(f) { return !!f && f.e === tarihYmd(new Date()); }   // stok listesinde: fiyatı bugün değişen
 
 async function stokListesiIndir() {
@@ -2118,7 +2119,7 @@ async function stokListesiIndir() {
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
   const satirlar = Object.keys(urunler).map(b => {
     const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f, b);
-    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, ...OZELKOD];
+    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, ...ozelkod(etiketMi(f))];
   });
   const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Özelkod-1", "Özelkod-2"]].concat(satirlar));
   ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 22 }, { wch: 12 }, { wch: 14 }];
@@ -2210,7 +2211,12 @@ function urunDosyaYukle(i) {
       const wb = excelMi ? XLSX.read(r.result, { type: "array" }) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
       const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
       const okunan = stokSatirlariniCoz(satirlar), yeni = okunan.urunler, atlanan = okunan.atlanan;
-      if (okunan.bizim && aktifKullanici.rol === "admin") otomatikKdvAyikla(okunan, await fiyatlariOku());
+      let degisen = 0;   // portaldan inen Excel'de satış fiyatı değiştirilmiş ürünler: yeniden indirilince ETIKET'li gelir
+      if (okunan.bizim && aktifKullanici.rol === "admin") {
+        const kayitli = await fiyatlariOku();
+        otomatikKdvAyikla(okunan, kayitli);
+        for (const b in okunan.fiyatlar) { const s = okunan.fiyatlar[b].s, eski = (kayitli[b] || {}).s; if (s && eski && s !== eski) { okunan.fiyatlar[b].e = tarihYmd(new Date()); degisen++; } }
+      }
       const toplam = Object.keys(yeni).length, fiyatli = Object.keys(okunan.fiyatlar).length;
       const admin = aktifKullanici.rol === "admin";
       if (!toplam) { alert("Dosyada barkod ve ürün adı bulunamadı."); return; }
@@ -2245,7 +2251,7 @@ function urunDosyaYukle(i) {
         Depo.yaz("zumrut_hizli_tarama", true);
         if ($("hizliTaramaModu")) $("hizliTaramaModu").checked = true;
       }
-      if (fiyatSonuc) alert("✅ " + toplam + " ürün ve " + fiyatli + " ürünün fiyatı kaydedildi.");
+      if (fiyatSonuc) alert("✅ " + toplam + " ürün ve " + fiyatli + " ürünün fiyatı kaydedildi." + (degisen ? "\n🏷️ " + degisen + " ürünün satış fiyatı değişti. Bugün indireceğiniz Excel'lerde yalnız bunların Özelkod-1'i ETIKET olur." : ""));
       else if (!fiyatli) alert("⚠️ " + toplam + " ürün kaydedildi ama dosyada fiyat sütunu bulunamadı; fiyat kaydedilmedi.");
       uyari("💾 " + (kur ? subeAdi(sube) + " listesi hazır: " + toplam + " ürün" : toplam + " ürün eklendi/güncellendi") + fiyatSonuc + ".\n⚡ Hızlı tarama açıldı", false, kur ? 3500 : undefined);
     } catch (e) {
@@ -3712,8 +3718,8 @@ function satirlariHazirla(f, fiyatlar) {
     kt.marka,
     kt.grup,
     kalemKayitsiz(k, faturaSubeId(f)) ? "KAYITSIZ" : "",
-    ...OZELKOD,
-    fy.e !== undefined ? fy.e : fy.a === undefined ? "" : fy.a,   // Eski Alış: bu faturaya fiyat yazılmadıysa listedeki alış, Şimdiki ile aynı
+    ...ozelkod(k.etiket || fy.etiket || etiketMi(fy)),
+    fy.eskiA !== undefined ? fy.eskiA : fy.a === undefined ? "" : fy.a,   // Eski Alış: bu faturaya fiyat yazılmadıysa listedeki alış, Şimdiki ile aynı
     fy.a === undefined ? "" : fy.a,
     ...karHesapla(fy, kt.kdv),
     eldeVar(k) ? k.elde : ""   // mal gelmeden önce şubede olan
