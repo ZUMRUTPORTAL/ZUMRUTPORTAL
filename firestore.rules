@@ -58,6 +58,7 @@ service cloud.firestore {
    allow read: if activeUser();
    allow create, update: if (docId == 'urunListesi' && perm('urunDuzenle', false))
      || (docId == 'subeler' && isAdmin() && tumSube())
+     || (docId == 'yedek' && isAdmin() && tumSube() && request.resource.data.keys().hasOnly(['t','ad']) && request.resource.data.t is number)
      || (docId == 'uygulama' && isAdmin() && tumSube() && request.resource.data.guncelSurum is string);
    allow delete: if false;
   }
@@ -310,6 +311,29 @@ service cloud.firestore {
    allow update: if isAdmin() && !('iptal' in resource.data)
      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iptal','iptalEden','iptalAt']) && request.resource.data.iptal == true;
    allow delete: if false;
+  }
+
+  // Tahsilat dosyaları: yalnız yönetici ve "Tahsilat dosyası ekleme" yetkisi verilen personel ekler. Personel yalnız kendi eklediğini görür,
+  // yanlış çektiğini bir saat içinde siler; sonra yalnız yönetici siler. Eklenen kayıt değiştirilemez.
+  function tahsilatGorur(){return (isAdmin() && (tumSube() || resource.data.subeId == mySube())) || (perm('tahsilat', false) && resource.data.uid == request.auth.uid);}
+  function tahsilatSiler(){return (isAdmin() && (tumSube() || resource.data.subeId == mySube()))
+     || (perm('tahsilat', false) && resource.data.uid == request.auth.uid && request.time < resource.data.createdAt + duration.value(1, 'h'));}
+  function tahsilatEkler(){return perm('tahsilat', false) && request.resource.data.uid == request.auth.uid
+     && 'subeId' in request.resource.data && subeSecimiUygun() && request.resource.data.createdAt == request.time;}
+  match /tahsilat/{id} {
+   allow read: if activeUser() && tahsilatGorur();
+   allow create: if tahsilatEkler() && request.resource.data.keys().hasOnly(['subeId','not','uid','personel','createdAt'])
+     && request.resource.data.not is string && request.resource.data.not.size() <= 120
+     && request.resource.data.personel is string && request.resource.data.personel.size() <= 120;
+   allow update: if false;
+   allow delete: if activeUser() && tahsilatSiler();
+  }
+  match /tahsilatFoto/{id} {
+   allow get: if activeUser() && tahsilatGorur();
+   allow list, update: if false;
+   allow create: if tahsilatEkler() && request.resource.data.keys().hasOnly(['foto','subeId','uid','createdAt'])
+     && request.resource.data.foto is string && request.resource.data.foto.size() < 700000;
+   allow delete: if activeUser() && tahsilatSiler();
   }
 
   // Yönetici mesajları: personel yalnız kendine gelen ve okumadığı mesajı görür; "okudum" (kendi adını bekleyenlerden çıkarmak) dışında değiştiremez.

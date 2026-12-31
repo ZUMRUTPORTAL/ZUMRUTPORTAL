@@ -625,12 +625,14 @@ function pdfYaz(sayfalar, yazi, baslik) {   // çizim komutları → PDF dosyas�
   }
   const yazHex = (t, k) => { let s = ""; for (const c of t) s += onalti((yazi[k].harf[c] || yazi[k].harf["?"])[0], 4); return s; };
   const no = sayfalar.map(s => {
+    const fotolar = [], foto = q => { fotolar.push(ekle(akis(q[5], "/Type/XObject/Subtype/Image/Width " + q[6] + "/Height " + q[7] + "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode"))); return fotolar[fotolar.length - 1]; };
     const o = s.map(q => q[0] === "yazi" ? n2(q[6]) + " g BT/" + (q[4] === "k" ? "K" : "N") + " " + n2(q[5]) + " Tf " + n2(q[1]) + " " + n2(q[2]) + " Td<" + yazHex(q[3], q[4]) + ">Tj ET" :
+      q[0] === "foto" ? "q " + n2(q[3]) + " 0 0 " + n2(q[4]) + " " + n2(q[1]) + " " + n2(q[2]) + " cm /F" + foto(q) + " Do Q" :   // JPEG: [.., x, y, en, boy, ham bayt, piksel en, piksel boy]
       q[0] === "dolgu" ? n2(q[5]) + " g " + n2(q[1]) + " " + n2(q[2]) + " " + n2(q[3]) + " " + n2(q[4]) + " re f" :
       q[0] === "kutu" ? "0.45 G 0.6 w " + n2(q[1]) + " " + n2(q[2]) + " " + n2(q[3]) + " " + n2(q[3]) + " re S" :
       n2(q[6]) + " G " + n2(q[5]) + " w " + n2(q[1]) + " " + n2(q[2]) + " m " + n2(q[3]) + " " + n2(q[4]) + " l S").join("\n");
     const ic = ekle(akis(o));
-    return ekle("<</Type/Page/Parent " + agac + " 0 R/MediaBox[0 0 " + A4.en + " " + A4.boy + "]/Resources<</Font<</N " + tipler.n + " 0 R/K " + tipler.k + " 0 R>>>>/Contents " + ic + " 0 R>>");
+    return ekle("<</Type/Page/Parent " + agac + " 0 R/MediaBox[0 0 " + A4.en + " " + A4.boy + "]/Resources<</Font<</N " + tipler.n + " 0 R/K " + tipler.k + " 0 R>>" + (fotolar.length ? "/XObject<<" + fotolar.map(i => "/F" + i + " " + i + " 0 R").join("") + ">>" : "") + ">>/Contents " + ic + " 0 R>>");
   });
   nesne[agac] = "<</Type/Pages/Count " + no.length + "/Kids[" + no.map(i => i + " 0 R").join(" ") + "]>>";
   nesne[katalog] = "<</Type/Catalog/Pages " + agac + " 0 R/Lang(tr-TR)>>";

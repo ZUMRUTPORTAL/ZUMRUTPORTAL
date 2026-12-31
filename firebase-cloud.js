@@ -81,12 +81,13 @@ const SURUM = (() => { try { return new URL(document.currentScript.src).searchPa
 const SUBE_IDLERI = ["osmangazi", "hatip"];
 let subeler = { osmangazi: "Osmangazi", hatip: "Hatıp" };   // meta/subeler belgesiyle yönetici tarafından değiştirilebilir
 let subeFiltre = "";                                          // yalnızca "Tüm Şubeler" yetkilisi için: "" = tümü
-const VARSAYILAN_IZIN = { raporGor: true, faturaDuzenle: true, faturaSil: false, urunDuzenle: false };
+const VARSAYILAN_IZIN = { raporGor: true, faturaDuzenle: true, faturaSil: false, urunDuzenle: false, tahsilat: false };
 const IZIN_ETIKETLERI = {
   raporGor: "PDF rapor alma",
   faturaDuzenle: "Geçmiş faturayı düzenleme",
   faturaSil: "Fatura silme (çöp kutusuna)",
-  urunDuzenle: "Ürün listesi düzenleme"
+  urunDuzenle: "Ürün listesi düzenleme",
+  tahsilat: "Tahsilat dosyası ekleme"
 };
 let copFaturalar = {};
 let urunSurum = 0;           // cihazdaki ürün listesinin sürümü
@@ -605,7 +606,7 @@ function portalOzetCiz() {
 function adminSekmeDegis(t) {
   // Yönetici olmayan ama ürün listesi yetkisi olan personel yalnızca "Ürün Listesi" sekmesini görür.
   if (aktifKullanici && aktifKullanici.rol !== "admin") t = "urunler";
-  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "manav", "duyuru"].forEach(x => {
+  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "yedek", "manav", "duyuru"].forEach(x => {
     const panel = $("adminSekme" + x[0].toUpperCase() + x.slice(1));
     const btn = $("btnTab" + x[0].toUpperCase() + x.slice(1));
     if (panel) panel.style.display = x === t ? "block" : "none";
@@ -619,6 +620,7 @@ function adminSekmeDegis(t) {
   if (ad) ad.textContent = t === "manav" ? "🥬 Manav Mal Alım" : "🛠️ Yönetim Bölümü";
   if (t === "manav") manavCiz();
   if (t === "duyuru") duyuruAc();
+  if (t === "yedek") yedekCiz();
   if (t === "karsilastir") karsFaturaListesiDoldur();
   if (t === "gecmis" && !islemKayitlari.length) islemGecmisiYukle();
 }
@@ -2348,6 +2350,26 @@ function miktarCoz(v, kg) {
   if (!(kg ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(t)) return null;
   return +t > 0 && +t <= 99999 ? +t : null;   // üst sınır: el okuyucusu barkodu miktar kutusuna yazarsa kabul edilmesin
 }
+/* ELİMİZDE KAÇ VAR: mal gelmeden önce o şubede olan miktar (k.elde). Her fatura aynı zamanda sayım olur. Yazılmadıysa alan hiç yoktur; 0 geçerlidir. */
+function eldeCoz(v, kg) {   // "" → undefined (yazılmadı), anlaşılmazsa null
+  const t = String(v == null ? "" : v).trim().replace(",", ".");
+  if (!t) return undefined;
+  return (kg ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(t) && +t <= 99999 ? +t : null;
+}
+const eldeVar = k => typeof k.elde === "number";
+const eldeYaz = k => sayiYaz(k.elde) + (kalemKg(k) ? " KG" : "");
+const eldeUyari = kg => kg ? "Elimizdeki ağırlığı yazın (örnek: 1,5). Hiç yoksa 0 yazın." : "Elimizdeki adedi tam sayı yazın. Hiç yoksa 0 yazın.";
+function kalemEldeSor(i) {
+  const k = aktifKalemler[i];
+  if (!k) return;
+  const kg = kalemKg(k), v = prompt((kalemAdi(k) || k.barkod) + "\nBu mal gelmeden önce elimizde kaç " + (kg ? "KG" : "adet") + " var? Hiç yoksa 0 yazın.", eldeVar(k) ? String(k.elde).replace(".", ",") : "");
+  if (v === null) return;
+  const n = eldeCoz(v, kg);
+  if (n === null) { alert(eldeUyari(kg)); return; }
+  if (n === undefined) delete k.elde; else k.elde = n;
+  tabloCiz();
+  taslakKaydet();
+}
 function miktarUyari(kg) { return kg ? "Bu ürün KG ile sayılır. Sıfırdan büyük bir ağırlık yazın (örnek: 1,5; en çok 99.999)." : "Bu ürün adet ile sayılır. 1 ile 99.999 arasında bir tam sayı yazın."; }
 function miktarTopla(kalemler) {
   const t = { adet: 0, kg: 0 };
@@ -2594,6 +2616,7 @@ function kameraAc() {
     if (hizliTarama && !kgMi(text) && (urunAdi(text) !== "" || !Object.keys(urunler).length)) {   // KG üründe ağırlık hep sorulur
       $("barkodGiris").value = text;
       $("adet").value = 1;
+      $("elde").value = "";
       const ad = urunAdi(text);
       const ok = kalemEkle(true);
       if (ok) {
@@ -2623,6 +2646,8 @@ function kameraAc() {
 
 /* Okutulan ürün için sorular tek pencerede sırayla gelir; ekranı kaydırmak gerekmez.
    1: barkod doğru mu, (listede yoksa) ürünün adı, 2: fatura sıra no (ürün listede varsa sırası bellidir, sorulmaz), 3: miktar. Sonra listeye eklenir. */
+// Listedeki kalemlerin yazılacağı şube: düzenlenen faturada kendi şubesi, yenisinde ekrandaki seçim
+const kayitSubesi = () => duzenlenenFaturaId && tumFaturalar[duzenlenenFaturaId] ? faturaSubeId(tumFaturalar[duzenlenenFaturaId]) : aktifSayimSubesi();
 function adetSor(b) {
   bekleyenBarkod = b;
   modalFotoData = "";
@@ -2663,7 +2688,11 @@ function adimGit(n) {
   if (n === 1) return;
   const g = $(n === 2 ? "modalSira" : "modalAdet");
   if (n === 2) { g.value = parseInt($("siraNo").value, 10) || (aktifKalemler.length + 1); g.dataset.uyarilan = ""; }
-  else { g.inputMode = kg ? "decimal" : "numeric"; g.value = kg ? "" : 1; }
+  else {
+    g.inputMode = $("modalElde").inputMode = kg ? "decimal" : "numeric"; g.value = kg ? "" : 1;
+    $("modalElde").value = m && eldeVar(m) ? String(m.elde).replace(".", ",") : "";
+    $("modalEldeSoru").innerText = "🏬 " + subeAdi(kayitSubesi()) + ": gelmeden önce elimizde kaç " + (kg ? "KG" : "adet") + " var?";
+  }
   g.focus();   // dokunuşla aynı anda odaklanmalı, yoksa iPhone klavyeyi açmaz
   g.select();
 }
@@ -2704,8 +2733,10 @@ function adetOnayla() {
   const b = bekleyenBarkod, ad = bekleyenAd || "", kg = okutulanKg(b, ad, aktifKalemler.find(x => x.barkod === b)), a = miktarCoz($("modalAdet").value, kg);
   if (!b) return;
   if (a === null) { $("modalMevcut").innerText = "⚠️ " + miktarUyari(kg); $("modalAdet").focus(); return; }
+  if (eldeCoz($("modalElde").value, kg) === null) { $("modalMevcut").innerText = "⚠️ " + eldeUyari(kg); $("modalElde").focus(); return; }
   $("barkodGiris").value = b;
   $("adet").value = a;
+  $("elde").value = $("modalElde").value;
   const ok = kalemEkle(true, ad);
   const s = (aktifKalemler.find(x => x.barkod === b) || {}).sira;
   if (ok && modalAdSoruldu && (ad || modalFotoData)) modaldanBildir(b, ad, modalFotoData);
@@ -2773,22 +2804,26 @@ function kalemEkle(auto, ad) {
   }
   const kg = okutulanKg(b, ad, m), a = miktarCoz($("adet").value || (kg ? "" : 1), kg);
   if (a === null) { alert(miktarUyari(kg)); $("adet").focus(); return false; }
+  const elde = eldeCoz($("elde").value, kg);
+  if (elde === null) { alert(eldeUyari(kg)); $("elde").focus(); return false; }
   sonOkunanDurum = { ham: barkodTemizle($("barkodGiris").value), bulundu: urunAdi(b) !== "" };
   urunDurumuGuncelle();
 
   if (m) {
     m.adet = Math.round((m.adet + a) * 1000) / 1000;
     m.birim = kg ? "KG" : "Adet";
+    if (elde !== undefined) m.elde = elde;
     if (kayitsiz && ad) { m.urun = ad; m.kayitsiz = true; }
     m.saat = new Date().toLocaleTimeString("tr-TR");
   } else {
     const s = parseInt($("siraNo").value, 10) || (aktifKalemler.length + 1);
     aktifKalemler.push(Object.assign({ sira: s, barkod: b, adet: a, birim: kg ? "KG" : "Adet", saat: new Date().toLocaleTimeString("tr-TR") },
-      kayitsiz ? { urun: ad || "", kayitsiz: true } : null));
+      kayitsiz ? { urun: ad || "", kayitsiz: true } : null, elde === undefined ? null : { elde }));
     $("siraNo").value = s + 1;
   }
   $("barkodGiris").value = "";
   $("adet").value = 1;
+  $("elde").value = "";
   barkodOnizlemeGuncelle();
   tabloCiz();
   taslakKaydet();
@@ -2852,9 +2887,11 @@ function kalemBarkodDuzenle(i) {
     if (!confirm(yeni + " zaten listede (" + miktarYaz(aktifKalemler[baska]) + "). İki satır birleştirilsin mi?")) return;
     aktifKalemler[baska].adet = Math.round(((+aktifKalemler[baska].adet || 0) + adet) * 1000) / 1000;
     aktifKalemler[baska].birim = kg ? "KG" : "Adet";
+    if (!eldeVar(aktifKalemler[baska]) && eldeVar(k) && kg === kalemKg(k)) aktifKalemler[baska].elde = k.elde;
     aktifKalemler[baska].saat = new Date().toLocaleTimeString("tr-TR");
     aktifKalemler.splice(i, 1);
   } else {
+    if (kg !== kalemKg(k)) delete k.elde;   // birim değişti, elimizdeki miktar yeniden yazılır
     k.barkod = yeni;
     delete k.urun;   // eski ürünün adı yeni barkodda kalmasın
     delete k.kayitsiz;
@@ -2895,7 +2932,8 @@ function tabloCiz() {
       '<td><span class="badge">#' + esc(x.k.sira) + '</span></td>' +
       '<td>' + (urunAdi(x.k.barkod) || !kalemKayitsiz(x.k) ? '<span class="kalem-ad">' + esc(urunAdi(x.k.barkod) || kalemAdi(x.k)) + '</span>' + renkEtiketi(x.k.barkod)
         : KAYITSIZ_ISARET + '<button type="button" class="kalem-ad yok" onclick="kalemAdDuzenle(' + x.i + ')">' + (kalemAdi(x.k) ? esc(kalemAdi(x.k)) : "Ürün adını yazın") + ' ✏️</button>') +
-        '<span class="kalem-barkod">' + esc(barkodGoster(x.k.barkod)) + '</span> <button type="button" class="qty-btn barkod-duzelt" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt" aria-label="Barkodu düzelt">✏️</button></td>' +
+        '<span class="kalem-barkod">' + esc(barkodGoster(x.k.barkod)) + '</span> <button type="button" class="qty-btn barkod-duzelt" onclick="kalemBarkodDuzenle(' + x.i + ')" title="Barkodu düzelt" aria-label="Barkodu düzelt">✏️</button>' +
+        '<button type="button" class="elde-dugme' + (eldeVar(x.k) ? "" : " yok") + '" onclick="kalemEldeSor(' + x.i + ')">' + (eldeVar(x.k) ? '🏬 Elimizde: <b>' + esc(eldeYaz(x.k)) + '</b>' : '🏬 Elimizde kaç var?') + ' ✏️</button></td>' +
       '<td>' +
         '<div class="qty-control">' +
           '<button type="button" class="qty-btn" onclick="kalemAdetDegistir(' + x.i + ',-1)" title="1 azalt">−</button>' +
@@ -3111,7 +3149,9 @@ async function faturaKaydet() {
   let targetPersonel = duzenlenenFaturaPersonel || aktifKullanici.ad;
   let bilinenSurum = duzenlenenSurum;
   // Şube: düzenlenen faturada kendi şubesi korunur; yenisinde işlemi yapanın şubesi yazılır.
-  let hedefSube = targetId && tumFaturalar[targetId] ? faturaSubeId(tumFaturalar[targetId]) : aktifSayimSubesi();
+  let hedefSube = kayitSubesi();
+  const eldesiz = aktifKalemler.filter(k => !eldeVar(k)).length;
+  if (eldesiz && !confirm("🏬 " + eldesiz + " üründe elimizde kaç tane olduğu yazılmadı (" + subeAdi(hedefSube) + ").\n\nTamam: böyle kaydet\nİptal: listeye dönüp yaz")) return;
 
   if (!targetId) {
     const ex = Object.entries(tumFaturalar).find(x =>
@@ -3289,7 +3329,7 @@ function faturaSatirlariHtml(f) {
           (typeof foto === "string" && foto.startsWith("data:image/") ? '<img class="kayitsiz-mini" src="' + esc(foto) + '" alt="Ürün fotoğrafı" title="Büyütmek için dokunun" onclick="resimOnizle(this.src)">' : "") +
           (duzeltebilir ? '<button type="button" class="btn-inline btn-gray" data-f="' + esc(f.id) + '" data-b="' + esc(k.barkod) + '" onclick="faturaKalemAdYaz(this.dataset.f,this.dataset.b)">✏️ ' + (ad ? "Düzelt" : "Adını yaz") + '</button>' : "") +
         '</div>') + '</td>' +
-      '<td><span class="badge-qty">' + esc(miktarYaz(k)) + '</span></td>' +
+      '<td><span class="badge-qty">' + esc(miktarYaz(k)) + '</span>' + (eldeVar(k) ? '<span class="elde-not">Elde: ' + esc(eldeYaz(k)) + '</span>' : "") + '</td>' +
       '<td>' + esc(k.saat || "-") + '</td>' +
     '</tr>';
   }).join("");
@@ -3636,7 +3676,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2", "Eski Alış", "Şimdiki Alış", "KDV Dahil Alış", "Kar Oranı %"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2", "Eski Alış", "Şimdiki Alış", "KDV Dahil Alış", "Kar Oranı %", "Elimizde"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -3675,7 +3715,8 @@ function satirlariHazirla(f, fiyatlar) {
     ...OZELKOD,
     fy.e !== undefined ? fy.e : fy.a === undefined ? "" : fy.a,   // Eski Alış: bu faturaya fiyat yazılmadıysa listedeki alış, Şimdiki ile aynı
     fy.a === undefined ? "" : fy.a,
-    ...karHesapla(fy, kt.kdv)
+    ...karHesapla(fy, kt.kdv),
+    eldeVar(k) ? k.elde : ""   // mal gelmeden önce şubede olan
     ];
   });
 }
@@ -3687,7 +3728,7 @@ function karHesapla(fy, kdv) {
   return [iki(maliyet), fy.s > 0 ? iki((fy.s / maliyet - 1) * 100) : ""];
 }
 
-const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11, 11, 12, 12, 14, 16, 12];
+const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11, 11, 12, 12, 14, 16, 12, 10];
 function kalemSayfasi(satirlar) {   // "Alış Kdv"nin yanına adet başı net alış girer. Hücrelerde formül olmaz: stok programı yalnız düz rakam okuyor.
   const ALIS = 5, YER = 7, araya = (l, x) => l.slice(0, YER).concat([x], l.slice(YER));
   const ws = XLSX.utils.aoa_to_sheet([araya(BASLIKLAR, "Net Alış (Adet)")].concat(satirlar.map(r => araya(r, r[ALIS]))));
@@ -3726,6 +3767,26 @@ async function csvIndir(ozelId) {
   link.download = (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".csv";
   link.click();
   URL.revokeObjectURL(link.href);
+}
+
+/* XML: Excel ile aynı bilgiler. Etiket adları Türkçe karaktersizdir, sayılar noktalı yazılır, bilinmeyen değer boş etikettir. GİB e-Fatura (UBL) biçimi değildir.
+   Sıra BASLIKLAR ile aynıdır; "" olanlar faturanın başında yazılır. */
+const XML_ETIKET = ["SiraNo", "Barkod", "UrunAdi", "Miktar", "SatisFiyati", "AlisFiyati", "AlisKdv", "SatisKdv", "KayitSaati", "", "", "", "", "GrupAdi2", "Birim", "Marka", "UrunGrubu", "Durum", "Ozelkod1", "Ozelkod2", "EskiAlis", "SimdikiAlis", "KdvDahilAlis", "KarOrani", "Elimizde"];
+function faturaXml(faturalar, fiyatlar) {
+  const e = (ad, v) => "<" + ad + ">" + esc(String(v == null ? "" : v).replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD]/g, "")) + "</" + ad + ">";
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<Faturalar adet="' + faturalar.length + '">\n' + faturalar.map(f => {
+    const satirlar = satirlariHazirla(f, fiyatlar);
+    return "  <Fatura>\n    " + [e("Baslik", f.baslik), e("Sube", subeAdi(faturaSubeId(f))), e("Tarih", tarihYmd(faturaTarihi(f))), e("TarihMetni", f.tarih), e("Personel", f.personel), e("KalemSayisi", satirlar.length)].join("\n    ") +
+      "\n    <Kalemler>\n" + satirlar.map(r => "      <Kalem>" + r.map((v, i) => XML_ETIKET[i] ? e(XML_ETIKET[i], v) : "").join("") + "</Kalem>\n").join("") + "    </Kalemler>\n  </Fatura>\n";
+  }).join("") + "</Faturalar>\n";
+}
+async function xmlIndir(hepsi) {   // hepsi: ekrandaki süzgece uyan bütün faturalar tek dosyada
+  if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("XML indirme yalnızca yöneticiye açıktır."); return; }
+  const f = tumFaturalar[$("faturaSecici").value], l = hepsi ? filtrelenmisFaturalar().map(x => x[1]) : f ? [f] : [];
+  if (!l.length) { alert(hepsi ? "Dışa aktarılacak fatura bulunamadı." : "İndirilecek fatura seçilmedi."); return; }
+  const xml = faturaXml(l, await faturaFiyatlari(l));
+  dosyaIndir(new Blob([xml], { type: "application/xml;charset=utf-8" }), hepsi ? "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xml" : (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xml");
+  uyari("📑 " + l.length + " fatura XML olarak indirildi.");
 }
 
 async function topluExcelIndir() {
@@ -3972,6 +4033,7 @@ async function copKaliciSil(id) {
 /* İŞLEM GEÇMİŞİ */
 let islemKayitlari = [];
 const ISLEM_ADLARI = {
+  yedek: "Yedek alma", temizlik: "Eski kayıt temizliği", tahsilat_sil: "Tahsilat fotoğrafı silme",
   fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)",
   fatura_geri_yukle: "Fatura geri yükleme", fatura_kalici_sil: "Fatura kalıcı silme",
   urun_ekle: "Ürün ekleme", urun_duzenle: "Ürün düzenleme", urun_sil: "Ürün silme", urun_excel: "Ürün Excel yükleme",

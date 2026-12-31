@@ -1607,6 +1607,8 @@ async function sigaraGeriAl(id) {
 function bolumleriSifirla() {
   bolumKameraKapat();
   if (typeof duyuruSifirla === "function") duyuruSifirla();
+  if (typeof tahsilatSifirla === "function") tahsilatSifirla();
+  if (typeof yedekSifirla === "function") yedekSifirla();
   if (eksikSubeCevap) eksikSubeSec("");
   eksikKoli = null; eksikIstenen = []; eksikIstenenCiz(); eksikFotoKaldir();
   eksikler = []; eksikFarklar = []; if (typeof satisSifirla === "function") satisSifirla(); kontrolBekleyen = []; eksikBitenler = teslimGecmis = teslimSon = null; eksikFotolar.clear(); eksikSecilen = null; eksikHata = "";
@@ -1618,5 +1620,7 @@ function bolumleriBaslat() {   // firebaseKaydet: girişte ve canlı bağlantı 
   bolumleriSifirla();
   canliAbonelikler.push(eksikDinle(), altDinle());
   if (typeof duyuruBaslat === "function") duyuruBaslat();   // duyuru.js: yönetici mesajları, reklam panosu
+  if (typeof tahsilatBaslat === "function") tahsilatBaslat();
+  if (typeof yedekBaslat === "function") yedekBaslat();
   if (aktifKullanici && aktifKullanici.rol === "admin") { canliAbonelikler.push(eksikFarkDinle(), kontrolDinle()); eskiTeslimleriEkle(); }
 }

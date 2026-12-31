@@ -1256,6 +1256,7 @@ td {
 
 #modalAd { text-align: center; font-size: 18px; font-weight: 700; padding: 14px; margin-top: 10px; }
 #modalSira,
+#modalElde,
 #modalAdet {
   text-align: center;
   font-size: 30px;
@@ -1706,6 +1707,22 @@ td {
 .foto-kutu { margin: 0; cursor: pointer; }
 .foto-kutu > span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 160px; border: 2px dashed #94a3b8; border-radius: 12px; padding: 6px; font-size: 15px; font-weight: 700; color: #202c38; text-align: center; }
 .foto-kutu i { font-size: 36px; font-style: normal; }
+.yedek-bant { background: #1f4e79; }
+.elde-dugme { display: block; margin-top: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; color: #1f2937; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.elde-dugme.yok { border-color: #fdba74; background: #fff7ed; color: #9a3412; font-weight: 700; }
+.elde-not { display: block; margin-top: 4px; font-size: 13px; color: #475569; }
+.modal-elde-soru { display: block; margin: 14px 0 6px; font-size: 16px; font-weight: 700; text-align: center; }
+.tahsilat-gun { margin-top: 12px; }
+.tahsilat-baslik { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tahsilat-gun .action-group { flex-wrap: wrap; margin: 10px 0; }
+.tahsilat-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 10px; }
+.tahsilat-izgara figure { margin: 0; min-width: 0; }
+.tahsilat-kare { display: block; width: 100%; aspect-ratio: 3 / 4; padding: 0; border: 1px solid #e2e7eb; border-radius: 10px; overflow: hidden; background: #eef1f4; cursor: pointer; }
+.tahsilat-kare img { width: 100%; height: 100%; object-fit: cover; }
+.tahsilat-kare img:not([src]) { visibility: hidden; }
+.tahsilat-izgara figcaption { margin-top: 5px; font-size: 13px; color: #475569; overflow-wrap: anywhere; }
+.tahsilat-izgara figcaption b { display: block; color: #1f2937; }
+.tahsilat-sil { min-height: 32px; padding: 2px 10px; border: 0; border-radius: 8px; background: #fee2e2; color: #991b1b; font: inherit; font-weight: 700; cursor: pointer; }
 .gizli-dosya { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #btnAltFotoKaydet:disabled { opacity: 0.45; }
 .uc-sekme { display: grid; grid-template-columns: repeat(3, 1fr); }
@@ -1753,7 +1770,9 @@ td {
       <button class="btn btn-gray" onclick="adetIptal()">✖️ Vazgeç</button>
     </div>
     <div id="adim3">
-      <input type="text" id="modalAdet" value="1" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-labelledby="modalSoru" onkeydown="if(event.key==='Enter'){event.preventDefault();adetOnayla();}">
+      <input type="text" id="modalAdet" value="1" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-labelledby="modalSoru" onkeydown="if(event.key==='Enter'){event.preventDefault();$('modalElde').focus();}">
+      <label id="modalEldeSoru" for="modalElde" class="modal-elde-soru">Elimizde kaç var?</label>
+      <input type="text" id="modalElde" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="Hiç yoksa 0" onkeydown="if(event.key==='Enter'){event.preventDefault();adetOnayla();}">
       <button class="btn btn-success" onclick="adetOnayla()">➕ Listeye Ekle</button>
       <button class="btn btn-gray" onclick="adetIptal()">✖️ Vazgeç</button>
     </div>
@@ -1855,6 +1874,7 @@ td {
     </div>
 
     <button type="button" id="mesajBant" class="mesaj-bant" style="display:none" onclick="mesajlariAc()"></button>
+    <button type="button" id="yedekBant" class="mesaj-bant yedek-bant" style="display:none" onclick="yedekAl()">💾 Bugünün yedeği alınmadı. Almak için dokunun</button>
     <div id="gorevlerim"></div>
     <!-- Reklam panosu (duyuru.js): reklam varken karşılama kutusunun yerine geçer -->
     <section id="panoPano" class="pano-pano" style="display:none" aria-label="Duyuru panosu" ontouchstart="reklamBasla(event)" ontouchend="reklamBitir(event)">
@@ -1901,6 +1921,10 @@ td {
       <button class="portal-tile tile-report" onclick="kayitsizModalAc()">
         <strong>📤 Ürün Bildir / Gönder</strong>
         <span>Listede olmayan ürünü barkod ve fotoğrafla doğrudan yönetime gönderin.</span>
+      </button>
+      <button id="portalTahsilatTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('tahsilat')">
+        <strong>🧾 Tahsilat Dosyaları</strong>
+        <span>Tahsilat ve slip fotoğraflarını ekleyin. Her gün ve şube ayrı dosyada durur.</span>
       </button>
       <button id="portalManavTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('yonetim','manav')">
         <strong>🥬 Manav Mal Alım</strong>
@@ -1968,6 +1992,26 @@ td {
   </div>
 
   <!-- AŞAĞI KAT KONTROL (bolumler.js) -->
+  <!-- TAHSİLAT DOSYALARI (tahsilat.js) -->
+  <div id="tahsilatEkrani" style="display:none;">
+    <h2 class="screen-title">
+      <span>🧾 Tahsilat Dosyaları</span>
+      <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
+    </h2>
+    <div id="tahsilatHata" class="bolum-hata" role="status"></div>
+    <div id="tahsilatEkleKart" class="card">
+      <h3>Fotoğraf ekle</h3>
+      <div class="row">
+        <div><label for="tahsilatSube">Şube</label><select id="tahsilatSube"></select></div>
+        <div><label for="tahsilatNot">Not (isteğe bağlı)</label><input type="text" id="tahsilatNot" maxlength="120" autocomplete="off" placeholder="Örn: Akbank POS gün sonu 12.450 TL"></div>
+      </div>
+      <input type="file" id="tahsilatDosya" class="gizli-dosya" accept="image/*" multiple aria-label="Tahsilat fotoğrafı" onchange="tahsilatSecildi(this)">
+      <button type="button" class="btn btn-success" id="btnTahsilatEkle" onclick="document.getElementById('tahsilatDosya').click()">📸 Fotoğraf çek / seç</button>
+      <div class="not">Birden çok fotoğraf seçebilirsiniz. Fotoğraflar 15 gün portalda durur, sonra yalnız yedekte kalır.</div>
+    </div>
+    <div id="tahsilatListe"></div>
+  </div>
+
   <div id="altEkrani" style="display:none;">
     <h2 class="screen-title">
       <span>🏷️ Aşağı Kat Kontrol</span>
@@ -2099,6 +2143,8 @@ td {
           <div><label>Fatura Sıra No</label><input type="number" id="siraNo" value="1" min="1"></div>
           <div><label id="adetEtiket" for="adet">Adet</label><input type="text" id="adet" value="1" inputmode="decimal" autocomplete="off"></div>
         </div>
+        <label for="elde">🏬 Gelmeden önce elimizde kaç var?</label>
+        <input type="text" id="elde" inputmode="decimal" autocomplete="off" placeholder="Hiç yoksa 0">
         <div class="row">
           <button class="btn btn-success" onclick="kalemEkle()">➕ Kalemi Faturaya Ekle</button>
           <button class="btn btn-purple" onclick="kayitsizModalAc()">📸 Kayıtsız Ürün Bildir</button>
@@ -2160,6 +2206,7 @@ td {
       <button id="btnTabCop" onclick="adminSekmeDegis('cop')">🗑️ Çöp Kutusu (<span id="copSayac">0</span>)</button>
       <button id="btnTabDuyuru" onclick="adminSekmeDegis('duyuru')">📣 Mesaj ve Reklam</button>
       <button id="btnTabGecmis" onclick="adminSekmeDegis('gecmis')">📜 İşlem Geçmişi</button>
+      <button id="btnTabYedek" style="display:none" onclick="adminSekmeDegis('yedek')">💾 Yedek</button>
       <button id="btnTabBulut" onclick="adminSekmeDegis('bulut')">☁️ Canlı Senkron</button>
     </div>
 
@@ -2243,6 +2290,10 @@ td {
         <button class="btn btn-success" onclick="excelIndir()">📊 Seçiliyi Excel (.xlsx) İndir</button>
         <button class="btn btn-gray" onclick="csvIndir()">📄 Seçiliyi CSV İndir</button>
         <button class="btn btn-info" onclick="topluExcelIndir()">📦 Filtrelenen Tümünü Excel İndir</button>
+      </div>
+      <div class="row">
+        <button class="btn btn-gray" onclick="xmlIndir()">📑 Seçiliyi XML İndir</button>
+        <button class="btn btn-gray" onclick="xmlIndir(true)">📑 Filtrelenen Tümünü XML İndir</button>
       </div>
       <div class="row">
         <button class="btn btn-purple" onclick="pdfFaturaIndir()">📄 Seçiliyi PDF İndir</button>
@@ -2430,6 +2481,19 @@ td {
     </div>
 
     <!-- UZAKTAN ERİŞİM / SENKRON AYARI -->
+    <!-- YEDEK (yedek.js) -->
+    <div id="adminSekmeYedek" class="card" style="display:none;">
+      <h3>💾 Site Yedeği</h3>
+      <div id="yedekSonBilgi" style="font-weight:700;"></div>
+      <div class="not">Tek ZIP dosyası iner: şube şube fatura Excel ve XML'leri, tahsilat fotoğrafları ve PDF'leri, portaldaki bütün kayıtlar. Eksik Takibi ve Aşağı Kat fotoğrafları girmez.</div>
+      <button type="button" class="btn btn-success" id="btnYedekAl" onclick="yedekAl()">💾 Şimdi yedek al</button>
+      <label class="izin-satir"><input type="checkbox" id="yedekOtomatik" onchange="yedekOtomatikDegis(this)"> Bu cihazda her gün portal ilk açıldığında kendiliğinden indir</label>
+      <div id="yedekDurum" class="not" role="status" style="display:none;white-space:pre-line;font-weight:700;"></div>
+      <h3 style="margin-top:22px;">🧹 15 günü geçen kayıtlar</h3>
+      <div id="yedekEski" style="font-weight:700;"></div>
+      <div class="not">Faturalar ve tahsilat fotoğrafları, yedek indikten sonra onayınızla silinir. Eksik listesi, Ana Eksik, transferler, ürün listesi, fiyatlar ve personel hiçbir zaman silinmez.</div>
+    </div>
+
     <div id="adminSekmeBulut" class="card" style="display:none;">
       <h3>☁️ Firebase Canlı Eşitleme</h3>
       <div id="bulutDurum" class="not">Giriş yapınca Firestore bağlantı durumu burada görünür.</div>
@@ -2449,6 +2513,7 @@ td {
     <label class="izin-satir"><input type="checkbox" id="izin_faturaDuzenle"> Geçmiş faturayı düzenleme</label>
     <label class="izin-satir"><input type="checkbox" id="izin_faturaSil"> Fatura silme (çöp kutusuna)</label>
     <label class="izin-satir"><input type="checkbox" id="izin_urunDuzenle"> Ürün listesi düzenleme</label>
+    <label class="izin-satir"><input type="checkbox" id="izin_tahsilat"> Tahsilat dosyası ekleme</label>
     <div id="yetkiNot" class="not"></div>
     <button class="btn btn-primary" onclick="personelYetkiKaydet()">💾 Kaydet</button>
     <button class="btn btn-gray" onclick="personelYetkiKapat()">Vazgeç</button>
@@ -2736,7 +2801,7 @@ function portalAnaMenu() {
   document.getElementById('portalMenu').style.display = 'block';
   if (typeof kendiListemeDon === 'function') kendiListemeDon();
   if (typeof bolumKameraKapat === 'function') bolumKameraKapat();
-  ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+  ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani', 'tahsilatEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
   navAktifAyarla('navAnaMenu');
   if (typeof portalOzetCiz === 'function') portalOzetCiz();
   if (typeof mesajCiz === 'function') mesajCiz();   // iş sırasında gelen mesaj ana menüde açılır
@@ -2758,10 +2823,12 @@ function portalBolumAc(bolum, altSekme) {
   document.getElementById('eksikEkrani').style.display = bolum === 'eksik' ? 'block' : 'none';
   document.getElementById('altEkrani').style.display = bolum === 'alt' ? 'block' : 'none';
   document.getElementById('sigaraEkrani').style.display = bolum === 'sigara' ? 'block' : 'none';
+  document.getElementById('tahsilatEkrani').style.display = bolum === 'tahsilat' ? 'block' : 'none';
   navAktifAyarla({ sayim: 'navSayim', eksik: 'navEksik', yonetim: 'navYonetim' }[bolum] || '');
   if (bolum === 'eksik' && typeof eksikAc === 'function') eksikAc(altSekme);
   if (bolum === 'alt' && typeof altAc === 'function') altAc();
   if (bolum === 'sigara' && typeof sigaraAc === 'function') sigaraAc();
+  if (bolum === 'tahsilat' && typeof tahsilatAc === 'function') tahsilatAc();
   if (bolum === 'yonetim' && typeof adminSekmeDegis === 'function') {
     adminSekmeDegis(altSekme || 'faturalar');
   }
@@ -2773,12 +2840,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-2"></script>
-<script src="katalog.js?v=20261231-2"></script>
-<script src="firebase-cloud.js?v=20261231-2"></script>
-<script src="bolumler.js?v=20261231-2"></script>
-<script src="alis-fiyat.js?v=20261231-2"></script>
-<script src="pdf-liste.js?v=20261231-2"></script>
-<script src="duyuru.js?v=20261231-2"></script>
+<script src="barkod-okuyucu.js?v=20261231-3"></script>
+<script src="katalog.js?v=20261231-3"></script>
+<script src="firebase-cloud.js?v=20261231-3"></script>
+<script src="bolumler.js?v=20261231-3"></script>
+<script src="alis-fiyat.js?v=20261231-3"></script>
+<script src="pdf-liste.js?v=20261231-3"></script>
+<script src="duyuru.js?v=20261231-3"></script>
+<script src="tahsilat.js?v=20261231-3"></script>
+<script src="yedek.js?v=20261231-3"></script>
 </body>
 </html>
