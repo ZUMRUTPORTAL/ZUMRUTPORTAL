@@ -3769,23 +3769,49 @@ async function csvIndir(ozelId) {
   URL.revokeObjectURL(link.href);
 }
 
-/* XML: Excel ile aynı bilgiler. Etiket adları Türkçe karaktersizdir, sayılar noktalı yazılır, bilinmeyen değer boş etikettir. GİB e-Fatura (UBL) biçimi değildir.
-   Sıra BASLIKLAR ile aynıdır; "" olanlar faturanın başında yazılır. */
-const XML_ETIKET = ["SiraNo", "Barkod", "UrunAdi", "Miktar", "SatisFiyati", "AlisFiyati", "AlisKdv", "SatisKdv", "KayitSaati", "", "", "", "", "GrupAdi2", "Birim", "Marka", "UrunGrubu", "Durum", "Ozelkod1", "Ozelkod2", "EskiAlis", "SimdikiAlis", "KdvDahilAlis", "KarOrani", "Elimizde"];
-function faturaXml(faturalar, fiyatlar) {
-  const e = (ad, v) => "<" + ad + ">" + esc(String(v == null ? "" : v).replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD]/g, "")) + "</" + ad + ">";
-  return '<?xml version="1.0" encoding="UTF-8"?>\n<Faturalar adet="' + faturalar.length + '">\n' + faturalar.map(f => {
-    const satirlar = satirlariHazirla(f, fiyatlar);
-    return "  <Fatura>\n    " + [e("Baslik", f.baslik), e("Sube", subeAdi(faturaSubeId(f))), e("Tarih", tarihYmd(faturaTarihi(f))), e("TarihMetni", f.tarih), e("Personel", f.personel), e("KalemSayisi", satirlar.length)].join("\n    ") +
-      "\n    <Kalemler>\n" + satirlar.map(r => "      <Kalem>" + r.map((v, i) => XML_ETIKET[i] ? e(XML_ETIKET[i], v) : "").join("") + "</Kalem>\n").join("") + "    </Kalemler>\n  </Fatura>\n";
-  }).join("") + "</Faturalar>\n";
+/* XML FATURA: UBL 2.1 Invoice düzeni (e-Fatura programlarının okuduğu etiketler). Her fatura ayrı dosyadır.
+   Resmî e-Fatura DEĞİLDİR: imza, ETTN ve vergi numarası yoktur, belgenin içinde de öyle yazar. Satıcı adı portalda tutulmadığından faturaya verilen ad yazılır.
+   Birim fiyat KDV hariç şimdiki alıştır; fiyatı ya da KDV'si bilinmeyen satır 0 yazılır ve satır notunda belirtilir. */
+const XML_GORUNUM = `@namespace a "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";@namespace b "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
+*{display:none}:root{display:flex;flex-direction:column;font:14px Arial,sans-serif;color:#1f2937;max-width:1000px;margin:24px auto;padding:0 16px}
+:root>b|ID{display:block;font-size:24px;font-weight:700;color:#b0070f}:root>b|IssueDate{display:block;margin-top:4px}:root>b|IssueDate::before{content:"Tarih: "}:root>b|Note{display:block;margin:4px 0;color:#9a3412;font-size:12px}
+a|AccountingSupplierParty,a|AccountingCustomerParty,a|Party,a|PartyName,a|PartyName>b|Name{display:block}a|PartyName>b|Name{margin:4px 0;font-weight:700}a|AccountingSupplierParty a|PartyName>b|Name::before{content:"Satıcı / fatura adı: ";font-weight:400}a|AccountingCustomerParty a|PartyName>b|Name::before{content:"Alıcı: ";font-weight:400}a|AccountingCustomerParty{margin-bottom:14px}
+a|InvoiceLine{display:grid;grid-template-columns:36px minmax(0,1fr) 90px 110px 80px 120px;gap:2px 10px;padding:9px 0;border-top:1px solid #d1d5db}
+a|InvoiceLine>b|ID{display:block;order:1}a|InvoiceLine>a|Item{display:block;order:2}a|InvoiceLine>b|InvoicedQuantity{display:block;order:3;text-align:right}a|InvoiceLine>a|Price{display:block;order:4;text-align:right}a|InvoiceLine>a|TaxTotal{display:block;order:5;text-align:right}a|InvoiceLine>b|LineExtensionAmount{display:block;order:6;text-align:right;font-weight:700}a|InvoiceLine>b|Note{display:block;order:7;grid-column:2/-1;font-size:12px;color:#475569}
+a|InvoiceLine>b|InvoicedQuantity[unitCode="KGM"]::after{content:" KG"}a|InvoiceLine>b|InvoicedQuantity[unitCode="C62"]::after{content:" adet"}a|InvoiceLine>b|LineExtensionAmount::after,a|Price>b|PriceAmount::after{content:" TL"}a|InvoiceLine a|TaxSubtotal,a|InvoiceLine a|TaxSubtotal>b|Percent{display:block}a|InvoiceLine b|Percent::before{content:"KDV %"}
+a|Item>b|Name{display:block;font-weight:700}a|SellersItemIdentification,a|SellersItemIdentification>b|ID{display:block;font-size:12px;color:#475569}a|Price>b|PriceAmount{display:block}
+a|LegalMonetaryTotal{display:block;order:9;margin:0 0 24px;padding:12px;background:#f3f4f6;text-align:right}a|LegalMonetaryTotal>b|TaxExclusiveAmount,a|LegalMonetaryTotal>b|TaxInclusiveAmount,a|LegalMonetaryTotal>b|PayableAmount{display:block}a|LegalMonetaryTotal>b|TaxExclusiveAmount::before{content:"KDV hariç toplam: "}a|LegalMonetaryTotal>b|TaxInclusiveAmount::before{content:"KDV dahil toplam: "}a|LegalMonetaryTotal>b|PayableAmount{font-size:18px;font-weight:700}a|LegalMonetaryTotal>b|PayableAmount::before{content:"Genel toplam: "}a|LegalMonetaryTotal>*::after{content:" TL"}`;
+function faturaXml(f, fiyatlar) {
+  const temiz = v => esc(String(v == null ? "" : v).replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD]/g, "")), e = (ad, v, ek) => "<cbc:" + ad + (ek || "") + ">" + temiz(v) + "</cbc:" + ad + ">", TL = ' currencyID="TRY"';
+  const kurus = n => Math.round(n * 100 + 1e-6) / 100, para = (ad, n) => e(ad, n.toFixed(2), TL), al = (r, ad) => r[BASLIKLAR.indexOf(ad)], t = faturaTarihi(f), oranlar = new Map();
+  const vergi = (l, matrah, tutar) => "<cac:TaxTotal>" + para("TaxAmount", tutar) + l.map(([oran, m, v]) => "<cac:TaxSubtotal>" + para("TaxableAmount", m) + para("TaxAmount", v) + e("Percent", oran) + "<cac:TaxCategory><cac:TaxScheme>" + e("Name", "KDV") + e("TaxTypeCode", "0015") + "</cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>").join("") + "</cac:TaxTotal>";
+  let toplam = 0, kdvToplam = 0;
+  const satirlar = satirlariHazirla(f, fiyatlar).map((r, i) => {
+    const k = f.kalemler[i], miktar = +k.adet || 0, alis = +al(r, "Şimdiki Alış") || 0, kdvVar = typeof al(r, "Alış Kdv") === "number", oran = kdvVar ? al(r, "Alış Kdv") : 0, tutar = kurus(alis * miktar), kdv = kurus(tutar * oran / 100), b = al(r, "Barkod") === "Barkodsuz" ? "" : al(r, "Barkod");
+    toplam += tutar; kdvToplam += kdv;
+    const o = oranlar.get(oran) || [oran, 0, 0]; o[1] += tutar; o[2] += kdv; oranlar.set(oran, o);
+    const yaz = (ad, v, son) => v === "" || v === undefined ? "" : ad + ": " + (typeof v === "number" ? sayiYaz(v) : v) + (son || "");
+    const not = [alis ? "" : "Alış fiyatı yazılmadı", kdvVar ? "" : "KDV oranı bilinmiyor", al(r, "Durum") ? "Kayıtsız ürün" : "", yaz("Eski alış", al(r, "Eski Alış")), yaz("Satış", al(r, "S.Birim Fiyat-1")), yaz("Kâr", al(r, "Kar Oranı %"), " %"), yaz("Elimizde", al(r, "Elimizde"))].filter(Boolean).join(" · ");
+    return "  <cac:InvoiceLine>" + e("ID", i + 1) + (not ? e("Note", not) : "") + e("InvoicedQuantity", miktar, ' unitCode="' + (kalemKg(k) ? "KGM" : "C62") + '"') + para("LineExtensionAmount", tutar) + vergi([[oran, tutar, kdv]], tutar, kdv) +
+      "<cac:Item>" + e("Name", al(r, "Ürün Adı")) + (al(r, "Marka") ? e("BrandName", al(r, "Marka")) : "") + (b ? ["Buyers", "Sellers", "Manufacturers"].map(x => "<cac:" + x + "ItemIdentification>" + e("ID", b) + "</cac:" + x + "ItemIdentification>").join("") : "") + "</cac:Item><cac:Price>" + e("PriceAmount", dortHane(alis), TL) + "</cac:Price></cac:InvoiceLine>\n";
+  }).join("");
+  const taraf = (tur, ad) => "  <cac:" + tur + "><cac:Party><cac:PartyName>" + e("Name", ad) + "</cac:PartyName></cac:Party></cac:" + tur + ">\n", matrah = kurus(toplam), kdvli = kurus(toplam + kdvToplam);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<?xml-stylesheet type="text/css" href="data:text/css;charset=utf-8,' + encodeURIComponent(XML_GORUNUM).replace(/'/g, "%27") + '"?>\n' +
+    '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">\n  ' +
+    [e("UBLVersionID", "2.1"), e("CustomizationID", "ZUMRUT-PORTAL"), e("ProfileID", "MALALIMSAYIMI"), e("ID", f.baslik || "Fatura"), e("CopyIndicator", "false"), e("IssueDate", tarihYmd(t)), e("IssueTime", [t.getHours(), t.getMinutes(), t.getSeconds()].map(n => String(n).padStart(2, "0")).join(":")), e("InvoiceTypeCode", "SATIS"),
+      e("Note", "Zümrüt Portal mal alım kaydıdır, resmî e-Fatura değildir."), e("Note", "Sayan: " + (f.personel || "-")), e("DocumentCurrencyCode", "TRY"), e("LineCountNumeric", (f.kalemler || []).length)].join("\n  ") + "\n" +
+    taraf("AccountingSupplierParty", f.baslik || "Fatura") + taraf("AccountingCustomerParty", "ZÜMRÜT GROSS - " + subeAdi(faturaSubeId(f))) +
+    "  " + vergi([...oranlar.values()].sort((a, b) => a[0] - b[0]).map(([o, m, v]) => [o, kurus(m), kurus(v)]), matrah, kurus(kdvToplam)) + "\n" +
+    "  <cac:LegalMonetaryTotal>" + para("LineExtensionAmount", matrah) + para("TaxExclusiveAmount", matrah) + para("TaxInclusiveAmount", kdvli) + para("PayableAmount", kdvli) + "</cac:LegalMonetaryTotal>\n" + satirlar + "</Invoice>\n";
 }
-async function xmlIndir(hepsi) {   // hepsi: ekrandaki süzgece uyan bütün faturalar tek dosyada
+const xmlAdi = f => (dosyaAdiSade(f.baslik) || "fatura") + ".xml";
+async function xmlIndir(hepsi) {   // hepsi: ekrandaki süzgece uyan bütün faturalar, her biri ayrı XML olarak tek ZIP'te
   if (!aktifKullanici || aktifKullanici.rol !== "admin") { alert("XML indirme yalnızca yöneticiye açıktır."); return; }
   const f = tumFaturalar[$("faturaSecici").value], l = hepsi ? filtrelenmisFaturalar().map(x => x[1]) : f ? [f] : [];
   if (!l.length) { alert(hepsi ? "Dışa aktarılacak fatura bulunamadı." : "İndirilecek fatura seçilmedi."); return; }
-  const xml = faturaXml(l, await faturaFiyatlari(l));
-  dosyaIndir(new Blob([xml], { type: "application/xml;charset=utf-8" }), hepsi ? "Zumrut_Faturalar_" + tarihYmd(new Date()) + ".xml" : (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".xml");
+  const fiyatlar = await faturaFiyatlari(l), kod = new TextEncoder();
+  if (hepsi) dosyaIndir(zipYaz(l.map(x => ({ ad: dosyaAdiSade(subeAdi(faturaSubeId(x))) + "/" + xmlAdi(x), veri: kod.encode(faturaXml(x, fiyatlar)) }))), "Zumrut_Faturalar_XML_" + tarihYmd(new Date()) + ".zip");
+  else dosyaIndir(new Blob([faturaXml(f, fiyatlar)], { type: "application/xml;charset=utf-8" }), xmlAdi(f));
   uyari("📑 " + l.length + " fatura XML olarak indirildi.");
 }
 

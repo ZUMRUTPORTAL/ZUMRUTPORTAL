@@ -45,7 +45,7 @@ async function yedekAl(kendiliginden) {
       const l = faturalar.filter(f => faturaSubeId(f) === sube).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
       if (!l.length) continue;
       dosyalar.push({ ad: "Faturalar/Faturalar " + dosyaAdiSade(subeAdi(sube)) + ".xlsx", veri: yedekFaturaExcel(l, fiyatlar) });
-      metin("Faturalar/Faturalar " + dosyaAdiSade(subeAdi(sube)) + ".xml", faturaXml(l, fiyatlar));
+      l.forEach(f => metin("Faturalar/XML " + dosyaAdiSade(subeAdi(sube)) + "/" + xmlAdi(f), faturaXml(f, fiyatlar)));
     }
     const eksik = [], gunler = tahsilatDosyalari(ham.tahsilat), yazi = gunler.length ? await pdfYazisiYukle() : null, yedeklenen = new Set();
     for (const [i, d] of gunler.entries()) {
@@ -56,7 +56,7 @@ async function yedekAl(kendiliginden) {
       dosyalar.push({ ad: "Tahsilat Dosyalari/" + tahsilatDosyaAdi(d) + ".pdf", veri: await tahsilatPdf(d, f, yazi) });
     }
     metin("veriler.json", JSON.stringify({ surum: SURUM, zaman: t.getTime(), veri }));
-    metin("OKU.txt", "ZÜMRÜT PORTAL YEDEĞİ\r\n" + t.toLocaleString("tr-TR") + "\r\n\r\nFaturalar: şube şube Excel ve XML (" + faturalar.length + " fatura)\r\nTahsilat Dosyalari: fotoğraflar ve gün gün PDF (" + yedeklenen.size + " fotoğraf)\r\nveriler.json: portaldaki bütün kayıtlar (geri yükleme için)\r\n\r\nEksik Takibi ve Aşağı Kat fotoğrafları bu dosyada yoktur; portaldan da silinmez.\r\nBu dosyada fiyatlar ve personel bilgileri vardır, başkasıyla paylaşmayın.\r\n");
+    metin("OKU.txt", "ZÜMRÜT PORTAL YEDEĞİ\r\n" + t.toLocaleString("tr-TR") + "\r\n\r\nFaturalar: şube şube Excel, her fatura ayrı XML (" + faturalar.length + " fatura)\r\nTahsilat Dosyalari: fotoğraflar ve gün gün PDF (" + yedeklenen.size + " fotoğraf)\r\nveriler.json: portaldaki bütün kayıtlar (geri yükleme için)\r\n\r\nEksik Takibi ve Aşağı Kat fotoğrafları bu dosyada yoktur; portaldan da silinmez.\r\nBu dosyada fiyatlar ve personel bilgileri vardır, başkasıyla paylaşmayın.\r\n");
     const zip = zipYaz(dosyalar), ad = "Zumrut_Yedek_" + tarihYmd(t) + "_" + String(t.getHours()).padStart(2, "0") + String(t.getMinutes()).padStart(2, "0") + ".zip", mb = sayiYaz(Math.max(0.1, Math.round(zip.size / 104857.6) / 10));
     dosyaIndir(zip, ad);
     yedekSon = t.getTime();
