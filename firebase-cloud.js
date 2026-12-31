@@ -612,6 +612,7 @@ function adminSekmeDegis(t) {
     if (btn) btn.className = x === t ? "active" : "";
   });
   if (t === "cop") copKutusuCiz();
+  if (t === "kayitsiz") kayitsizlariCiz();   // şube etiketleri ürün listesinin son haline göre
   // Manav Mal Alım ayrı bir bölümdür: yönetim sekmeleri gizlenir.
   const sekmeler = document.querySelector("#adminPaneli .tabs"), ad = document.querySelector("#adminPaneli .screen-title span");
   if (sekmeler) sekmeler.style.display = t === "manav" ? "none" : "";
@@ -635,6 +636,31 @@ function sayimSekmeDegis(t) {
 }
 
 /* KAYITSIZ ÜRÜNLER */
+// Bildirilen ürün hangi şubenin ürün listesine girildi. durum: listedeki ad, "" girilmedi, null o şubenin listesi bu cihaza henüz inmedi.
+function kayitsizSubeleri(x) {
+  const b = barkodTemizle(x.barkod), sade = b.replace(/^0+/, "");
+  const adaylar = /^\d+$/.test(b) && sade ? [b, sade].concat([8, 12, 13, 14].map(n => sade.padStart(n, "0"))) : [b];
+  return topluSubeleri().map(sube => {
+    const id = subeListeId(sube), l = id === urunListeId ? urunler : (listeBellek[id] || {}).urunler;
+    return { sube, id, durum: urunHaritasiGecerli(l) ? adaylar.map(k => l[k]).find(Boolean) || "" : null };
+  });
+}
+function kayitsizEtiketleri(s) {
+  return s.map(y => '<span class="' + (y.durum ? "badge-status-ok" : y.durum === "" ? "badge-status-off" : "badge") + '">' + (y.durum ? "✅ " : y.durum === "" ? "❌ " : "⏳ ") + esc(subeAdi(y.sube)) + (y.durum ? " girildi" : y.durum === "" ? " girilmedi" : " bakılıyor") + '</span>').join(" ");
+}
+// Girilmediği her liste için ayrı düğme; iki şube aynı listeyi kullanıyorsa tek düğme.
+function kayitsizEkleDugmeleri(x, s) {
+  const eksik = s.filter((y, i) => !y.durum && s.findIndex(z => z.id === y.id) === i);
+  return eksik.map(y => '<button class="btn-del" style="background:#178968" onclick="kayitsizUrunuEkle(\'' + esc(x.id) + '\',\'' + y.sube + '\')">✔️ ' +
+    (s.filter(z => z.id === y.id).length > 1 ? "Ürün Listesine Ekle" : esc(subeAdi(y.sube)) + " listesine ekle") + '</button>').join("");
+}
+function kayitsizSilSorusu(x) {
+  const s = kayitsizSubeleri(x), ad = l => l.map(y => subeAdi(y.sube)).join(" ve ");
+  const var_ = s.filter(y => y.durum), yok = s.filter(y => y.durum === ""), belirsiz = s.filter(y => y.durum === null);
+  if (!yok.length && !belirsiz.length) return "✅ " + ad(var_) + " girildi.\nBildirim silinsin mi?";
+  return (yok.length ? "⚠️ " + ad(yok) + " henüz GİRİLMEDİ!\n" : "") + (belirsiz.length ? "⏳ " + ad(belirsiz) + " listesi yüklenmedi, girilip girilmediği bilinmiyor.\n" : "") +
+    (var_.length ? "✅ " + ad(var_) + " girildi.\n" : "") + "\nBildirim yine de silinsin mi?";
+}
 function kayitsizlariCiz() {
   if (!$("kayitsizUrunListesi")) return;
   $("kayitsizSayacBadge").innerText = kayitsizlar.length;
@@ -643,6 +669,7 @@ function kayitsizlariCiz() {
     return;
   }
   $("kayitsizUrunListesi").innerHTML = kayitsizlar.map(x => {
+    const s = kayitsizSubeleri(x);
     const img = typeof x.fotoBase64 === "string" && x.fotoBase64.startsWith("data:image/")
       ? '<img class="kayitsiz-thumb" src="' + esc(x.fotoBase64) + '" alt="Ürün fotoğrafı" title="Büyütmek için tıklayın" onclick="resimOnizle(this.src)">'
       : '';
@@ -652,8 +679,9 @@ function kayitsizlariCiz() {
         '<b>' + esc(x.barkod || "") + '</b>' +
         '<div>' + esc(x.not || "Ürün adı girilmemiş") + '</div>' +
         '<div class="not">Bildiren: ' + esc(x.personel || "") + ' · <b>Şube: ' + esc(x.subeId ? subeAdi(x.subeId) : "Belirtilmemiş") + '</b> · ' + esc(x.tarih || "") + '</div>' +
+        '<div style="margin-top:6px;">' + kayitsizEtiketleri(s) + '</div>' +
         '<div class="action-group">' +
-          '<button class="btn-del" style="background:#178968" onclick="kayitsizUrunuEkle(\'' + esc(x.id) + '\')">✔️ Ürün Listesine Ekle</button>' +
+          kayitsizEkleDugmeleri(x, s) +
           '<button class="btn-del" onclick="kayitsizSil(\'' + esc(x.id) + '\')">Sil</button>' +
         '</div>' +
       '</div>' +
@@ -796,28 +824,33 @@ async function kayitsizUrunGonder() {
   } finally { dugme.disabled = false; }
 }
 
-async function kayitsizUrunuEkle(id) {
+async function kayitsizUrunuEkle(id, sube) {
   if (aktifKullanici?.rol !== "admin") return;
   const x = kayitsizlar.find(a => a.id === id);
   if (!x) return;
-  if (!await urunSubesiAyarla(x.subeId)) { alert(listeAdi(istenenListe()) + " açılamadı. İnterneti kontrol edip yeniden deneyin."); return; }   // bildirildiği şubenin listesine eklenir
+  sube = sube || x.subeId;
+  if (!await urunSubesiAyarla(sube)) { alert(listeAdi(istenenListe()) + " açılamadı. İnterneti kontrol edip yeniden deneyin."); return; }
+  const girilen = kayitsizSubeleri(x).map(y => y.durum).find(Boolean);   // öteki şubede verilen ad hazır gelir
   const barkod = barkodCoz(x.barkod), mevcut = urunAdi(barkod);
-  const ad = prompt(barkod + (mevcut ? " listede zaten var: '" + mevcut + "'. Adı değişmeyecekse Tamam'a basın:" : " barkodu için ürün adını onaylayın veya düzenleyin:"), mevcut || x.not || "");
+  const ad = prompt(barkod + (mevcut ? " listede zaten var: '" + mevcut + "'. Adı değişmeyecekse Tamam'a basın:" : " barkodu için ürün adını onaylayın veya düzenleyin:"), mevcut || girilen || x.not || "");
   if (ad === null || !ad.trim()) return;
   try {
     if (!gecerliBarkod(barkod)) throw new Error("Bu barkod ürün listesine eklenemez (boşluk veya / içeriyor).");
     if (ad.trim() !== mevcut) await urunleriBirlestir({ [barkod]: ad.trim() });
-    await db.collection("unlisted").doc(id).delete();
-    islemKaydet("bildirim_onay", x.barkod + " — " + ad.trim() + " (bildiren: " + (x.personel || "-") + ")", id, x.subeId);
-    uyari("✅ Ürün listesine eklendi: " + ad.trim());
+    // Öteki şubeye de girilene kadar bildirim durur, girilen şube etiketinde görünür.
+    const kalan = kayitsizSubeleri(x).filter(y => !y.durum).map(y => subeAdi(y.sube));
+    if (!kalan.length) await db.collection("unlisted").doc(id).delete();
+    islemKaydet("bildirim_onay", x.barkod + " — " + ad.trim() + " (bildiren: " + (x.personel || "-") + ")", id, sube);
+    kayitsizlariCiz();
+    uyari("✅ " + subeAdi(sube) + " girildi: " + ad.trim() + (kalan.length ? ". " + kalan.join(", ") + " henüz girilmedi, bildirim duruyor." : ""), false, kalan.length ? 5000 : undefined);
   } catch (e) {
     alert("Ürün eklenemedi: " + hataMetni(e));
   }
 }
 
 async function kayitsizSil(id) {
-  if (aktifKullanici?.rol !== "admin" || !confirm("Bu ürün bildirimi silinsin mi?")) return;
-  const x = kayitsizlar.find(a => a.id === id) || {};
+  const x = kayitsizlar.find(a => a.id === id);
+  if (aktifKullanici?.rol !== "admin" || !x || !confirm((x.not || x.barkod || "") + "\n" + kayitsizSilSorusu(x))) return;
   try {
     await db.collection("unlisted").doc(id).delete();
     islemKaydet("bildirim_sil", (x.barkod || "-") + " — " + (x.not || "") + " (bildiren: " + (x.personel || "-") + ")", id, x.subeId);
@@ -825,7 +858,9 @@ async function kayitsizSil(id) {
 }
 
 async function tumKayitsizlariTemizle() {
-  if (aktifKullanici?.rol !== "admin" || !kayitsizlar.length || !confirm("Tüm ürün bildirimleri silinsin mi?")) return;
+  if (aktifKullanici?.rol !== "admin" || !kayitsizlar.length) return;
+  const eksik = kayitsizlar.filter(x => kayitsizSubeleri(x).some(y => !y.durum)).length;
+  if (!confirm((eksik ? "⚠️ " + kayitsizlar.length + " bildirimden " + eksik + " tanesi bütün şubelere girilmedi!\n\n" : "") + "Tüm ürün bildirimleri silinsin mi?")) return;
   const sayi = kayitsizlar.length;
   try {
     let b = db.batch(), n = 0;
@@ -1134,7 +1169,7 @@ async function digerListeleriYukle() {
       if (id !== urunListeId) { listeBellek[id] = { surum: +o.surum, izli: +o.izli || 0, kovaZamani: o.kovaZamani || null, urunler: o.urunler }; degisti = true; }
     } catch (e) { /* bağlantı yoksa açık liste kullanılır */ }
   }
-  if (degisti) { faturaDetayGoster(); if (typeof sigaraCiz === "function") sigaraCiz(); }
+  if (degisti) { faturaDetayGoster(); kayitsizlariCiz(); if (typeof sigaraCiz === "function") sigaraCiz(); }
 }
 // Faturanın şubesindeki ürün adı. O şubenin listesi cihazda yoksa açık listeye bakılır.
 function subeUrunAdi(b, sube) {
@@ -1207,6 +1242,7 @@ function urunArayuziniYenile() {
   tabloCiz();
   barkodOnizlemeGuncelle();
   portalOzetCiz();
+  if (aktifKullanici.rol === "admin") kayitsizlariCiz();
   urunDurumuGuncelle();
   urunListeSeciciCiz();
   if (typeof sigaraCiz === "function") sigaraCiz();   // sigara deposu açıkken liste sonradan yüklendiyse
@@ -3600,7 +3636,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2", "Eski Alış", "Şimdiki Alış", "KDV Dahil Alış", "Kar Oranı %"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -3636,12 +3672,22 @@ function satirlariHazirla(f, fiyatlar) {
     kt.marka,
     kt.grup,
     kalemKayitsiz(k, faturaSubeId(f)) ? "KAYITSIZ" : "",
-    ...OZELKOD
+    ...OZELKOD,
+    fy.e !== undefined ? fy.e : fy.a === undefined ? "" : fy.a,   // Eski Alış: bu faturaya fiyat yazılmadıysa listedeki alış, Şimdiki ile aynı
+    fy.a === undefined ? "" : fy.a,
+    ...karHesapla(fy, kt.kdv)
     ];
   });
 }
+/* Şimdiki alış + KDV = maliyet; kâr oranı maliyetin üstüne konan yüzde: 100 TL alış, %1 KDV, 120 TL satış → 101 ve 18,81. Satış fiyatı KDV dahil raf fiyatıdır.
+   Alış, KDV ya da satış bilinmiyorsa hücre boş kalır. → [KDV dahil alış, kâr %] */
+function karHesapla(fy, kdv) {
+  if (!(fy.a > 0) || typeof kdv !== "number") return ["", ""];
+  const maliyet = fy.a * (1 + kdv / 100), iki = n => Math.round(n * 100) / 100;
+  return [iki(maliyet), fy.s > 0 ? iki((fy.s / maliyet - 1) * 100) : ""];
+}
 
-const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11];
+const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11, 11, 12, 12, 14, 16, 12];
 function kalemSayfasi(satirlar) {   // "Alış Kdv"nin yanına adet başı net alış girer. Hücrelerde formül olmaz: stok programı yalnız düz rakam okuyor.
   const ALIS = 5, YER = 7, araya = (l, x) => l.slice(0, YER).concat([x], l.slice(YER));
   const ws = XLSX.utils.aoa_to_sheet([araya(BASLIKLAR, "Net Alış (Adet)")].concat(satirlar.map(r => araya(r, r[ALIS]))));

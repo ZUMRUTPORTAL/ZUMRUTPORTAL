@@ -121,7 +121,8 @@ async function mesajSil(id) {
   await eksikYaz(db.collection("mesajlar").doc(id).delete(), "Mesaj silindi");
 }
 
-/* ---------- REKLAM PANOSU ---------- */
+/* ---------- REKLAM PANOSU ----------
+   Sınıf ve kimlik adlarında "reklam" geçmez: bilgisayardaki reklam engelleyiciler (AdGuard Türkçe listesi) o adı taşıyan kutuları gizliyor. */
 const REKLAM_SURE = 5000, REKLAM_SINIR = 15;
 let reklamlar = [];                 // [{id, baslik, metin, foto, acik}]
 const reklamFotolar = new Map();    // foto kimliği → data adresi (cihazda da saklanır, her girişte yeniden inmez)
@@ -148,15 +149,15 @@ async function reklamFotoOku(id) {
 }
 const gorunenReklamlar = () => reklamlar.filter(x => x.acik !== false);
 function reklamCiz() {
-  const l = gorunenReklamlar(), p = $("reklamPano");
+  const l = gorunenReklamlar(), p = $("panoPano");
   p.style.display = l.length ? "" : "none";
   $("orbitHero").style.display = l.length ? "none" : "";
   if (reklamSira >= l.length) reklamSira = 0;
-  $("reklamSerit").innerHTML = l.map(x => '<div class="reklam' + (x.foto ? " fotolu" : "") + '" data-foto="' + esc(x.foto || "") + '" onclick="reklamDokun(this)">' +
-    (x.foto ? '<img class="reklam-zemin" alt="" aria-hidden="true"><img class="reklam-foto" alt="' + esc(x.baslik || x.metin || "Reklam") + '">' : "") +
-    (x.baslik || x.metin ? '<div class="reklam-yazi">' + (x.baslik ? '<b>' + esc(x.baslik) + '</b>' : "") + (x.metin ? '<span>' + esc(x.metin) + '</span>' : "") + '</div>' : "") + '</div>').join("");
-  $("reklamNoktalar").innerHTML = l.length > 1 ? l.map((x, i) => '<button type="button" aria-label="' + (i + 1) + '. reklam" onclick="reklamGit(' + i + ')"></button>').join("") : "";
-  document.querySelectorAll("#reklamSerit .reklam.fotolu").forEach(async e => {
+  $("panoSerit").innerHTML = l.map(x => '<div class="pano-kart' + (x.foto ? " fotolu" : "") + '" data-foto="' + esc(x.foto || "") + '" onclick="reklamDokun(this)">' +
+    (x.foto ? '<img class="pano-zemin" alt="" aria-hidden="true"><img class="pano-foto" alt="' + esc(x.baslik || x.metin || "Duyuru") + '">' : "") +
+    (x.baslik || x.metin ? '<div class="pano-yazi">' + (x.baslik ? '<b>' + esc(x.baslik) + '</b>' : "") + (x.metin ? '<span>' + esc(x.metin) + '</span>' : "") + '</div>' : "") + '</div>').join("");
+  $("panoNoktalar").innerHTML = l.length > 1 ? l.map((x, i) => '<button type="button" aria-label="' + (i + 1) + '. reklam" onclick="reklamGit(' + i + ')"></button>').join("") : "";
+  document.querySelectorAll("#panoSerit .pano-kart.fotolu").forEach(async e => {
     try { const f = await reklamFotoOku(e.dataset.foto); if (f) e.querySelectorAll("img").forEach(i => { i.src = f; }); } catch (h) { /* internet yok: yazısı görünür */ }
   });
   reklamGit(reklamSira);
@@ -165,10 +166,10 @@ function reklamGit(i) {
   const n = gorunenReklamlar().length;
   if (!n) { clearInterval(reklamSayac); reklamSayac = null; return; }
   reklamSira = (i + n) % n;
-  $("reklamSerit").style.transform = "translateX(-" + reklamSira * 100 + "%)";
-  Array.from($("reklamSerit").children).forEach((e, j) => e.classList.toggle("acik", j === reklamSira));
-  $("reklamSure").innerHTML = n > 1 ? '<i class="reklam-sure"></i>' : "";   // yeniden konunca çubuk baştan dolar
-  $("reklamNoktalar").querySelectorAll("button").forEach((b, j) => b.classList.toggle("acik", j === reklamSira));
+  $("panoSerit").style.transform = "translateX(-" + reklamSira * 100 + "%)";
+  Array.from($("panoSerit").children).forEach((e, j) => e.classList.toggle("acik", j === reklamSira));
+  $("panoSure").innerHTML = n > 1 ? '<i class="pano-sure"></i>' : "";   // yeniden konunca çubuk baştan dolar
+  $("panoNoktalar").querySelectorAll("button").forEach((b, j) => b.classList.toggle("acik", j === reklamSira));
   clearInterval(reklamSayac);   // elle çevrilince süre baştan başlar
   reklamSayac = n > 1 ? setInterval(() => { if (!document.hidden && anaMenudeyim()) reklamGit(reklamSira + 1); }, REKLAM_SURE) : null;
 }
@@ -199,13 +200,13 @@ async function reklamFotoSecildi(input) {
 }
 function reklamFormCiz() {
   const x = reklamlar.find(r => r.id === reklamDuzen), f = reklamFotoYeni === "yok" ? "" : reklamFotoYeni || (x && x.foto ? reklamFotolar.get(x.foto) || "" : "");
-  $("reklamFormBaslik").innerText = x ? "✏️ Reklamı düzenle" : "Reklam ekle";
-  $("reklamFotoKutu").style.display = f ? "" : "none";
-  if (f) $("reklamFotoGoster").src = f; else $("reklamFotoGoster").removeAttribute("src");
+  $("panoFormBaslik").innerText = x ? "✏️ Reklamı düzenle" : "Reklam ekle";
+  $("panoFotoKutu").style.display = f ? "" : "none";
+  if (f) $("panoFotoGoster").src = f; else $("panoFotoGoster").removeAttribute("src");
   $("btnReklamKaydet").innerText = x ? "✅ Değişikliği kaydet" : "➕ Panoya ekle";
   $("btnReklamVazgec").style.display = x ? "" : "none";
 }
-function reklamFormTemizle() { reklamDuzen = null; reklamFotoYeni = ""; $("reklamBaslik").value = $("reklamMetin").value = ""; reklamFormCiz(); }
+function reklamFormTemizle() { reklamDuzen = null; reklamFotoYeni = ""; $("panoBaslik").value = $("panoMetin").value = ""; reklamFormCiz(); }
 function reklamFotoKaldir() { reklamFotoYeni = "yok"; reklamFormCiz(); }
 let reklamYaziliyor = false;
 async function reklamYaz(ogeler, w, tamam) {
@@ -217,7 +218,7 @@ async function reklamYaz(ogeler, w, tamam) {
 }
 async function reklamKaydet() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
-  const baslik = $("reklamBaslik").value.trim().slice(0, 60), metin = $("reklamMetin").value.trim().slice(0, 200), eski = reklamlar.find(r => r.id === reklamDuzen);
+  const baslik = $("panoBaslik").value.trim().slice(0, 60), metin = $("panoMetin").value.trim().slice(0, 200), eski = reklamlar.find(r => r.id === reklamDuzen);
   const yeniFoto = reklamFotoYeni && reklamFotoYeni !== "yok" ? reklamFotoYeni : "", eskiFoto = eski ? eski.foto || "" : "";
   if (!baslik && !metin && !yeniFoto && !(eskiFoto && reklamFotoYeni !== "yok")) { uyari("Fotoğraf seçin ya da yazı yazın", true); return; }
   if (!eski && reklamlar.length >= REKLAM_SINIR) { alert("Panoda en çok " + REKLAM_SINIR + " reklam olabilir. Önce birini silin."); return; }
@@ -237,9 +238,9 @@ function reklamDuzenle(id) {
   const x = reklamlar.find(r => r.id === id);
   if (!x) return;
   reklamDuzen = id; reklamFotoYeni = "";
-  $("reklamBaslik").value = x.baslik || ""; $("reklamMetin").value = x.metin || "";
+  $("panoBaslik").value = x.baslik || ""; $("panoMetin").value = x.metin || "";
   reklamFormCiz();
-  $("reklamFormBaslik").scrollIntoView({ block: "center" });
+  $("panoFormBaslik").scrollIntoView({ block: "center" });
 }
 function reklamTasi(id, yon) {
   const l = reklamlar.slice(), i = l.findIndex(r => r.id === id), j = i + yon;
@@ -256,10 +257,10 @@ async function reklamSil(id) {
   if (await reklamYaz(reklamlar.filter(r => r !== x), w, "Reklam silindi") && reklamDuzen === id) reklamFormTemizle();
 }
 function reklamYonetCiz() {
-  const k = $("reklamListe");
+  const k = $("panoListe");
   if (!aktifKullanici || aktifKullanici.rol !== "admin") { k.innerHTML = ""; return; }
   const d = (x, yazi, is, ad) => '<button type="button" class="btn-inline btn-gray" data-id="' + esc(x.id) + '" aria-label="' + ad + '" onclick="' + is + '">' + yazi + '</button>';
-  k.innerHTML = (reklamHata ? '<div class="bolum-hata" style="display:block">' + esc(reklamHata) + '</div>' : "") + (reklamlar.map((x, i) => '<div class="reklam-satir' + (x.acik === false ? " gizli" : "") + '">' + (x.foto ? '<img data-foto="' + esc(x.foto) + '" alt="">' : '<div class="reklam-yazili">Aa</div>') +
+  k.innerHTML = (reklamHata ? '<div class="bolum-hata" style="display:block">' + esc(reklamHata) + '</div>' : "") + (reklamlar.map((x, i) => '<div class="pano-satir' + (x.acik === false ? " gizli" : "") + '">' + (x.foto ? '<img data-foto="' + esc(x.foto) + '" alt="">' : '<div class="pano-yazili">Aa</div>') +
     '<div><b>' + esc(x.baslik || x.metin || "Yalnız fotoğraf") + '</b>' + (x.baslik && x.metin ? '<span>' + esc(x.metin) + '</span>' : "") + (x.acik === false ? '<em>Gizli</em>' : "") + '<div class="action-group">' +
     (i ? d(x, "▲", "reklamTasi(this.dataset.id,-1)", "Yukarı al") : "") + (i < reklamlar.length - 1 ? d(x, "▼", "reklamTasi(this.dataset.id,1)", "Aşağı al") : "") + d(x, "✏️ Düzenle", "reklamDuzenle(this.dataset.id)", "Düzenle") + d(x, x.acik === false ? "👁️ Göster" : "🙈 Gizle", "reklamGizle(this.dataset.id)", "Göster ya da gizle") + d(x, "🗑️ Sil", "reklamSil(this.dataset.id)", "Sil") + '</div></div></div>').join("") || (reklamHata ? "" : '<div class="not">Panoda reklam yok. Ekleyince ana menünün üstünde dönmeye başlar.</div>'));
   k.querySelectorAll("img[data-foto]").forEach(async e => { try { const f = await reklamFotoOku(e.dataset.foto); if (f) e.src = f; } catch (h) { /* internet yok */ } });
@@ -270,7 +271,7 @@ function duyuruAc() { mesajFormCiz(); gidenMesajlariDinle(); gidenCiz(); reklamF
 function duyuruSifirla() {
   clearInterval(reklamSayac);
   reklamSayac = null; mesajlarim = []; mesajKapatilan = new Set(); mesajAcik = ""; gidenMesajlar = null; gidenDinleniyor = false; mesajSecilen = new Set(); reklamlar = []; reklamSira = 0; reklamHata = "";
-  $("mesajModal").style.display = $("mesajBant").style.display = $("reklamPano").style.display = "none";
+  $("mesajModal").style.display = $("mesajBant").style.display = $("panoPano").style.display = "none";
   $("orbitHero").style.display = "";
   $("mesajGiden").innerHTML = $("gorevlerim").innerHTML = "";
   reklamFormTemizle();

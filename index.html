@@ -1505,53 +1505,53 @@ td {
 .mesaj-okuyan { color: #12674f; }
 .mesaj-bekler { color: #9a3412; }
 .duyuru-ayrac { margin: 24px 0; border: 0; border-top: 2px solid #e2e7eb; }
-.reklam-pano { position: relative; margin: 0 0 18px; border-radius: 20px; overflow: hidden; background: #25313b; box-shadow: 0 10px 28px rgba(24, 32, 40, 0.16); touch-action: pan-y; }
-.reklam-serit { display: flex; transition: transform 0.55s ease; }
-.reklam { position: relative; flex: 0 0 100%; aspect-ratio: 16 / 7; max-height: 480px; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #b0070f, #6d040a); }
-.reklam.fotolu { background: #25313b; }
-.reklam-foto { position: relative; width: 100%; height: 100%; object-fit: contain; }
-.reklam-foto:not([src]), .reklam-zemin:not([src]) { visibility: hidden; }
-.reklam-zemin { position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(18px) brightness(0.6); }
-.reklam-yazi { padding: 24px 28px 34px; color: #fff; text-align: center; overflow-wrap: anywhere; }
-.reklam-yazi b { display: block; font-size: clamp(30px, 5vw, 54px); font-weight: 900; line-height: 1.08; letter-spacing: -0.5px; text-wrap: balance; }
-.reklam-yazi span { display: block; margin-top: 10px; font-size: clamp(18px, 2.2vw, 26px); font-weight: 600; line-height: 1.3; }
-.reklam.fotolu .reklam-yazi { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 18px 28px; text-align: left; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); }
-.reklam.fotolu .reklam-yazi b { font-size: clamp(26px, 3.6vw, 42px); }
-.reklam.fotolu .reklam-yazi span { font-size: clamp(16px, 1.8vw, 22px); margin-top: 4px; }
+.pano-pano { position: relative; margin: 0 0 18px; border-radius: 20px; overflow: hidden; background: #25313b; box-shadow: 0 10px 28px rgba(24, 32, 40, 0.16); touch-action: pan-y; }
+.pano-serit { display: flex; transition: transform 0.55s ease; }
+.pano-kart { position: relative; flex: 0 0 100%; aspect-ratio: 16 / 7; max-height: 480px; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #b0070f, #6d040a); }
+.pano-kart.fotolu { background: #25313b; }
+.pano-foto { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.pano-foto:not([src]), .pano-zemin:not([src]) { visibility: hidden; }
+.pano-zemin { position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(18px) brightness(0.6); }
+.pano-yazi { padding: 24px 28px 34px; color: #fff; text-align: center; overflow-wrap: anywhere; }
+.pano-yazi b { display: block; font-size: clamp(30px, 5vw, 54px); font-weight: 900; line-height: 1.08; letter-spacing: -0.5px; text-wrap: balance; }
+.pano-yazi span { display: block; margin-top: 10px; font-size: clamp(18px, 2.2vw, 26px); font-weight: 600; line-height: 1.3; }
+.pano-kart.fotolu .pano-yazi { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 18px 28px; text-align: left; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); }
+.pano-kart.fotolu .pano-yazi b { font-size: clamp(26px, 3.6vw, 42px); }
+.pano-kart.fotolu .pano-yazi span { font-size: clamp(16px, 1.8vw, 22px); margin-top: 4px; }
 /* Sırası gelen reklam: fotoğraf yavaşça yaklaşır, yazı aşağıdan gelir, altta süre çubuğu dolar */
-.reklam.acik .reklam-foto { animation: reklamYaklas 5.5s ease-out both; }
-.reklam.acik .reklam-yazi > * { animation: reklamYazi 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.reklam.acik .reklam-yazi > span { animation-delay: 0.15s; }
-.reklam-sure { position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: #ffd34d; transform-origin: left; animation: reklamSure 5s linear both; }
+.pano-kart.acik .pano-foto { animation: reklamYaklas 5.5s ease-out both; }
+.pano-kart.acik .pano-yazi > * { animation: reklamYazi 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pano-kart.acik .pano-yazi > span { animation-delay: 0.15s; }
+.pano-sure { position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: #ffd34d; transform-origin: left; animation: reklamSure 5s linear both; }
 @keyframes reklamYaklas { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes reklamYazi { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
 @keyframes reklamSure { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (max-width: 680px) {
-  .reklam-pano { margin-bottom: 12px; border-radius: 18px; }
-  .reklam { aspect-ratio: 6 / 5; max-height: 46vh; }
-  .reklam-foto { object-position: center top; }
-  .reklam-foto:last-child { object-position: center; }   /* yazısız reklamda fotoğraf ortada */
-  .reklam-yazi b { font-size: 38px; }
-  .reklam-yazi span { font-size: 21px; }
-  .reklam.fotolu .reklam-yazi b { font-size: 31px; }
-  .reklam.fotolu .reklam-yazi span { font-size: 18px; }
+  .pano-pano { margin-bottom: 12px; border-radius: 18px; }
+  .pano-kart { aspect-ratio: 6 / 5; max-height: 46vh; }
+  .pano-foto { object-position: center top; }
+  .pano-foto:last-child { object-position: center; }   /* yazısız reklamda fotoğraf ortada */
+  .pano-yazi b { font-size: 38px; }
+  .pano-yazi span { font-size: 21px; }
+  .pano-kart.fotolu .pano-yazi b { font-size: 31px; }
+  .pano-kart.fotolu .pano-yazi span { font-size: 18px; }
 }
 #adminSekmeDuyuru h3 { margin: 22px 0 8px; }
 #adminSekmeDuyuru > h3:first-child { margin-top: 0; }
-.reklam-noktalar { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; }
-.reklam-noktalar button { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
-.reklam-noktalar button::after { content: ""; display: block; width: 8px; height: 8px; margin: auto; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
-.reklam-noktalar button.acik::after { width: 18px; border-radius: 5px; background: #fff; }
-.reklam-satir { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e2e7eb; text-align: left; }
-.reklam-satir > img, .reklam-yazili { flex: none; width: 92px; height: 60px; border-radius: 10px; object-fit: cover; background: #e2e7eb; }
-.reklam-yazili { display: flex; align-items: center; justify-content: center; background: #b0070f; color: #fff; font-weight: 800; }
-.reklam-satir > div:last-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.reklam-satir span { display: block; font-size: 14px; color: #475569; }
-.reklam-satir em { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 6px; background: #e2e7eb; font-size: 12px; font-style: normal; font-weight: 700; }
-.reklam-satir.gizli > img, .reklam-satir.gizli > .reklam-yazili { opacity: 0.4; }
-.reklam-satir .action-group { flex-wrap: wrap; margin-top: 8px; }
-.reklam-satir .btn-inline { min-height: 42px; margin-top: 0; }
-@media (prefers-reduced-motion: reduce) { .reklam-serit { transition: none; } .reklam.acik .reklam-foto, .reklam.acik .reklam-yazi > *, .reklam-sure { animation: none; } }
+.pano-noktalar { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; }
+.pano-noktalar button { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pano-noktalar button::after { content: ""; display: block; width: 8px; height: 8px; margin: auto; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
+.pano-noktalar button.acik::after { width: 18px; border-radius: 5px; background: #fff; }
+.pano-satir { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e2e7eb; text-align: left; }
+.pano-satir > img, .pano-yazili { flex: none; width: 92px; height: 60px; border-radius: 10px; object-fit: cover; background: #e2e7eb; }
+.pano-yazili { display: flex; align-items: center; justify-content: center; background: #b0070f; color: #fff; font-weight: 800; }
+.pano-satir > div:last-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.pano-satir span { display: block; font-size: 14px; color: #475569; }
+.pano-satir em { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 6px; background: #e2e7eb; font-size: 12px; font-style: normal; font-weight: 700; }
+.pano-satir.gizli > img, .pano-satir.gizli > .pano-yazili { opacity: 0.4; }
+.pano-satir .action-group { flex-wrap: wrap; margin-top: 8px; }
+.pano-satir .btn-inline { min-height: 42px; margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .pano-serit { transition: none; } .pano-kart.acik .pano-foto, .pano-kart.acik .pano-yazi > *, .pano-sure { animation: none; } }
 .ana-liste-karti { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid #e2e7eb; }
 #hareketModal { overflow-y: auto; }
 
@@ -1857,10 +1857,10 @@ td {
     <button type="button" id="mesajBant" class="mesaj-bant" style="display:none" onclick="mesajlariAc()"></button>
     <div id="gorevlerim"></div>
     <!-- Reklam panosu (duyuru.js): reklam varken karşılama kutusunun yerine geçer -->
-    <section id="reklamPano" class="reklam-pano" style="display:none" aria-label="Reklam panosu" ontouchstart="reklamBasla(event)" ontouchend="reklamBitir(event)">
-      <div id="reklamSerit" class="reklam-serit"></div>
-      <div id="reklamSure"></div>
-      <div id="reklamNoktalar" class="reklam-noktalar"></div>
+    <section id="panoPano" class="pano-pano" style="display:none" aria-label="Duyuru panosu" ontouchstart="reklamBasla(event)" ontouchend="reklamBitir(event)">
+      <div id="panoSerit" class="pano-serit"></div>
+      <div id="panoSure"></div>
+      <div id="panoNoktalar" class="pano-noktalar"></div>
     </section>
 
     <section class="orbit-hero" id="orbitHero">
@@ -2365,19 +2365,19 @@ td {
       <h3>Gönderilen mesajlar</h3>
       <div id="mesajGiden"></div>
       <hr class="duyuru-ayrac">
-      <h3 id="reklamFormBaslik">Reklam ekle</h3>
+      <h3 id="panoFormBaslik">Reklam ekle</h3>
       <div class="not">Reklamlar ana menünün üstünde 5 saniyede bir döner. Yatay fotoğraf en iyi görünür.</div>
-      <button type="button" class="btn btn-gray" onclick="document.getElementById('reklamDosya').click()">🖼️ Fotoğraf seç</button>
-      <input type="file" id="reklamDosya" class="gizli-dosya" accept="image/*" aria-label="Reklam fotoğrafı" onchange="reklamFotoSecildi(this)">
-      <div id="reklamFotoKutu" class="eksik-foto" style="display:none;"><img id="reklamFotoGoster" alt="Seçilen reklam fotoğrafı"><button type="button" class="btn-inline btn-gray" onclick="reklamFotoKaldir()">✕ Kaldır</button></div>
-      <label for="reklamBaslik">Başlık (isteğe bağlı)</label>
-      <input type="text" id="reklamBaslik" maxlength="60" autocomplete="off" placeholder="Örn: HAFTANIN FIRSATI">
-      <label for="reklamMetin">Yazı (isteğe bağlı)</label>
-      <input type="text" id="reklamMetin" maxlength="200" autocomplete="off" placeholder="Örn: Sea Color saç boyası 2 al 1 öde">
+      <button type="button" class="btn btn-gray" onclick="document.getElementById('panoDosya').click()">🖼️ Fotoğraf seç</button>
+      <input type="file" id="panoDosya" class="gizli-dosya" accept="image/*" aria-label="Reklam fotoğrafı" onchange="reklamFotoSecildi(this)">
+      <div id="panoFotoKutu" class="eksik-foto" style="display:none;"><img id="panoFotoGoster" alt="Seçilen reklam fotoğrafı"><button type="button" class="btn-inline btn-gray" onclick="reklamFotoKaldir()">✕ Kaldır</button></div>
+      <label for="panoBaslik">Başlık (isteğe bağlı)</label>
+      <input type="text" id="panoBaslik" maxlength="60" autocomplete="off" placeholder="Örn: HAFTANIN FIRSATI">
+      <label for="panoMetin">Yazı (isteğe bağlı)</label>
+      <input type="text" id="panoMetin" maxlength="200" autocomplete="off" placeholder="Örn: Sea Color saç boyası 2 al 1 öde">
       <button class="btn btn-success" id="btnReklamKaydet" onclick="reklamKaydet()">➕ Panoya ekle</button>
       <button class="btn btn-gray" id="btnReklamVazgec" style="display:none" onclick="reklamFormTemizle()">Vazgeç</button>
       <h3>Panodaki reklamlar</h3>
-      <div id="reklamListe"></div>
+      <div id="panoListe"></div>
     </div>
     <div id="adminSekmeCop" class="card" style="display:none;">
       <h3><span>🗑️ Çöp Kutusu</span></h3>
@@ -2773,12 +2773,12 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-1"></script>
-<script src="katalog.js?v=20261231-1"></script>
-<script src="firebase-cloud.js?v=20261231-1"></script>
-<script src="bolumler.js?v=20261231-1"></script>
-<script src="alis-fiyat.js?v=20261231-1"></script>
-<script src="pdf-liste.js?v=20261231-1"></script>
-<script src="duyuru.js?v=20261231-1"></script>
+<script src="barkod-okuyucu.js?v=20261231-2"></script>
+<script src="katalog.js?v=20261231-2"></script>
+<script src="firebase-cloud.js?v=20261231-2"></script>
+<script src="bolumler.js?v=20261231-2"></script>
+<script src="alis-fiyat.js?v=20261231-2"></script>
+<script src="pdf-liste.js?v=20261231-2"></script>
+<script src="duyuru.js?v=20261231-2"></script>
 </body>
 </html>

@@ -476,12 +476,12 @@ async function arabaExcel(id) {
       kalemler: satir.map((s, i) => ({ sira: i + 1, barkod: s.k.b || "", urun: s.k.ad, adet: s.giden, birim: s.k.birim, saat: new Date(zamanMs(s.x.gonderAt)).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) })) };
     const rows = satirlariHazirla(f, await faturaFiyatlari([f])).map((r, i) => {
       const s = satir[i];
-      const ozelkod = r.splice(18);   // Özelkod-1, Özelkod-2 bu Excel'de de en sonda durur
+      const ozelkod = r.splice(18).slice(0, 2);   // Özelkod-1, Özelkod-2 bu Excel'de de en sonda durur
       r[9] = s.x.gonderen || "";
       if (!s.k.b) r[17] = "BARKODSUZ";
       return r.concat([s.gelen === null ? "" : s.gelen, s.gelen === null ? "" : uclu(s.gelen - s.giden), s.x.durum === "iptal" ? (s.x.gelmedi ? "HIC GELMEDI" : "VAZGECILDI") : s.gelen === null ? (s.x.durum === "yukleniyor" ? "YUKLENIYOR" : "YOLDA") : s.gelen === s.giden ? "TAMAM" : s.gelen ? "FARKLI" : "GELMEDI", buyukAd(s.eksik), s.gelen === null ? "" : s.x.tamamlayan || "", s.gelen === null ? "" : new Date(zamanMs(s.x.tamamAt)).toLocaleString("tr-TR"), s.foto ? "VAR" : "", s.ilk], ozelkod);
     });
-    const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR.slice(0, 18).concat(["Teslim Alınan", "Fark", "Teslim Durumu", "Yazılan Eksik", "Teslim Alan", "Teslim Tarihi", "Fotoğraf", "Düzeltmeden Önceki Sayım"], BASLIKLAR.slice(18))].concat(rows));
+    const ws = XLSX.utils.aoa_to_sheet([BASLIKLAR.slice(0, 18).concat(["Teslim Alınan", "Fark", "Teslim Durumu", "Yazılan Eksik", "Teslim Alan", "Teslim Tarihi", "Fotoğraf", "Düzeltmeden Önceki Sayım"], BASLIKLAR.slice(18, 20))].concat(rows));
     ws["!cols"] = [8, 18, 34, 8, 14, 14, 10, 10, 12, 18, 30, 20, 12, 12, 8, 18, 30, 12, 14, 8, 14, 30, 18, 20, 10, 16, 12, 14].map(wch => ({ wch }));
     const wb = XLSX.utils.book_new(), iki = n => String(n).padStart(2, "0");
     XLSX.utils.book_append_sheet(wb, ws, "Araba");
