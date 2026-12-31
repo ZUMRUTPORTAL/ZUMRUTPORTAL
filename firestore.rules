@@ -143,7 +143,7 @@ service cloud.firestore {
      && request.resource.data.araba is string && request.resource.data.araba.size() <= 40
      && request.resource.data.createdAt == request.time;
    allow update: if activeUser() && (eksikCevabi() || eksikAna() || eksikCiz() || eksikGonder() || eksikDonus() || eksikTamam() || eksikFarkGor() || eksikKontrol() || eksikIptal()
-     || eksikYukle() || eksikYolaCik() || eksikGeriCek() || eksikIndir() || eksikDuzelt());
+     || eksikYukle() || eksikYolaCik() || eksikGeriCek() || eksikIndir() || eksikDuzelt() || eksikUrunDuzelt());
    // Personel yalnız açık ve hakkında eksik teslim raporu bekleyen olmayan kendi kaydını siler: rapor silinerek kaybolmasın. Yola çıkmamış ekstra yükünü de indirebilir.
    allow delete: if activeUser() && eksikSahibi() && (isAdmin() || (resource.data.durum == 'acik' && resource.data.get('farkDurum', '') != 'acik')
      || (resource.data.durum == 'yukleniyor' && resource.data.get('ekstra', false) == true));
@@ -231,6 +231,12 @@ service cloud.firestore {
       && eksikDegisen().hasOnly(['durum','kontrol','iptalEden','iptalAt','farkDurum','gelmedi']) && request.resource.data.kontrol == 'bekliyor' && request.resource.data.iptalAt == request.time
       && ((!eksikDegisen().hasAny(['farkDurum','gelmedi']) && (resource.data.gonderenUid == request.auth.uid || isAdmin()))
         || (request.resource.data.get('farkDurum', '') == 'acik' && request.resource.data.gelmedi.gonderilen == resource.data.gonderilen));
+   }
+   // Yönetici yanlış ya da eksik yazılmış ürünün adını ve barkodunu düzeltir; başka hiçbir şey değişmez.
+   function eksikUrunDuzelt(){
+    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ad','barkod'])
+      && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
+      && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64;
    }
    // Teslim alınan transferi yönetici kontrol eder: listesinden kalkar, kayıt durur.
    function eksikKontrol(){

@@ -2195,6 +2195,12 @@ function birimFarki({ urunler: yeni, birimler }) {
   return Object.keys(ek).length ? { birimEk: ek } : undefined;
 }
 
+/* Excel dosyasını okur. Stok programlarının ".xls" diye verdiği dosya çoğu kez web tablosu ya da düz metindir; o zaman hücreler yazıldığı gibi alınır:
+   05.12.2026 "12 Mayıs"a, 2,00 "200"e çevrilmesin, barkodun başındaki sıfır düşmesin, Windows Türkçesi bozulmasın. */
+function excelOku(tampon) {
+  const b = new Uint8Array(tampon, 0, Math.min(4, tampon.byteLength)), ikili = (b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF) || (b[0] === 0x09 && [0, 2, 4, 8].includes(b[1]));
+  return ikili ? XLSX.read(tampon, { type: "array", raw: true }) : XLSX.read(hareketMetni(tampon), { type: "string", raw: true });
+}
 function urunDosyaYukle(i) {
   const f = i.files[0];
   if (!f) return;
@@ -2208,7 +2214,7 @@ function urunDosyaYukle(i) {
     try {
       if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin."); return; }
       // raw:true → uzun barkodlar "8.69E+12" değil gerçek değeriyle, CSV'deki "12,50" ise metin olarak okunur
-      const wb = excelMi ? XLSX.read(r.result, { type: "array" }) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
+      const wb = excelMi ? excelOku(r.result) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
       const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
       const okunan = stokSatirlariniCoz(satirlar), yeni = okunan.urunler, atlanan = okunan.atlanan;
       let degisen = 0;   // portaldan inen Excel'de satış fiyatı değiştirilmiş ürünler: yeniden indirilince ETIKET'li gelir
@@ -3549,7 +3555,34 @@ async function personelFaturaSil() {
   } catch (e) { alert(hataMetni(e)); }
 }
 
-/* TOPLU FATURA SİLME */
+/* SEÇİLEN FATURALAR: toplu Excel, XML, sırayla fiyat girme, çöpe atma */
+function seciliFaturalar() { return filtrelenmisFaturalar().filter(x => seciliFaturaIdler.has(x[0])).map(x => x[1]); }
+async function seciliExcelIndir(kimlikler) {   // kimlikler verilmezse ekranda işaretli olanlar; her şube ayrı dosya
+  if (!aktifKullanici || aktifKullanici.rol !== "admin" || topluHazirlaniyor) return;
+  if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
+  const l = (kimlikler ? kimlikler.map(id => tumFaturalar[id]).filter(Boolean) : seciliFaturalar()).filter(f => (f.kalemler || []).length).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
+  if (!l.length) { alert("Önce faturaları işaretleyin."); return; }
+  topluHazirlaniyor = true;
+  uyari("⏳ Excel hazırlanıyor…", false, 20000);
+  try {
+    const fiyatlar = await faturaFiyatlari(l), subeler_ = SUBE_IDLERI.filter(id => l.some(f => faturaSubeId(f) === id));
+    for (let i = 0; i < subeler_.length; i++) {
+      const q = l.filter(f => faturaSubeId(f) === subeler_[i]), wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, kalemSayfasi(q.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
+      XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(q), "Fatura Özeti");
+      if (i) await new Promise(r => setTimeout(r, 900));   // art arda iki indirmede tarayıcı ikinciyi yutmasın
+      XLSX.writeFile(wb, "Secilen_" + buyukAd(subeAdi(subeler_[i])).replace(/[^A-Z0-9]+/g, "_") + "_" + q.length + "_fatura_" + tarihYmd(new Date()) + ".xlsx");
+    }
+    uyari("📦 " + l.length + " fatura indirildi" + (subeler_.length > 1 ? ", her şube ayrı Excel" : ""), false, 3500);
+  } catch (e) { uyari("Excel hazırlanamadı", true); alert("Excel hazırlanamadı: " + hataMetni(e)); }
+  finally { topluHazirlaniyor = false; }
+}
+function seciliFiyatGir() {
+  const l = seciliFaturalar().filter(f => (f.kalemler || []).length).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
+  if (!l.length) { alert("Önce faturaları işaretleyin."); return; }
+  alisSiraBaslat(l.map(f => f.id));
+}
+
 let seciliFaturaIdler = new Set();
 
 function topluSilPanelDegistir(zorlaAcik) {
@@ -4065,7 +4098,7 @@ async function copKaliciSil(id) {
 /* İŞLEM GEÇMİŞİ */
 let islemKayitlari = [];
 const ISLEM_ADLARI = {
-  yedek: "Yedek alma", temizlik: "Eski kayıt temizliği", tahsilat_sil: "Tahsilat fotoğrafı silme",
+  eksik_duzelt: "Ana Eksik ürün düzeltme", yedek: "Yedek alma", temizlik: "Eski kayıt temizliği", tahsilat_sil: "Tahsilat fotoğrafı silme",
   fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)",
   fatura_geri_yukle: "Fatura geri yükleme", fatura_kalici_sil: "Fatura kalıcı silme",
   urun_ekle: "Ürün ekleme", urun_duzenle: "Ürün düzenleme", urun_sil: "Ürün silme", urun_excel: "Ürün Excel yükleme",
@@ -4225,7 +4258,7 @@ async function tedarikciDosyasiOku(dosya) {
   let satirlar;
   if (/\.(xlsx|xlsm|xls)$/i.test(dosya.name)) {
     if (!window.XLSX) throw new Error("Excel kütüphanesi yüklenemedi; dosyayı CSV olarak kaydedip deneyin.");
-    const wb = XLSX.read(await dosya.arrayBuffer(), { type: "array" });
+    const wb = excelOku(await dosya.arrayBuffer());
     satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
   } else {
     satirlar = csvSatirlari((await dosya.text()).replace(/^\uFEFF/, ""));

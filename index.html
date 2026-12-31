@@ -1186,7 +1186,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal, #alisModal,
+#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal, #alisModal, #anaDuzeltModal,
 #eksikKoliModal,
 #epostaModal,
 #sifreModal {
@@ -1483,6 +1483,9 @@ td {
 .ana-ciz b { font-size: 17px; }
 .ana-ciz em { display: inline-block; margin-left: 8px; min-width: 26px; padding: 2px 7px; border-radius: 13px; background: #b0070f; color: #fff; font-style: normal; font-weight: 800; text-align: center; }
 .ana-ciz small { display: block; color: #64748b; font-size: 13px; }
+.ana-duzelt { margin: 0 0 4px 40px; min-height: 36px; padding: 5px 12px; border: 1px solid #cbd5e1; border-radius: 9px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
+#anaDuzeltModal .modal-kutu { width: min(560px, 100%); max-width: none; max-height: 100%; overflow-y: auto; text-align: left; }
+#anaDuzeltOneri { max-height: 34vh; overflow-y: auto; margin-bottom: 12px; }
 .ana-satir.cizili b { text-decoration: line-through; color: #64748b; }
 .ana-satir.cizili i { background: #178968; border-color: #178968; color: #fff; }
 .mesaj-yazi { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; text-align: left; color: #202c38; }
@@ -2223,7 +2226,7 @@ td {
         <span class="action-group" style="margin-top:0;">
           <button class="btn-del" style="background:#1d6fd6;" onclick="adminFaturaDuzenle()">✏️ Düzenle</button>
           <button class="btn-del" onclick="faturaSil()">🗑️ Seçiliyi Çöpe At</button>
-          <button class="btn-del" style="background:#7f1d1d;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Toplu Çöpe At</button>
+          <button class="btn-del" style="background:#334155;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Fatura Seç (toplu işlem)</button>
         </span>
       </h3>
 
@@ -2268,7 +2271,11 @@ td {
 
       <div id="topluSilPanel" class="bulk-panel">
         <div class="bulk-toolbar">
-          <div style="font-size:13px;font-weight:700;color:#991b1b;">☑️ Toplu Fatura Silme (filtrelenen listeden seçin)</div>
+          <div style="font-size:14px;font-weight:700;">☑️ Toplu işlem: aşağıdan faturaları işaretleyin</div>
+          <div class="action-group" style="margin-top:0;">
+            <button type="button" class="btn-del" style="background:#c7782c;" onclick="seciliFiyatGir()">💰 Seçilenlere fiyat gir</button>
+            <button type="button" class="btn-del" style="background:#178968;" onclick="seciliExcelIndir()">📊 Seçilenleri Excel indir</button>
+          </div>
           <div class="action-group" style="margin-top:0;">
             <button type="button" class="btn-del" style="background:#475569;" onclick="topluSilTumunuSec(true)">Tümünü Seç</button>
             <button type="button" class="btn-del" style="background:#64748b;" onclick="topluSilTumunuSec(false)">Seçimi Temizle</button>
@@ -2598,6 +2605,21 @@ td {
     </div>
   </div>
 </div>
+<div id="anaDuzeltModal" role="dialog" aria-modal="true" aria-labelledby="anaDuzeltBaslik">
+  <div class="modal-kutu">
+    <h2 id="anaDuzeltBaslik">✏️ Ürünü seç / düzelt</h2>
+    <div id="anaDuzeltEski" class="not"></div>
+    <label for="anaDuzeltAra">Ürün ara (ad ya da barkod)</label>
+    <input type="search" id="anaDuzeltAra" autocomplete="off" oninput="anaDuzeltAraYaz()">
+    <div id="anaDuzeltOneri" class="oneri-liste"></div>
+    <label for="anaDuzeltAd">Ürün adı</label>
+    <input type="text" id="anaDuzeltAd" maxlength="120" autocomplete="off">
+    <label for="anaDuzeltBarkod">Barkod</label>
+    <input type="text" id="anaDuzeltBarkod" maxlength="64" inputmode="numeric" autocomplete="off" oninput="this.dataset.bz=''">
+    <button type="button" class="btn btn-success" id="btnAnaDuzelt" onclick="anaDuzeltKaydet()">✅ Kaydet</button>
+    <button type="button" class="btn btn-gray" onclick="anaDuzeltKapat()">Vazgeç</button>
+  </div>
+</div>
 <div id="hareketModal" role="dialog" aria-modal="true" aria-label="Hareket listesi">
   <div class="modal-kutu">
     <h2 id="hareketBaslik">📊 Hareket listesi</h2>
@@ -2846,14 +2868,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-5"></script>
-<script src="katalog.js?v=20261231-5"></script>
-<script src="firebase-cloud.js?v=20261231-5"></script>
-<script src="bolumler.js?v=20261231-5"></script>
-<script src="alis-fiyat.js?v=20261231-5"></script>
-<script src="pdf-liste.js?v=20261231-5"></script>
-<script src="duyuru.js?v=20261231-5"></script>
-<script src="tahsilat.js?v=20261231-5"></script>
-<script src="yedek.js?v=20261231-5"></script>
+<script src="barkod-okuyucu.js?v=20261231-6"></script>
+<script src="katalog.js?v=20261231-6"></script>
+<script src="firebase-cloud.js?v=20261231-6"></script>
+<script src="bolumler.js?v=20261231-6"></script>
+<script src="alis-fiyat.js?v=20261231-6"></script>
+<script src="pdf-liste.js?v=20261231-6"></script>
+<script src="duyuru.js?v=20261231-6"></script>
+<script src="tahsilat.js?v=20261231-6"></script>
+<script src="yedek.js?v=20261231-6"></script>
 </body>
 </html>

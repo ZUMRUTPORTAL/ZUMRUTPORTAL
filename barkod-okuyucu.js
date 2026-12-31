@@ -86,7 +86,7 @@ class BarkodOkuyucu {
   _zorHazirla(liste) {
     if (this.qr) return;
     try {
-      const w = this.zor = new Worker("barkod-zor-isci.js?v=20261231-5");
+      const w = this.zor = new Worker("barkod-zor-isci.js?v=20261231-6");
       w.onerror = () => { w.terminate(); this.zor = null; };
       w.onmessage = ({ data }) => { this.zorBas = 0; if (data.engel) this._engelYaz(); this.zorSonuc = data.sonuc && { ...data.sonuc, zaman: data.no, ozet: this.zorOzet }; };
       w.postMessage({ liste });
@@ -104,7 +104,7 @@ class BarkodOkuyucu {
     }
     try {
       await new Promise((tamam, hata) => {
-        const w = this.isci = new Worker("barkod-isci.js?v=20261231-5");
+        const w = this.isci = new Worker("barkod-isci.js?v=20261231-6");
         w.onerror = () => hata(new Error("Barkod okuyucu dosyaları yüklenemedi. İnterneti kontrol edip tekrar deneyin."));
         w.onmessage = ({ data }) => {
           if (data.hazir) tamam();

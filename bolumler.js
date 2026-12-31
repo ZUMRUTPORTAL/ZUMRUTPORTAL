@@ -515,10 +515,57 @@ function anaListeHtml(l) {
     const n = new Set(g.map(x => x.subeId)).size, c = cizili(g), alan = c && g.find(x => x.alan), sil = g.every(anaSilebilir), ids = esc(g.map(x => x.id).join(","));
     return '<div class="ana-satir' + (c ? " cizili" : "") + '"><button type="button" class="ana-ciz" ' + (sil ? 'aria-label="' + esc(g[0].ad) + ' listeden kaldır"' : 'aria-pressed="' + c + '"') + ' data-ids="' + ids + '" onclick="' + (sil ? "anaKaldir(this.dataset.ids)" : "anaCiz(this.dataset.ids," + !c + ")") + '"><i>' + (c ? "✓" : "") + '</i><span><b>' + esc(g[0].ad) + '</b>' + (n > 1 ? '<em>' + n + '</em>' : "") +
       '<small>' + [...new Set(g.map(x => x.subeId))].map(subeEtiketi).join(" ") + esc(g.map(x => x.not).filter(Boolean).map(x => " · " + x).join("")) + esc(g.filter(varYazi).map(x => " · " + subeAdi(otekiSube(x.subeId)) + ": " + varYazi(x).toLocaleLowerCase("tr-TR")).join("")) + (alan ? " · alan: " + esc(alan.alan) : "") + '</small></span></button>' + g.filter(x => x.foto).map(x => fotoDugmesi(x.foto)).join("") +
+      (g.some(anaDuzeltir) && !c ? '<button type="button" class="ana-duzelt" data-ids="' + ids + '" onclick="anaDuzeltAc(this.dataset.ids)">✏️ Ürünü seç / düzelt' + (g.some(x => x.barkod) ? "" : " · barkodu yok") + '</button>' : "") +
       '<details data-id="' + esc(g[0].id) + '"' + (anaAcik.has(g[0].id) ? " open" : "") + ' ontoggle="this.open?anaAcik.add(this.dataset.id):anaAcik.delete(this.dataset.id)"><summary>Ayrıntı</summary>' + g.map(eksikKartHtml).join("") + '</details></div>';
   }).join("");
 }
 const anaSilebilir = x => x.uid === aktifKullanici.id || (aktifKullanici.rol === "admin" && (tumSube() || x.subeId === aktifKullanici.subeId));   // firestore.rules eksikSahibi ile aynı
+/* YÖNETİCİ: Ana Eksik'teki ürünün adını ve barkodunu düzeltir. Ürün listeden seçilince satış adedi ve son alış o üründen gelir.
+   Aynı ürünü yazan bütün kayıtlar (iki şube) birlikte düzelir; not, şube ve yazan değişmez. (firestore.rules eksikUrunDuzelt) */
+const anaDuzeltir = x => aktifKullanici.rol === "admin" && x.durum === "acik" && (tumSube() || x.subeId === aktifKullanici.subeId);
+let anaDuzeltIds = [];
+function anaDuzeltAc(ids) {
+  const l = eksikler.filter(x => ids.split(",").includes(x.id) && anaDuzeltir(x));
+  if (!l.length) return;
+  anaDuzeltIds = l.map(x => x.id);
+  const b = (l.find(x => x.barkod) || {}).barkod || "";
+  $("anaDuzeltEski").innerText = "Şimdi: " + l[0].ad + (b ? " · " + barkodGoster(b) : " · barkodu yok");
+  $("anaDuzeltAra").value = l[0].ad; $("anaDuzeltAd").value = l[0].ad; $("anaDuzeltBarkod").value = b.startsWith("BZ-") ? "" : b; $("anaDuzeltBarkod").dataset.bz = b.startsWith("BZ-") ? b : "";
+  $("anaDuzeltModal").style.display = "flex";
+  anaDuzeltAraCiz();
+  digerListeleriYukle().then(() => { if ($("anaDuzeltModal").style.display !== "none") anaDuzeltAraCiz(); }, () => {});   // iki şubenin listesinde de aranır
+}
+function anaDuzeltKapat() { $("anaDuzeltModal").style.display = "none"; anaDuzeltIds = []; }
+function anaUrunBul(q, sinir) {   // her sözcük adda ya da barkodda geçmeli; bulunmazsa sondaki sözcükler bırakılarak yeniden aranır
+  const soz = aramaSade(q).split(/\s+/).filter(Boolean), listeler = tumUrunListeleri();
+  for (let n = soz.length; n > 0; n--) {
+    const kel = soz.slice(0, n), m = new Map();
+    for (const l of listeler) for (const b in l) { if (m.size >= sinir) break; const ad = aramaSade(l[b]); if (!m.has(b) && kel.every(k => ad.includes(k) || b.includes(k))) m.set(b, l[b]); }
+    if (m.size) return [...m];
+  }
+  return [];
+}
+function anaDuzeltAraCiz() {
+  const q = $("anaDuzeltAra").value.trim(), l = q.length < 2 ? [] : anaUrunBul(q, 30);
+  $("anaDuzeltOneri").innerHTML = l.map(([b, a]) => '<button type="button" class="oneri" data-b="' + esc(b) + '" data-ad="' + esc(a) + '" onclick="anaDuzeltSec(this.dataset.b,this.dataset.ad)"><b>' + esc(a) + '</b><span>' + esc(barkodGoster(b)) + '</span></button>').join("") || (q.length < 2 ? "" : '<div class="oneri-bos">Eşleşen ürün yok. Adı ve barkodu aşağıya yazabilirsiniz.</div>');
+}
+function anaDuzeltAraYaz() { clearTimeout(anaDuzeltAraYaz.t); anaDuzeltAraYaz.t = setTimeout(anaDuzeltAraCiz, 200); }
+function anaDuzeltSec(b, ad) {
+  $("anaDuzeltAd").value = ad;
+  $("anaDuzeltBarkod").value = b.startsWith("BZ-") ? "" : b; $("anaDuzeltBarkod").dataset.bz = b.startsWith("BZ-") ? b : "";
+  $("anaDuzeltOneri").innerHTML = '<div class="oneri-bos">✅ Seçildi: ' + esc(ad) + '</div>';
+}
+async function anaDuzeltKaydet() {
+  const ad = urunAdiSade($("anaDuzeltAd").value), g = $("anaDuzeltBarkod"), b = barkodTemizle(g.value) || g.dataset.bz || "", l = eksikler.filter(x => anaDuzeltIds.includes(x.id) && anaDuzeltir(x));
+  if (ad.length < 2) { alert("Ürünün adını yazın ya da listeden seçin."); return; }
+  if (b && !gecerliBarkod(b)) { alert("Geçerli bir barkod girin (boşluk veya / içeremez, en fazla 64 karakter)."); return; }
+  if (!l.length) { alert("Bu ürün artık listede yok."); anaDuzeltKapat(); return; }
+  const w = db.batch(), eski = l[0].ad;
+  l.forEach(x => w.update(db.collection("eksikler").doc(x.id), { ad, barkod: b }));
+  $("btnAnaDuzelt").disabled = true;
+  if (await eksikYaz(w.commit(), "✅ Düzeltildi: " + ad)) { islemKaydet("eksik_duzelt", eski + " → " + ad + (b ? " (" + b + ")" : ""), l[0].id, l[0].subeId); anaDuzeltKapat(); }
+  $("btnAnaDuzelt").disabled = false;
+}
 async function anaKaldir(ids) {
   const kim = ids.split(","), l = eksikler.filter(x => kim.includes(x.id) && x.durum === "acik" && x.ana && anaSilebilir(x));
   if (!l.length || !confirm(l[0].ad + " Ana Eksik listesinden kaldırılsın mı?")) return;
@@ -1610,6 +1657,7 @@ function bolumleriSifirla() {
   if (typeof tahsilatSifirla === "function") tahsilatSifirla();
   if (typeof yedekSifirla === "function") yedekSifirla();
   if (eksikSubeCevap) eksikSubeSec("");
+  if ($("anaDuzeltModal")) anaDuzeltKapat();
   eksikKoli = null; eksikIstenen = []; eksikIstenenCiz(); eksikFotoKaldir();
   eksikler = []; eksikFarklar = []; if (typeof satisSifirla === "function") satisSifirla(); kontrolBekleyen = []; eksikBitenler = teslimGecmis = teslimSon = null; eksikFotolar.clear(); eksikSecilen = null; eksikHata = "";
   altKat = {}; altHata = ""; altDevam = ""; altIs = null; altFotolar = null; altFotoSon = null;

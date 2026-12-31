@@ -49,8 +49,24 @@ function alisUygula(fiyatlar, giris) {
   return o;
 }
 
+/* ---------- SEÇİLEN FATURALARA SIRAYLA FİYAT ---------- */
+let alisSira = null;   // {ids: [fatura], i: açık olan}
+async function alisSiraBaslat(ids) { alisSira = { ids, i: 0 }; await alisSiraAc(); }
+async function alisSiraAc() {
+  const s = alisSira;
+  while (s && s.i < s.ids.length && !(tumFaturalar[s.ids[s.i]] || {}).kalemler) s.i++;   // bu arada silinmiş fatura
+  if (!s || s.i >= s.ids.length) { alisSira = null; return; }
+  await alisGirAc(s.ids[s.i], true);
+}
+function alisDugmeleri() {
+  const s = alisSira, son = !s || s.i === s.ids.length - 1;
+  $("btnAlisExcel").innerText = !s ? "📊 Kaydet ve Excel indir" : "📊 Kaydet, seçilen " + s.ids.length + " faturayı Excel indir";
+  $("btnAlisKaydet").innerText = !s || son ? "💾 Yalnız kaydet" : "💾 Kaydet, sıradaki fatura ➜";
+}
+
 /* ---------- GİRİŞ PENCERESİ ---------- */
-async function alisGirAc(ozelId) {
+async function alisGirAc(ozelId, siradan) {
+  if (!siradan) alisSira = null;
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
   const id = ozelId || $("faturaSecici").value, f = tumFaturalar[id];
   if (!f || !(f.kalemler || []).length) { alert("Önce faturayı seçin."); return; }
@@ -65,7 +81,8 @@ async function alisGirAc(ozelId) {
       return { b: k.barkod, sira: k.sira, ad: ad || "Adsız ürün", adet: +k.adet || 0, kg, kdv: excelBilgisi(ad, fy, k.barkod).kdv, eski: eskiAlis(g, fy), liste: fy.a, f: g ? sayiYaz4(g[0]) : "", k: g ? g[1] > 0 : koli > 0, n: g ? g[1] || koli || "" : koli || "", i: g ? g[2] : "", satis: fy.s, yeniS: "" };
     }) };
     alisAcik.ilk = alisIz();
-    $("alisBaslik").innerText = "💰 " + (f.baslik || "Fatura");
+    $("alisBaslik").innerText = "💰 " + (f.baslik || "Fatura") + (alisSira ? " (" + (alisSira.i + 1) + " / " + alisSira.ids.length + ")" : "");
+    alisDugmeleri();
     $("alisListe").innerHTML = alisAcik.l.map((x, i) => '<div class="alis-satir" id="alis' + i + '"><div class="alis-ad">' + alisAdHtml(x, i) + '</div>' +
       '<label>Fatura fiyatı<input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
       '<div class="alis-birim" role="group" aria-label="Fiyat birimi">' + (x.kg ? '<span class="not">KG fiyatı</span>' : '<button type="button" onclick="alisBirim(' + i + ',false)">Adet</button><button type="button" onclick="alisBirim(' + i + ',true)">Koli</button>') + '</div>' +
@@ -192,6 +209,7 @@ function alisTus(ev) {   // Enter: sıradaki kutu; K: koli, A: adet (fiyat ve ad
 }
 function alisKapat(zorla) {
   if (alisAcik && !zorla && alisIz() !== alisAcik.ilk && !confirm("Yazdığınız fiyatlar kaydedilmedi. Kapatılsın mı?")) return;
+  if (!zorla) alisSira = null;
   alisAcik = null; $("alisModal").style.display = "none"; $("alisListe").innerHTML = "";
 }
 let alisKaydediliyor = false;
@@ -206,6 +224,7 @@ async function alisKaydet(excel) {
     if (s) satis[liste[x.b] ? x.b : barkodCoz(x.b)] = s;
     if (r.net || sat[0]) alis[x.b] = [r.net ? r.fiyat : 0, r.net ? r.koli : 0, r.net ? String(x.i).trim() : "", x.eski === undefined ? null : x.eski].concat(sat);
     if (r.net) { if (!x.kg && (alisKoli[x.b] || 0) !== r.koli) koli[x.b] = r.koli; } });
+  let sonra = null;
   alisKaydediliyor = $("btnAlisKaydet").disabled = $("btnAlisExcel").disabled = true;
   try {
     if (alisIz() !== alisAcik.ilk) {
@@ -222,8 +241,12 @@ async function alisKaydet(excel) {
     }
     alisKapat(true);
     uyari("💾 " + Object.values(alis).filter(g => g[0]).length + " ürünün alış fiyatı kaydedildi" + (Object.keys(satis).length ? "\n🏷️ " + Object.keys(satis).length + " ürünün satış fiyatı değişti" : ""), false, 3500);
-    if (excel) await excelIndir(id, liste);
+    const s = alisSira;
+    if (s && excel) { alisSira = null; await seciliExcelIndir(s.ids); }
+    else if (s) { s.i++; if (s.i < s.ids.length) sonra = alisSiraAc; else alisSira = null; }
+    else if (excel) await excelIndir(id, liste);
   } catch (e) { alert("Kaydedilemedi: " + hataMetni(e) + "\nYazdıklarınız ekranda duruyor."); }
   finally { alisKaydediliyor = $("btnAlisKaydet").disabled = $("btnAlisExcel").disabled = false; }
+  if (sonra) await sonra();
 }
-function alisSifirla() { alisBellek.clear(); alisKoli = alisAcik = null; if ($("alisModal")) { $("alisModal").style.display = "none"; $("alisListe").innerHTML = ""; } }   // oturum değişince
+function alisSifirla() { alisBellek.clear(); alisKoli = alisAcik = alisSira = null; if ($("alisModal")) { $("alisModal").style.display = "none"; $("alisListe").innerHTML = ""; } }   // oturum değişince
