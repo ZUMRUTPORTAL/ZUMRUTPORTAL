@@ -120,17 +120,36 @@ function izinVar(k) {
   return i[k] === undefined ? !!VARSAYILAN_IZIN[k] : !!i[k];
 }
 function urunYetkisi() { return izinVar("urunDuzenle"); }
-// Yeni kayıtların şubesi: şubeye bağlı kullanıcıda kendi şubesi, "Tüm Şubeler" yetkilisinde ekrandaki seçim.
+// Mal Alım'da şubeyi kim seçer: "Tüm Şubeler" yetkilisi ve bütün personel (personel iki şubede de mal alır). Şubeye bağlı yönetici seçemez.
+// firestore.rules subeSecimiUygun ile aynı. Kurallar henüz yayınlanmadıysa personele sorulmaz: öteki şubeye yazılan fatura reddedilirdi.
+let subeSecimiAcik = false;
+function subeSecebilir() { return !!aktifKullanici && (tumSube() || (subeSecimiAcik && aktifKullanici.rol !== "admin")); }
+// Yeni kurallar yayında mı: kuralIsareti/subeSecimi yalnız yeni kurallarda okunabilir (belge yoktur, izin denenir). Sonuç cihazda saklanır.
+async function subeSecimiDene() {
+  subeSecimiAcik = Depo.oku("zumrut_sube_secimi", false) === true;
+  if (tumSube() || aktifKullanici.rol === "admin") return;
+  const uid = aktifKullanici.id;
+  const acik = await db.collection("kuralIsareti").doc("subeSecimi").get({ source: "server" }).then(() => true, e => e && e.code === "permission-denied" ? false : null);
+  if (acik === null || !aktifKullanici || aktifKullanici.id !== uid) return;   // internet yoksa cihazdaki bilgi geçerli
+  subeSecimiAcik = acik;
+  try { Depo.yaz("zumrut_sube_secimi", acik); } catch (e) { /* hafıza dolu: her girişte yeniden denenir */ }
+  if ($("sayimSubeAlani")) $("sayimSubeAlani").style.display = subeSecebilir() ? "block" : "none";
+}
+// Mal Alım'daki yeni kayıtların şubesi: şube seçebilende ekrandaki seçim, şubeye bağlı yöneticide kendi şubesi.
 function aktifSayimSubesi() {
   if (!aktifKullanici) return "osmangazi";
-  if (aktifKullanici.subeId !== "tum") return aktifKullanici.subeId;
+  if (!subeSecebilir()) return aktifKullanici.subeId;
   const s = $("sayimSube") && $("sayimSube").value;
-  return SUBE_IDLERI.includes(s) ? s : (Depo.oku("zumrut_sayim_sube", "osmangazi"));
+  if (SUBE_IDLERI.includes(s)) return s;
+  return tumSube() ? Depo.oku("zumrut_sayim_sube", "osmangazi") : aktifKullanici.subeId;
 }
-// "Tüm Şubeler" yetkilisine Mal Alım'a her girişte şube sorulur (şubeye bağlı kullanıcının şubesi sabittir).
-// Kayıtlı fatura düzenlenirken sorulmaz: faturanın kendi şubesi korunur.
+// Mal Alım dışındaki kayıtların şubesi: şubeye bağlı kullanıcıda her zaman kendi şubesi, Mal Alım'daki seçim buraya karışmaz.
+function kullaniciSubesi() { return aktifKullanici && !tumSube() ? aktifKullanici.subeId : aktifSayimSubesi(); }
+// Mal Alım'a her girişte şube sorulur. Kayıtlı fatura düzenlenirken sorulmaz: faturanın kendi şubesi korunur.
+let subeSorulacak = false;   // Mal Alım'a "Kayıtlı Faturalarım" sekmesinden girildi: Aktif Sayım'a ilk geçişte sorulur
 function subeSor() {
-  if (!tumSube() || duzenlenenFaturaId) return;
+  subeSorulacak = false;
+  if (!subeSecebilir() || duzenlenenFaturaId) return;
   $("subeSorDugmeler").innerHTML = SUBE_IDLERI.map(id =>
     '<button type="button" class="btn btn-primary" onclick="subeSecildi(\'' + id + '\')">' + esc(subeler[id]) + '</button>').join("");
   $("subeSorNot").innerText = aktifKalemler.length ? "Listedeki " + aktifKalemler.length + " kalem seçtiğiniz şubeye kaydedilecek." : "";
@@ -359,7 +378,9 @@ async function profileYukle(user) {
     $("aktifKullaniciTag").innerText = "👤 " + aktifKullanici.ad;
     $("personelAd").value = aktifKullanici.ad;
     portalYetkiAyarla(aktifKullanici.rol);
+    await sureliBekle(subeSecimiDene(), 2500);   // yavaş internette giriş beklemesin
     arayuzuSubeVeYetkiyeGoreKur();
+    if (!tumSube() && $("sayimSube")) $("sayimSube").value = aktifKullanici.subeId;   // önceki kullanıcının seçimi kalmasın
     $("loginSifre").value = "";
     $("loginHata").style.display = "none";
     sesButonuGuncelle();
@@ -402,6 +423,8 @@ auth.onAuthStateChanged(user => {
     sonMetaSurum = -1;
     urunKovalarOturumdaCekildi = false;
     urunListeId = listeSubesi = "";
+    subeSorulacak = false;
+    subeSorKapat();
     urunMeta = null;
     listeBellek = {};
     subeFiltre = "";
@@ -608,7 +631,7 @@ function sayimSekmeDegis(t) {
   if (!isAktif) {
     kameraKapat();
     personelGecmisFaturalariGuncelle();
-  }
+  } else if (subeSorulacak) { sayimListesiniAc(); subeSor(); }
 }
 
 /* KAYITSIZ ÜRÜNLER */
@@ -1028,10 +1051,10 @@ function kovalardanUrunler(snap) {
 const ANA_SUBE = "hatip";
 let urunListeId = "";        // şu an açık olan (urunler içindeki) liste
 let urunMeta = null;         // meta/urunListesi belgesinin son hali
-let listeSubesi = "";        // yalnız Tüm Şubeler yetkilisi: listesi açılan şube
+let listeSubesi = "";        // listesi açılan şube: Tüm Şubeler yetkilisi ya da Mal Alım'da öteki şubeyi seçen personel
 let listeBellek = {};        // kimlik → {surum, urunler}: öteki şubenin listesi (yönetici faturalara bakarken)
 let subeListesiKuruluyor = false;
-function urunSubesi() { return tumSube() ? listeSubesi || aktifSayimSubesi() : (aktifKullanici ? aktifKullanici.subeId : ""); }
+function urunSubesi() { return aktifKullanici ? (subeSecebilir() && listeSubesi) || kullaniciSubesi() : ""; }
 function subeListeId(sube) { return urunMeta && urunMeta.subeListe && urunMeta.subeListe[sube] === true ? sube : ""; }
 function subeListesiVar() { return SUBE_IDLERI.some(subeListeId); }
 function istenenListe() { return subeListeId(urunSubesi()); }
@@ -1069,9 +1092,9 @@ async function urunListesiniEsitle(yalnizCihaz) {
   if (await urunDegisenleriCek(id)) return;
   await urunKovalariCek(sonMetaSurum >= 0 ? sonMetaSurum : urunSurum, false);
 }
-// Tüm Şubeler yetkilisi: seçilen şubenin listesini açar. Liste hazırsa true döner.
+// Seçilen şubenin listesini açar. Liste hazırsa true döner.
 async function urunSubesiAyarla(sube) {
-  if (tumSube() && SUBE_IDLERI.includes(sube)) listeSubesi = sube;
+  if (subeSecebilir() && SUBE_IDLERI.includes(sube)) listeSubesi = sube;
   const id = istenenListe();
   sonMetaSurum = metaSurumu(id);
   urunListeSeciciCiz();
@@ -1084,9 +1107,14 @@ async function urunSubesiAyarla(sube) {
 }
 // Mal Alım'da: düzenlenen faturanın ya da seçili şubenin listesi.
 function sayimListesiniAc() {
-  if (!tumSube()) return;
+  if (!subeSecebilir()) return;
   const f = duzenlenenFaturaId && tumFaturalar[duzenlenenFaturaId];
   urunSubesiAyarla(f ? faturaSubeId(f) : aktifSayimSubesi());
+}
+// Şubeye bağlı personel Mal Alım'dan çıkınca ürün listesi kendi şubesine döner: Eksik ve Ürün Listesi bölümleri öteki şubenin listesiyle açılmasın.
+function kendiListemeDon() {
+  if (!aktifKullanici || tumSube() || !listeSubesi || listeSubesi === aktifKullanici.subeId) return;
+  urunSubesiAyarla(aktifKullanici.subeId);
 }
 // Yönetici iki şubenin faturasına da bakar: öteki şubenin listesi de cihaza alınır, "kayıtsız" işareti doğru şubeye göre konur.
 async function digerListeleriYukle() {
@@ -1110,7 +1138,7 @@ async function digerListeleriYukle() {
 }
 // Faturanın şubesindeki ürün adı. O şubenin listesi cihazda yoksa açık listeye bakılır.
 function subeUrunAdi(b, sube) {
-  const id = sube === undefined || !tumSube() ? urunListeId : subeListeId(sube), l = id === urunListeId ? null : (listeBellek[id] || {}).urunler;
+  const id = sube === undefined || !subeSecebilir() ? urunListeId : subeListeId(sube), l = id === urunListeId ? null : (listeBellek[id] || {}).urunler;
   if (!l) return urunAdi(b);
   b = String(b == null ? "" : b).trim();
   return l[b] || l[b.replace(/^0+/, "")] || l[b.padStart(13, "0")] || "";
@@ -2923,10 +2951,10 @@ async function taslakYukle() {
     if (s.exists) t = s.data();
   } catch (e) {}
   if (!t) t = Depo.oku("zumrut_taslak_" + aktifKullanici.id, null);
-  // Başka şubeye ait taslak (personelin şubesi değişmişse) bu kullanıcıya gösterilmez.
-  if (t && t.subeId && !tumSube() && t.subeId !== aktifKullanici.subeId) t = null;
-  if (t && t.subeId && tumSube() && $("sayimSube") && SUBE_IDLERI.includes(t.subeId)) $("sayimSube").value = t.subeId;
-  sayimListesiniAc();
+  // Başka şubeye ait taslak şubeye bağlı yöneticiye gösterilmez.
+  if (t && t.subeId && !subeSecebilir() && t.subeId !== aktifKullanici.subeId) t = null;
+  if (t && t.subeId && subeSecebilir() && $("sayimSube") && SUBE_IDLERI.includes(t.subeId)) $("sayimSube").value = t.subeId;
+  if (tumSube()) sayimListesiniAc();   // personelde liste Mal Alım'a girince açılır
   aktifKalemler = (t && t.kalemler) || [];
   $("faturaBaslik").value = (t && t.baslik) || "";
   $("siraNo").value = (t && t.sira) || (aktifKalemler.length + 1);
@@ -3755,7 +3783,7 @@ function arayuzuSubeVeYetkiyeGoreKur() {
   const tum = tumSube(), admin = aktifKullanici.rol === "admin";
   $("aktifKullaniciTag").innerText = "👤 " + aktifKullanici.ad + " · " + subeAdi(aktifKullanici.subeId);
   if ($("subeFiltreAlani")) $("subeFiltreAlani").style.display = tum ? "flex" : "none";
-  if ($("sayimSubeAlani")) $("sayimSubeAlani").style.display = tum ? "block" : "none";
+  if ($("sayimSubeAlani")) $("sayimSubeAlani").style.display = subeSecebilir() ? "block" : "none";
   if ($("yeniPersonelSube")) $("yeniPersonelSube").value = "osmangazi";
   if ($("subeAdlariKart")) $("subeAdlariKart").style.display = admin && tum ? "block" : "none";
   const goster = (id, acik) => { if ($(id)) $(id).style.display = acik ? "" : "none"; };

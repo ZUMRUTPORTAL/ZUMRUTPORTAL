@@ -1238,7 +1238,7 @@ async function altKaydet(cakisma) {
   if (!is || altSuruyor) return;
   const b = is.b, once = altKat[b], degisti = cakisma === "degisti";
   const ts = firebase.firestore.FieldValue.serverTimestamp(), kim = { uid: aktifKullanici.id, personel: aktifKullanici.ad || "", updatedAt: ts };
-  const kayit = Object.assign({ ad: is.ad, renk: is.renk, ortak: !!is.ortak, tamam: false, eskiBarkod: degisti ? is.eski : (once && once.eskiBarkod) || "", yeniBarkod: "", silindi: false, subeId: aktifSayimSubesi(), ekleyenUid: (once && once.ekleyenUid) || aktifKullanici.id }, kim);
+  const kayit = Object.assign({ ad: is.ad, renk: is.renk, ortak: !!is.ortak, tamam: false, eskiBarkod: degisti ? is.eski : (once && once.eskiBarkod) || "", yeniBarkod: "", silindi: false, subeId: kullaniciSubesi(), ekleyenUid: (once && once.ekleyenUid) || aktifKullanici.id }, kim);
   const w = db.batch();
   w.set(db.collection("altKat").doc(b), kayit);
   if (degisti) w.update(db.collection("altKat").doc(is.eski), Object.assign({ yeniBarkod: b }, kim));
@@ -1358,7 +1358,7 @@ async function altFotoKaydet() {
   if (altFotoSuruyor || !aktifKullanici) return;
   if (!altFotoYeni.on || !altFotoYeni.arka) { uyari("Önünün ve arkasının fotoğrafını çekin", true); return; }
   altFotoSuruyor = $("btnAltFotoKaydet").disabled = true;
-  const x = { ad: urunAdiSade($("altFotoAd").value), on: altFotoYeni.on, arka: altFotoYeni.arka, subeId: aktifSayimSubesi(), uid: aktifKullanici.id, personel: aktifKullanici.ad || "" };
+  const x = { ad: urunAdiSade($("altFotoAd").value), on: altFotoYeni.on, arka: altFotoYeni.arka, subeId: kullaniciSubesi(), uid: aktifKullanici.id, personel: aktifKullanici.ad || "" };
   try {
     const ref = db.collection("altFoto").doc();
     const s = await sureliBekle(ref.set(Object.assign({ createdAt: firebase.firestore.FieldValue.serverTimestamp() }, x)), 15000);

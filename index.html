@@ -2734,6 +2734,7 @@ function navAktifAyarla(id) {
 function portalAnaMenu() {
   if (typeof kameraKapat === 'function') kameraKapat();
   document.getElementById('portalMenu').style.display = 'block';
+  if (typeof kendiListemeDon === 'function') kendiListemeDon();
   if (typeof bolumKameraKapat === 'function') bolumKameraKapat();
   ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
   navAktifAyarla('navAnaMenu');
@@ -2749,6 +2750,7 @@ function portalBolumAc(bolum, altSekme) {
   }
   if (bolum === 'sigara' && (typeof aktifKullanici === 'undefined' || !aktifKullanici || aktifKullanici.rol !== 'admin')) return;
   if (bolum !== 'sayim' && typeof kameraKapat === 'function') kameraKapat();
+  if (bolum !== 'sayim' && typeof kendiListemeDon === 'function') kendiListemeDon();
   document.getElementById('portalMenu').style.display = 'none';
   document.getElementById('elemanEkrani').style.display = bolum === 'sayim' ? 'block' : 'none';
   document.getElementById('adminPaneli').style.display = bolum === 'yonetim' ? 'block' : 'none';
@@ -2766,16 +2768,17 @@ function portalBolumAc(bolum, altSekme) {
   if (bolum === 'sayim' && typeof sayimSekmeDegis === 'function') {
     sayimSekmeDegis(altSekme || 'aktif');
     if ((altSekme || 'aktif') === 'aktif' && typeof subeSor === 'function') { sayimListesiniAc(); subeSor(); }
+    else subeSorulacak = true;
   }
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261230-3"></script>
-<script src="katalog.js?v=20261230-3"></script>
-<script src="firebase-cloud.js?v=20261230-3"></script>
-<script src="bolumler.js?v=20261230-3"></script>
-<script src="alis-fiyat.js?v=20261230-3"></script>
-<script src="pdf-liste.js?v=20261230-3"></script>
-<script src="duyuru.js?v=20261230-3"></script>
+<script src="barkod-okuyucu.js?v=20261231-1"></script>
+<script src="katalog.js?v=20261231-1"></script>
+<script src="firebase-cloud.js?v=20261231-1"></script>
+<script src="bolumler.js?v=20261231-1"></script>
+<script src="alis-fiyat.js?v=20261231-1"></script>
+<script src="pdf-liste.js?v=20261231-1"></script>
+<script src="duyuru.js?v=20261231-1"></script>
 </body>
 </html>

@@ -17,6 +17,11 @@ service cloud.firestore {
    return !('subeId' in request.resource.data) ||
           (gecerliSube(request.resource.data.subeId) && (tumSube() || request.resource.data.subeId == mySube()));
   }
+  // Mal Alım (fatura, taslak, kayıtsız ürün bildirimi): personel iki şubede de mal alır, şubeyi kendisi seçer. Şubeye bağlı yönetici yalnız kendi şubesine yazar.
+  function subeSecimiUygun(){
+   return !('subeId' in request.resource.data) ||
+          (gecerliSube(request.resource.data.subeId) && (!isAdmin() || tumSube() || request.resource.data.subeId == mySube()));
+  }
   // Güncellemede subeId varsa geçerli olmalı ve belgede zaten varsa değişmemeli (şubesiz eski belgeye şube yazılabilir).
   function subeGuncellemesiUygun(){
    return !('subeId' in request.resource.data) ||
@@ -57,13 +62,16 @@ service cloud.firestore {
    allow delete: if false;
   }
 
+  // Uygulama bunu okuyabiliyorsa Mal Alım'da şube seçimine izin veren kurallar yayındadır. Belge yoktur, yalnız izin denenir.
+  match /kuralIsareti/{id} { allow get: if activeUser() && id == 'subeSecimi'; }
+
   match /invoices/{invoiceId} {
    // Personel yalnızca kendi kayıtlarını okur (şube alanı olsun olmasın). Yönetici: "Tüm Şubeler" ise hepsini, şubeye bağlıysa yalnızca kendi şubesini.
    allow read: if activeUser() && (
      resource.data.ownerUid == request.auth.uid ||
      (isAdmin() && (tumSube() || resource.data.subeId == mySube())));
    allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid
-     && subeYazimiUygun()
+     && subeSecimiUygun()
      && !('silindi' in request.resource.data);
    allow update: if activeUser() && request.resource.data.ownerUid == resource.data.ownerUid && subeGuncellemesiUygun() && (
      // Yönetici: tüm şubeler yöneticisi hepsini, şubeye bağlı yönetici yalnızca kendi şubesini günceller (çöpe alma/geri yükleme dahil).
@@ -81,13 +89,13 @@ service cloud.firestore {
    // Kendi taslağı her zaman okunur/yazılır (şubesiz eski taslak dahil); yönetici başkasının taslağında şube kuralına uyar.
    allow read: if activeUser() && (request.auth.uid == uid ||
      (isAdmin() && (resource == null || tumSube() || resource.data.get('subeId', 'osmangazi') == mySube())));
-   allow create, update: if activeUser() && (request.auth.uid == uid || isAdmin()) && subeYazimiUygun();
+   allow create, update: if activeUser() && (request.auth.uid == uid || isAdmin()) && subeSecimiUygun();
    allow delete: if activeUser() && (request.auth.uid == uid || isAdmin());
   }
 
   match /unlisted/{reportId} {
    allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid
-     && subeYazimiUygun()
+     && subeSecimiUygun()
      && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64
      && (!('fotoBase64' in request.resource.data) || request.resource.data.fotoBase64.size() < 900000);
    allow read: if isAdmin() && (tumSube() || resource.data.subeId == mySube());
