@@ -572,7 +572,7 @@ function urunDizini(satislar) {   // bütün listelerdeki ve hareket listesindek
   return [...m].map(([b, ad]) => { const t = altAd(b), tam = t && !aramaSade(ad).includes(aramaSade((altKat[b] || {}).renk || "")) ? ad + " " + altKat[b].renk : ad; return { b, ad: tam, s: " " + aramaSade(tam) }; });
 }
 const CESIT_SINIR = 40, CESIT_HEPSI = 150;   // adında "çeşit" yazanda satışı olmayanlar da listelenir
-/* l: Ana Eksik'teki açık kayıtlar; fiyat: barkod, şube → son alış; satislar: satisOzetleri ya da null.
+/* l: Ana Eksik'teki açık kayıtlar; fiyat: barkod, şube → son alış (KDV dahil; oranı bilinmiyorsa {haric: KDV hariç alış}); satislar: satisOzetleri ya da null.
    Ürünün satışı, onu eksik yazan şubelerin satışıdır; ikisi de yazdıysa toplamı, şube şube dökümü adının altındadır.
    → [{grup, satirlar: [{ad, alt, alis, a1, a3, cesit: [{ad, alis, a1, a3}], not}]}] */
 function anaListeHazirla(l, fiyat, satislar) {
@@ -690,8 +690,9 @@ function pdfDiz(gruplar, baslik, altBaslik, yazi, boyut) {
     if (s) l.push(s);
     return l.length ? l : [""];
   };
-  const P = boyut, KP = P * 0.84, SAT = P * 1.2, W3 = Math.max(en("99.999", "k", P), en("3 AY", "k", KP)) + 5, W1 = W3, WA = Math.max(en("9.999,99", "n", P), en("SON ALIŞ", "k", KP)) + 6, KUT = P * 0.82, ADX = KUT + 4, WAD = SUT - ADX - WA - W1 - W3 - 3;
-  const para = v => v === null || v === undefined || v === "" ? "–" : (+v).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), adet = v => v === null || v === undefined ? "–" : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString("tr-TR");
+  const ALIS_BASLIK = "KDV'Lİ ALIŞ", haricVar = gruplar.some(g => g.satirlar.some(s => [s].concat(s.cesit).some(x => x.alis && x.alis.haric !== undefined && (x !== s || !s.cesit.length))));
+  const P = boyut, KP = P * 0.84, SAT = P * 1.2, W3 = Math.max(en("99.999", "k", P), en("3 AY", "k", KP)) + 5, W1 = W3, WA = Math.max(en("9.999,99", "n", P), en(ALIS_BASLIK, "k", KP)) + 6, KUT = P * 0.82, ADX = KUT + 4, WAD = SUT - ADX - WA - W1 - W3 - 3;
+  const para = v => v === null || v === undefined || v === "" ? "–" : v.haric !== undefined ? "*" + para(v.haric) : (+v).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), adet = v => v === null || v === undefined ? "–" : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString("tr-TR");
   const bloklar = [];   // {h, ciz(x, y), yapisik: sonrakiyle aynı sütunda kalsın}
   const satir = (s, ic) => {
     const p = ic ? P * 0.94 : P, sh = p * 1.2, k = ic ? "n" : "k", x0 = ic ? 9 : 0, ad = kir(s.ad, k, p, WAD - x0), ekYazi = ic ? "" : [s.alt, s.not].filter(Boolean).join(" · "), sonEn = en(ad[ad.length - 1], k, p) + 5,
@@ -719,7 +720,7 @@ function pdfDiz(gruplar, baslik, altBaslik, yazi, boyut) {
     if (sut === 1) { sut = 0; c = []; sayfalar.push(c); } else sut = 1;
     const x = KEN + sut * (SUT + ORTA);
     y = A4.boy - UST; alt = DIP;
-    [["ÜRÜN", 0], ["SON ALIŞ", SUT - W3 - W1], ["1 AY", SUT - W3], ["3 AY", SUT]].forEach(([t, r], i) => c.push(["yazi", x + (i ? r - en(t, "k", KP) : ADX), y - KP, t, "k", KP, 0.3]));
+    [["ÜRÜN", 0], [ALIS_BASLIK, SUT - W3 - W1], ["1 AY", SUT - W3], ["3 AY", SUT]].forEach(([t, r], i) => c.push(["yazi", x + (i ? r - en(t, "k", KP) : ADX), y - KP, t, "k", KP, 0.3]));
     c.push(["cizgi", x, y - BY + 2, x + SUT, y - BY + 2, 0.8, 0.2]);
     y -= BY;
   };
@@ -737,6 +738,7 @@ function pdfDiz(gruplar, baslik, altBaslik, yazi, boyut) {
     const t = temiz(altBaslik), no = "Sayfa " + (i + 1) + " / " + sayfalar.length;
     s.push(["yazi", A4.en - KEN - en(t, "n", 8.5), A4.boy - 32, t, "n", 8.5, 0.3]);
     s.push(["yazi", A4.en - KEN - en(no, "n", 7.5), 11, no, "n", 7.5, 0.4]);
+    if (haricVar) s.push(["yazi", KEN, 11, "* KDV oranı bilinmiyor, alış KDV hariç yazıldı", "n", 7.5, 0.4]);
   });
   return { sayfalar, boyut };
 }
@@ -811,7 +813,9 @@ async function anaListePdf() {
     await digerListeleriYukle();
     const kimlikler = [...new Set(SUBE_IDLERI.map(subeListeId))], fiyatlar = {};
     for (const id of kimlikler) fiyatlar[id] = await fiyatlariOku(id);
-    const fiyat = (b, subeler_) => { for (const id of new Set(subeler_.map(subeListeId).concat(kimlikler))) { const f = fiyatlar[id][b] || fiyatlar[id][barkodCoz(b)]; if (f && f.a) return f.a; } return null; };
+    const kdvliBellek = new Map();   // Alış kayıtta KDV hariçtir, listeye KDV eklenmiş yazılır. Oran Excel'dekiyle aynı yerden gelir
+    const kdvli = (b, f) => { if (!kdvliBellek.has(f)) { const kdv = excelBilgisi(listedekiAd(b) || listedekiAd(barkodCoz(b)), f, b).kdv; kdvliBellek.set(f, typeof kdv === "number" ? f.a * (1 + kdv / 100) : { haric: f.a }); } return kdvliBellek.get(f); };
+    const fiyat = (b, subeler_) => { for (const id of new Set(subeler_.map(subeListeId).concat(kimlikler))) { const f = fiyatlar[id][b] || fiyatlar[id][barkodCoz(b)]; if (f && f.a) return kdvli(b, f); } return null; };
     const yazi = await pdfYazisiYukle(), t = new Date(), iki = n => String(n).padStart(2, "0");
     const gruplar = anaListeHazirla(l, fiyat, satislar), ad = "ANA EKSİK LİSTESİ", donem = o => gunYaz(o.bas) + " – " + gunYaz(o.son), dolu = Object.entries(satislar).filter(([, o]) => o.son), tekDonem = new Set(dolu.map(([, o]) => donem(o))).size === 1, alt = gunYaz(gunNo(t)) + " " + iki(t.getHours()) + ":" + iki(t.getMinutes()) + (dolu.length ? "  ·  Satışlar " + (tekDonem ? donem(dolu[0][1]) : dolu.map(([id, o]) => subeAdi(id) + " " + donem(o)).join(", ")) : "");
     const d = pdfSigdir(gruplar, ad, alt, yazi), dosya = pdfYaz(d.sayfalar, yazi, "Ana Eksik Listesi " + gunYaz(gunNo(t)));
