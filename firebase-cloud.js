@@ -1489,8 +1489,10 @@ function urunMetniniDoldur() {
 // Panelden tek ürün ekleme / Excel ile toplu ekleme: yalnızca verilen ürünleri yazar, diğerlerine dokunmaz.
 function gecerliBarkod(b) { return b.length > 0 && b.length <= 64 && !/[\/\s]/.test(b) && !/^__.*__$/.test(b); }
 
-async function urunleriBirlestir(yeni, islem, ozet, metaEk) {
-  const kovalar = urunleriKovala(yeni), idler = Object.keys(kovalar);
+async function urunleriBirlestir(yeni, islem, ozet, metaEk, silinecek = []) {   // silinecek: aynı işlemde listeden çıkan barkodlar
+  const yaz = Object.assign({}, yeni);
+  silinecek.forEach(b => { yaz[b] = firebase.firestore.FieldValue.delete(); });
+  const kovalar = urunleriKovala(yaz), idler = Object.keys(kovalar);
   if (!idler.length) return 0;
   await urunYaz(batch => {
     idler.forEach(id => {
@@ -1498,6 +1500,9 @@ async function urunleriBirlestir(yeni, islem, ozet, metaEk) {
     });
   }, islem || "urun_listesi", ozet || (Object.keys(yeni).length + " ürün eklendi / güncellendi"), "", metaEk);
   Object.assign(urunler, yeni);
+  silinecek.forEach(b => { delete urunler[b]; });
+  if (silinecek.length) urunOnbellegiKaydet();
+  urunIndeks = null;
   urunMetniniDoldur();
   if (typeof portalOzetCiz === "function") portalOzetCiz();
   return Object.keys(yeni).length;
@@ -1702,8 +1707,10 @@ function otomatikKdvAyikla(okunan, kayitli) {
 // Fiyatlar ürün listesinden ayrı tutulur: fiyatKovalari koleksiyonunu yalnızca yönetici okuyup yazabilir (firestore.rules).
 // Dosyada olmayan ürünün ya da boş hücrenin eski fiyatı korunur.
 // ekle(batch): aynı işlemde yazılacak başka kayıt varsa; ya hepsi yazılır ya hiçbiri.
-async function fiyatlariKaydet(fiyatlar, ekle) {   // açık listenin (şubenin) fiyatları
-  const kovalar = urunleriKovala(fiyatlar), liste = urunListeId;
+async function fiyatlariKaydet(fiyatlar, ekle, silinecek = []) {   // açık listenin (şubenin) fiyatları; silinecek: fiyatı kalkan barkodlar
+  const yaz = Object.assign({}, fiyatlar);
+  silinecek.forEach(b => { yaz[b] = firebase.firestore.FieldValue.delete(); });
+  const kovalar = urunleriKovala(yaz), liste = urunListeId;
   const batch = db.batch();
   if (ekle) ekle(batch);
   Object.keys(kovalar).forEach(id => {
@@ -2223,6 +2230,7 @@ function urunDosyaYukle(i) {
       const wb = excelMi ? excelOku(r.result) : XLSX.read(String(r.result || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
       const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
       const okunan = stokSatirlariniCoz(satirlar), yeni = okunan.urunler, atlanan = okunan.atlanan;
+      let silinen = [];   // yeni dosyada olmadığı için listeden çıkan barkodlar
       let degisen = 0;   // portaldan inen Excel'de satış fiyatı değiştirilmiş ürünler: yeniden indirilince ETIKET'li gelir
       if (okunan.bizim && aktifKullanici.rol === "admin") {
         const kayitli = await fiyatlariOku();
@@ -2245,14 +2253,23 @@ function urunDosyaYukle(i) {
           (olmayan ? listeAdi("") + "nde olup dosyada olmayan " + olmayan + " ürün bu şubede KAYITSIZ görünür.\n" : "") + listeAdi("") + " değişmez. Devam edilsin mi?")) return;
         await subeListesiKur(sube, okunan, f.name);
       } else {
-      if (!confirm("🏬 " + buyukAd(subeAdi(urunListeId || ANA_SUBE)) + " ŞUBESİNİN LİSTESİ\n" + toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + ".\nMevcut diğer ürünler silinmez. Devam edilsin mi?")) return;
-      await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi): " + f.name, birimFarki(okunan));
+      // Yöneticinin yüklediği dosya listenin yerine geçer: dosyada olmayan ürünler silinir. Personelin yüklediği yalnız ekler.
+      const olmayan = admin ? Object.keys(urunler).filter(b => yeni[b] === undefined) : [];
+      if (olmayan.length) {
+        const secim = await urunYukleSor(toplam, yeniSayi, guncel, fiyatli, atlanan, olmayan);
+        if (!secim) return;
+        if (sube !== urunSubesi() || istenenListe() !== urunListeId) { alert("Şube değişti, dosya yüklenmedi. Yeniden deneyin."); return; }
+        if (secim === "sil") silinen = olmayan;
+      } else if (!confirm("🏬 " + buyukAd(subeAdi(urunListeId || ANA_SUBE)) + " ŞUBESİNİN LİSTESİ\n" + toplam + " ürün bulundu: " + yeniSayi + " yeni, " + guncel + " adı güncellenecek, " + (fiyatli ? fiyatli + " üründe fiyat" + (admin ? "" : " (fiyatları yalnızca yönetici yükleyebilir)") : "fiyat sütunu yok") + (atlanan ? ", " + atlanan + " geçersiz barkod atlandı" : "") + ".\nBirim: " + kgSayi.length + " ürün KG, " + (toplam - kgSayi.length) + " ürün adet" + (kgSayi.length ? " (KG örnekleri: " + kgSayi.slice(0, 5).map(b => yeni[b]).join(", ") + ")" : "") + "." + (admin ? "" : "\nMevcut diğer ürünler silinmez.") + "\nDevam edilsin mi?")) return;
+      const birim = (birimFarki(okunan) || {}).birimEk || {};
+      silinen.forEach(b => { if (birimEk[b]) birim[b] = firebase.firestore.FieldValue.delete(); });
+      await urunleriBirlestir(yeni, "urun_excel", "Dosyadan " + toplam + " ürün yüklendi (" + yeniSayi + " yeni, " + guncel + " güncellendi" + (silinen.length ? ", dosyada olmayan " + silinen.length + " ürün silindi" : "") + "): " + f.name, Object.keys(birim).length ? { birimEk: birim } : undefined, silinen);
       }
       let fiyatSonuc = "";
-      if (fiyatli && admin) {
+      if ((fiyatli || silinen.length) && admin) {
         try {
-          await fiyatlariKaydet(okunan.fiyatlar);
-          fiyatSonuc = " (" + fiyatli + " fiyat)";
+          await fiyatlariKaydet(okunan.fiyatlar, null, silinen);
+          if (fiyatli) fiyatSonuc = " (" + fiyatli + " fiyat)";
         } catch (e) {
           alert("Ürünler yüklendi ama fiyatlar kaydedilemedi: " + hataMetni(e) + "\nFirebase Console'da güncel firestore.rules yayınlanmış olmalı.");
         }
@@ -2263,7 +2280,7 @@ function urunDosyaYukle(i) {
         Depo.yaz("zumrut_hizli_tarama", true);
         if ($("hizliTaramaModu")) $("hizliTaramaModu").checked = true;
       }
-      if (fiyatSonuc) alert("✅ " + toplam + " ürün ve " + fiyatli + " ürünün fiyatı kaydedildi." + (degisen ? "\n🏷️ " + degisen + " ürünün satış fiyatı değişti. Bugün indireceğiniz Excel'lerde yalnız bunların Özelkod-1'i ETIKET olur." : ""));
+      if (fiyatSonuc) alert("✅ " + toplam + " ürün ve " + fiyatli + " ürünün fiyatı kaydedildi." + (silinen.length ? "\n🗑️ Dosyada olmayan " + silinen.length + " eski ürün silindi." : "") + (degisen ? "\n🏷️ " + degisen + " ürünün satış fiyatı değişti. Bugün indireceğiniz Excel'lerde yalnız bunların Özelkod-1'i ETIKET olur." : ""));
       else if (!fiyatli) alert("⚠️ " + toplam + " ürün kaydedildi ama dosyada fiyat sütunu bulunamadı; fiyat kaydedilmedi.");
       uyari("💾 " + (kur ? subeAdi(sube) + " listesi hazır: " + toplam + " ürün" : toplam + " ürün eklendi/güncellendi") + fiyatSonuc + ".\n⚡ Hızlı tarama açıldı", false, kur ? 3500 : undefined);
     } catch (e) {
@@ -2274,6 +2291,24 @@ function urunDosyaYukle(i) {
   };
   if (excelMi) r.readAsArrayBuffer(f); else r.readAsText(f, "utf-8");
 }
+
+/* Yeni liste eskinin yerine geçsin mi: silinecek ürünler gösterilir. → "sil", "ekle" (eskiler kalsın) ya da "" (vazgeç) */
+let urunYukleCevap = null;
+function urunYukleSor(toplam, yeniSayi, guncel, fiyatli, atlanan, olmayan) {
+  const n = x => x.toLocaleString("tr-TR"), eski = Object.keys(urunler).length, oran = olmayan.length / eski, riskli = oran > 0.1;
+  $("urunYukleBaslik").innerText = "🏬 " + subeAdi(urunListeId || ANA_SUBE) + " ürün listesi";
+  $("urunYukleYazi").innerText = "Dosyada " + n(toplam) + " ürün var: " + n(yeniSayi) + " yeni, " + n(guncel) + " adı değişecek" + (fiyatli ? "" : ", ⚠️ fiyat sütunu yok") + (atlanan ? ", " + n(atlanan) + " geçersiz barkod atlandı" : "") + ".\nEski listede olup dosyada olmayan " + n(olmayan.length) + " ürün fiyatıyla birlikte silinecek.";
+  $("urunYukleRisk").style.display = riskli ? "block" : "none";
+  $("urunYukleRisk").innerText = riskli ? "⚠️ Eski listenin %" + Math.round(oran * 100) + "'i silinecek. Dosya eksik ya da başka şubenin olabilir, kontrol edin." : "";
+  $("urunYukleListe").innerHTML = olmayan.slice(0, 300).map(b => esc(urunler[b]) + ' <small>' + esc(b.startsWith("BZ-") ? "barkodsuz" : b) + '</small>').join("<br>") + (olmayan.length > 300 ? "<br>… ve " + n(olmayan.length - 300) + " ürün daha" : "");
+  $("urunYukleDetay").open = false;
+  $("urunYukleSil").innerText = (riskli ? "🗑️ Eminim, " : "✅ Yeni listeyi koy, ") + n(olmayan.length) + " eski ürünü sil";
+  $("urunYukleSil").className = "btn " + (riskli ? "btn-danger" : "btn-success");
+  $("urunYukleModal").style.display = "flex";
+  if (urunYukleCevap) urunYukleCevap("");
+  return new Promise(tamam => { urunYukleCevap = tamam; });
+}
+function urunYukleSec(secim) { $("urunYukleModal").style.display = "none"; if (urunYukleCevap) { const t = urunYukleCevap; urunYukleCevap = null; t(secim); } }
 
 /* SES, KAMERA, HIZLI TARAMA VE BARKOD SAYIM */
 function sesButonuGuncelle() {

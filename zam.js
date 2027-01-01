@@ -180,6 +180,7 @@ function zamHesapla() {
 /* ---------- EKRAN ---------- */
 async function zamAc() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
+  zamDizin = {};   // ürün listesi değişmiş olabilir
   if (!zamSube || (!tumSube() && zamSube !== aktifKullanici.subeId)) zamSube = tumSube() ? SUBE_IDLERI[0] : aktifKullanici.subeId;
   if (!zam) { const o = await idbOku("zamListesi"); zamDuzen = (await idbOku("zamDuzen")) || {}; zam = zam || (o && Array.isArray(o.dosyalar) ? Object.assign(zamBos(), o) : zamBos()); }
   zamCiz();
