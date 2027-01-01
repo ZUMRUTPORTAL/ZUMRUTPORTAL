@@ -2558,6 +2558,7 @@ td {
       <h3>💾 Site Yedeği</h3>
       <div id="yedekSonBilgi" style="font-weight:700;"></div>
       <div class="not">Tek ZIP dosyası iner: şube şube fatura Excel ve XML'leri, tahsilat fotoğrafları ve PDF'leri, portaldaki bütün kayıtlar. Eksik Takibi ve Aşağı Kat fotoğrafları girmez.</div>
+      <div class="not">📂 Dosyayı bulmak için: telefonda Dosyalar uygulaması, bilgisayarda İndirilenler klasörü. Arama yerine <b>Zumrut_Yedek</b> yazın, sonunda günü ve saati vardır.</div>
       <button type="button" class="btn btn-success" id="btnYedekAl" onclick="yedekAl()">💾 Şimdi yedek al</button>
       <label class="izin-satir"><input type="checkbox" id="yedekOtomatik" onchange="yedekOtomatikDegis(this)"> Bu cihazda her gün portal ilk açıldığında kendiliğinden indir</label>
       <div id="yedekDurum" class="not" role="status" style="display:none;white-space:pre-line;font-weight:700;"></div>
@@ -2657,6 +2658,8 @@ td {
     <p id="excelHazirYazi"></p>
     <a id="excelHazirIndir" class="btn btn-success">⬇️ Excel'i indir</a>
     <button type="button" id="excelHazirPaylas" class="btn btn-info" onclick="excelHazirPaylas()">📤 Paylaş / Dosyalara kaydet</button>
+    <button type="button" id="excelHazirYer" class="btn btn-info" style="display:none" onclick="yedekYerSec()">📁 Klasör seçip kaydet</button>
+    <button type="button" id="excelHazirTemizle" class="btn btn-danger" style="display:none" onclick="yedekTemizle()">🧹 Dosyayı kaydettim, eski kayıtları sil</button>
     <button type="button" class="btn btn-gray" onclick="excelHazirKapat()">Kapat</button>
     <div class="not">İndirme kendiliğinden başlar. Başlamadıysa yeşil düğmeye basın.</div>
   </div>
@@ -2944,14 +2947,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270101-2"></script>
-<script src="katalog.js?v=20270101-2"></script>
-<script src="firebase-cloud.js?v=20270101-2"></script>
-<script src="bolumler.js?v=20270101-2"></script>
-<script src="alis-fiyat.js?v=20270101-2"></script>
-<script src="pdf-liste.js?v=20270101-2"></script>
-<script src="duyuru.js?v=20270101-2"></script>
-<script src="tahsilat.js?v=20270101-2"></script>
-<script src="yedek.js?v=20270101-2"></script>
+<script src="barkod-okuyucu.js?v=20270101-3"></script>
+<script src="katalog.js?v=20270101-3"></script>
+<script src="firebase-cloud.js?v=20270101-3"></script>
+<script src="bolumler.js?v=20270101-3"></script>
+<script src="alis-fiyat.js?v=20270101-3"></script>
+<script src="pdf-liste.js?v=20270101-3"></script>
+<script src="duyuru.js?v=20270101-3"></script>
+<script src="tahsilat.js?v=20270101-3"></script>
+<script src="yedek.js?v=20270101-3"></script>
 </body>
 </html>

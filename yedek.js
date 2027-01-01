@@ -4,7 +4,7 @@
    Eksik listesi, Ana Eksik, transferler, ürün listesi, fiyatlar, personel ve ayarlar hiçbir zaman silinmez. */
 const YEDEK_GUN = 15;
 const YEDEK_KOLEKSIYON = ["invoices", "tahsilat", "eksikler", "unlisted", "profiles", "meta", "productBuckets", "fiyatKovalari", "altKat", "sigaraDepo", "sigaraHareket", "mesajlar", "drafts"];
-let yedekSon = 0, yedekSuruyor = false, yedekZamanlayici = null;
+let yedekSon = 0, yedekSuruyor = false, yedekZamanlayici = null, yedekEskiler = null;   // yedekEskiler: {eski, ad, t} son inen yedeğin içindeki silinebilecek kayıtlar
 const yedekAlabilir = () => !!aktifKullanici && aktifKullanici.rol === "admin" && tumSube();
 
 const yedekDuz = v => v && typeof v.toMillis === "function" ? { __zaman: v.toMillis() } : Array.isArray(v) ? v.map(yedekDuz) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, yedekDuz(x)])) : v;
@@ -26,6 +26,7 @@ async function yedekAl(kendiliginden) {
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
   const durum = t => { $("yedekDurum").innerText = t; $("yedekDurum").style.display = "block"; };
   yedekSuruyor = $("btnYedekAl").disabled = $("yedekBant").disabled = true;
+  yedekEskiler = null;
   uyari("⏳ Yedek hazırlanıyor, sayfayı kapatmayın…", false, 60000);
   try {
     const t = new Date(), veri = {}, ham = {}, dosyalar = [], kod = new TextEncoder(), metin = (ad, m) => dosyalar.push({ ad, veri: kod.encode(m) });
@@ -58,6 +59,8 @@ async function yedekAl(kendiliginden) {
     metin("veriler.json", JSON.stringify({ surum: SURUM, zaman: t.getTime(), veri }));
     metin("OKU.txt", "ZÜMRÜT PORTAL YEDEĞİ\r\n" + t.toLocaleString("tr-TR") + "\r\n\r\nFaturalar: şube şube Excel, her fatura ayrı XML (" + faturalar.length + " fatura)\r\nTahsilat Dosyalari: fotoğraflar ve gün gün PDF (" + yedeklenen.size + " fotoğraf)\r\nveriler.json: portaldaki bütün kayıtlar (geri yükleme için)\r\n\r\nEksik Takibi ve Aşağı Kat fotoğrafları bu dosyada yoktur; portaldan da silinmez.\r\nBu dosyada fiyatlar ve personel bilgileri vardır, başkasıyla paylaşmayın.\r\n");
     const zip = zipYaz(dosyalar), ad = "Zumrut_Yedek_" + tarihYmd(t) + "_" + String(t.getHours()).padStart(2, "0") + String(t.getMinutes()).padStart(2, "0") + ".zip", mb = sayiYaz(Math.max(0.1, Math.round(zip.size / 104857.6) / 10));
+    excelHazirAc(zip, ad, faturalar.length + " fatura, " + yedeklenen.size + " tahsilat fotoğrafı, " + mb + " MB.\nDosyanın adı: " + ad + "\nTelefonda Dosyalar uygulamasında, bilgisayarda İndirilenler klasöründe." + (eksik.length ? "\n⚠️ " + eksik.length + " fotoğraf okunamadı, yedekte yok." : ""), "Yedek");
+    $("excelHazirYer").style.display = typeof window.showSaveFilePicker === "function" ? "" : "none";
     dosyaIndir(zip, ad);
     yedekSon = t.getTime();
     Depo.yaz("zumrut_yedek_son", yedekSon);
@@ -67,8 +70,7 @@ async function yedekAl(kendiliginden) {
     $("okunduUyari").style.display = "none";
     yedekCiz();
     const eski = eskiKayitlar(ham.invoices, ham.tahsilat.filter(x => yedeklenen.has(x.id)), Date.now());
-    if (eski.fatura.length || eski.tahsilat.length) await eskileriSil(eski, ad);
-    else uyari("💾 Yedek indirildi", false, 3000);
+    if (eski.fatura.length || eski.tahsilat.length) { yedekEskiler = { eski, ad, t: Date.now() }; $("excelHazirTemizle").style.display = ""; }   // silme ancak yönetici dosyayı kaydettiğini söyleyince sorulur
   } catch (e) {
     $("okunduUyari").style.display = "none";
     durum("❌ Yedek alınamadı: " + hataMetni(e) + " Hiçbir kayıt silinmedi.");
@@ -76,11 +78,30 @@ async function yedekAl(kendiliginden) {
   } finally { yedekSuruyor = $("btnYedekAl").disabled = $("yedekBant").disabled = false; }
 }
 
-/* Tarayıcı, dosyanın gerçekten kaydedildiğini bildirmez; silmeden önce yönetici dosyayı gördüğünü onaylar. */
+// Klasör seçtirebilen tarayıcıda (bilgisayar) yedeği istenen yere yazar
+async function yedekYerSec() {
+  if (!excelHazir) return;
+  const dosya = excelHazir.dosya;
+  try {
+    const yer = await window.showSaveFilePicker({ suggestedName: dosya.name }), w = await yer.createWritable();
+    await w.write(dosya); await w.close();
+    uyari("✅ Kaydedildi: " + yer.name, false, 3500);
+  } catch (e) { if (e.name !== "AbortError") alert("Kaydedilemedi: " + hataMetni(e)); }
+}
+async function yedekTemizle() {
+  const y = yedekEskiler;
+  if (!y || !yedekAlabilir() || yedekSuruyor) return;
+  if (Date.now() - y.t > 36e5) { yedekEskiler = null; excelHazirKapat(); alert("Bu yedeğin üstünden 1 saatten çok geçti. Silmek için yeniden yedek alın."); return; }
+  yedekSuruyor = $("btnYedekAl").disabled = $("yedekBant").disabled = $("excelHazirTemizle").disabled = true;
+  try { if (await eskileriSil(y.eski, y.ad)) { yedekEskiler = null; excelHazirKapat(); } }
+  catch (e) { $("okunduUyari").style.display = "none"; alert("Silme tamamlanamadı: " + hataMetni(e) + "\nSilinmeyen kayıtlar portalda duruyor, yedek dosyanızda hepsi var."); }
+  finally { yedekSuruyor = $("btnYedekAl").disabled = $("yedekBant").disabled = $("excelHazirTemizle").disabled = false; }
+}
+/* Tarayıcı, dosyanın gerçekten kaydedildiğini bildirmez; silmeden önce yönetici dosyayı gördüğünü onaylar. → silindiyse true */
 async function eskileriSil(eski, ad) {
   const nf = eski.fatura.length, nt = eski.tahsilat.length;
   const say = [nf ? nf + " fatura" : "", nt ? nt + " tahsilat fotoğrafı" : ""].filter(Boolean).join(" ve ");
-  if (!confirm("💾 Yedek indirildi: " + ad + "\n\nÖnce indirilenlere bakın, dosya orada mı?\n\n" + YEDEK_GUN + " günü geçen " + say + " portaldan KALICI olarak silinecek. Geri alınamaz, yalnız bu yedekte kalır.\n\nEksik listesi ve Ana Eksik'e dokunulmaz.\n\nTamam: sil     İptal: portalda kalsın")) { uyari("Yedek alındı, hiçbir kayıt silinmedi", false, 3500); return; }
+  if (!confirm("💾 Yedek indirildi: " + ad + "\n\nÖnce indirilenlere bakın, dosya orada mı?\n\n" + YEDEK_GUN + " günü geçen " + say + " portaldan KALICI olarak silinecek. Geri alınamaz, yalnız bu yedekte kalır.\n\nEksik listesi ve Ana Eksik'e dokunulmaz.\n\nTamam: sil     İptal: portalda kalsın")) { uyari("Yedek alındı, hiçbir kayıt silinmedi", false, 3500); return false; }
   let silinen = 0, atlanan = 0;
   for (const f of eski.fatura) {
     const s = await db.collection("invoices").doc(f.id).get({ source: "server" });
@@ -102,6 +123,7 @@ async function eskileriSil(eski, ad) {
   $("yedekDurum").innerText += "\n🧹 " + silinen + " fatura ve " + nt + " tahsilat fotoğrafı portaldan silindi." + (atlanan ? " " + atlanan + " fatura yedekten sonra değiştiği için duruyor." : "");
   uyari("🧹 Eski kayıtlar silindi", false, 3500);
   yedekCiz();
+  return true;
 }
 
 const yedekBugun = () => !!yedekSon && tarihYmd(new Date(yedekSon)) === tarihYmd(new Date());
@@ -116,7 +138,7 @@ function yedekCiz() {
 }
 function yedekOtomatikDegis(kutu) { Depo.yaz("zumrut_yedek_oto", kutu.checked); if (kutu.checked && !yedekBugun()) yedekAl(true); }
 
-function yedekSifirla() { clearTimeout(yedekZamanlayici); yedekSon = 0; if ($("yedekBant")) { $("yedekBant").style.display = "none"; $("yedekDurum").style.display = "none"; } }
+function yedekSifirla() { clearTimeout(yedekZamanlayici); yedekSon = 0; yedekEskiler = null; if (excelHazir) excelHazirKapat(); if ($("yedekBant")) { $("yedekBant").style.display = "none"; $("yedekDurum").style.display = "none"; } }
 function yedekBaslat() {
   $("btnTabYedek").style.display = yedekAlabilir() ? "" : "none";
   if (!yedekAlabilir()) return;

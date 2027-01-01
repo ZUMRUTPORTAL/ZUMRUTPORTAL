@@ -3579,16 +3579,17 @@ async function seciliExcelIndir(kimlikler) {   // kimlikler verilmezse ekranda i
 }
 /* Telefonlar fiyatlar okunduktan sonra kendiliğinden başlayan indirmeyi engelleyebiliyor: dosya pencerede de durur, dokununca iner ya da paylaşılır. */
 let excelHazir = null;   // {url, dosya}
-function excelHazirAc(blob, ad, yazi, tur) {   // tur: "Excel" (verilmezse) ya da "PDF"
+function excelHazirAc(blob, ad, yazi, tur) {   // tur: "Excel" (verilmezse), "PDF" ya da "Yedek" (düğmelerini yedek.js açar)
   excelHazirKapat();
   tur = tur || "Excel";
   $("excelHazirBaslik").innerText = "✅ " + tur + " hazır";
-  $("excelHazirIndir").innerText = "⬇️ " + tur + "'i indir";
+  $("excelHazirIndir").innerText = "⬇️ " + (tur === "Yedek" ? "Yedeği" : tur + "'i") + " indir";
   const dosya = new File([blob], ad, { type: blob.type }), url = URL.createObjectURL(blob);
   excelHazir = { url, dosya };
   $("excelHazirYazi").innerText = yazi;
   $("excelHazirIndir").href = url; $("excelHazirIndir").download = ad;
   $("excelHazirPaylas").style.display = navigator.canShare && navigator.canShare({ files: [dosya] }) ? "" : "none";
+  $("excelHazirYer").style.display = $("excelHazirTemizle").style.display = "none";
   $("excelHazirModal").style.display = "flex";
 }
 function excelHazirPaylas() { if (excelHazir) navigator.share({ files: [excelHazir.dosya], title: excelHazir.dosya.name }).catch(() => {}); }   // vazgeçilirse sessiz
