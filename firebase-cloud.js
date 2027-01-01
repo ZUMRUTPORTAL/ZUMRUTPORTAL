@@ -3579,8 +3579,11 @@ async function seciliExcelIndir(kimlikler) {   // kimlikler verilmezse ekranda i
 }
 /* Telefonlar fiyatlar okunduktan sonra kendiliğinden başlayan indirmeyi engelleyebiliyor: dosya pencerede de durur, dokununca iner ya da paylaşılır. */
 let excelHazir = null;   // {url, dosya}
-function excelHazirAc(blob, ad, yazi) {
+function excelHazirAc(blob, ad, yazi, tur) {   // tur: "Excel" (verilmezse) ya da "PDF"
   excelHazirKapat();
+  tur = tur || "Excel";
+  $("excelHazirBaslik").innerText = "✅ " + tur + " hazır";
+  $("excelHazirIndir").innerText = "⬇️ " + tur + "'i indir";
   const dosya = new File([blob], ad, { type: blob.type }), url = URL.createObjectURL(blob);
   excelHazir = { url, dosya };
   $("excelHazirYazi").innerText = yazi;

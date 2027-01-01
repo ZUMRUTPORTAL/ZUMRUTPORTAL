@@ -798,13 +798,16 @@ async function anaListePdf() {
   const l = eksikler.filter(x => x.durum === "acik" && x.ana);
   if (!anaGruplari(l).some(g => !g.every(x => x.alindi))) { alert("Ana Eksik listesinde alınacak ürün yok."); return; }
   anaPdfHazirlaniyor = $("btnAnaPdf").disabled = true;
+  uyari("⏳ PDF hazırlanıyor…", false, 20000);
   try {
     const satislar = await satisOku(true), bugun = Date.now(), gunluk = o => Math.floor((bugun - o.t) / 864e5);
     hareketBilgisiCiz();
     const isteyen = SUBE_IDLERI.filter(id => l.some(x => x.subeId === id && !x.alindi)), ortak = satislar[""];
     const yok = ortak ? [] : isteyen.filter(id => !satislar[id]), eski = ortak ? (gunluk(ortak) >= 2 ? ["Hareket listesi " + gunluk(ortak) + " gün"] : []) : isteyen.filter(id => satislar[id] && gunluk(satislar[id]) >= 2).map(id => subeAdi(id) + " hareket listesi " + gunluk(satislar[id]) + " gün");
-    if (yok.length && !confirm(yok.map(subeAdi).join(" ve ") + " hareket listesi yüklenmemiş. " + (yok.length < isteyen.length ? "O şubenin" : "Bütün") + " satış adetleri boş inecek. Yine de indirilsin mi?")) return;
-    if (eski.length && !confirm(eski.join(", ") + " önce yüklenmiş. Satış adetleri o güne ait olacak. Yine de indirilsin mi?")) return;
+    // Soru sorulmaz (telefon soruyu engellerse PDF hiç inmiyordu): eksik ya da eski liste "PDF hazır" penceresinde yazar
+    const notlar = [];
+    if (yok.length) notlar.push("⚠️ " + yok.map(subeAdi).join(" ve ") + " hareket listesi yüklenmemiş, " + (yok.length < isteyen.length ? "o şubenin" : "bütün") + " satış adetleri boş.");
+    if (eski.length) notlar.push("⚠️ " + eski.join(", ") + " önce yüklenmiş, satış adetleri o güne ait.");
     await digerListeleriYukle();
     const kimlikler = [...new Set(SUBE_IDLERI.map(subeListeId))], fiyatlar = {};
     for (const id of kimlikler) fiyatlar[id] = await fiyatlariOku(id);
@@ -812,9 +815,11 @@ async function anaListePdf() {
     const yazi = await pdfYazisiYukle(), t = new Date(), iki = n => String(n).padStart(2, "0");
     const gruplar = anaListeHazirla(l, fiyat, satislar), ad = "ANA EKSİK LİSTESİ", donem = o => gunYaz(o.bas) + " – " + gunYaz(o.son), dolu = Object.entries(satislar).filter(([, o]) => o.son), tekDonem = new Set(dolu.map(([, o]) => donem(o))).size === 1, alt = gunYaz(gunNo(t)) + " " + iki(t.getHours()) + ":" + iki(t.getMinutes()) + (dolu.length ? "  ·  Satışlar " + (tekDonem ? donem(dolu[0][1]) : dolu.map(([id, o]) => subeAdi(id) + " " + donem(o)).join(", ")) : "");
     const d = pdfSigdir(gruplar, ad, alt, yazi), dosya = pdfYaz(d.sayfalar, yazi, "Ana Eksik Listesi " + gunYaz(gunNo(t)));
-    dosyaIndir(new Blob([dosya], { type: "application/pdf" }), "Ana_Eksik_" + tarihYmd(t) + ".pdf");
-    uyari("📄 PDF indirildi: " + d.sayfalar.length + " sayfa");
-  } catch (e) { alert("PDF hazırlanamadı: " + bolumHatasi(e)); }
+    const blob = new Blob([dosya], { type: "application/pdf" }), dosyaAdi = "Ana_Eksik_" + tarihYmd(t) + ".pdf";
+    $("okunduUyari").style.display = "none";
+    excelHazirAc(blob, dosyaAdi, ["Ana Eksik listesi, " + d.sayfalar.length + " sayfa."].concat(notlar).join("\n"), "PDF");
+    dosyaIndir(blob, dosyaAdi);
+  } catch (e) { uyari("PDF hazırlanamadı", true); alert("PDF hazırlanamadı: " + bolumHatasi(e)); }
   finally { anaPdfHazirlaniyor = $("btnAnaPdf").disabled = false; }
 }
 function dosyaIndir(blob, ad) {
