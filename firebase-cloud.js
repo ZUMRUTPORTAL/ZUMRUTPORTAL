@@ -3619,7 +3619,7 @@ function topluSilPanelDegistir(zorlaAcik) {
   if (acilacak) {
     hizliTarihIsaretle();
     topluSilListesiCiz();
-    panel.scrollIntoView({ block: "start", behavior: "smooth" });
+    panel.scrollIntoView({ block: "start", behavior: "instant" });   // yumuşak kayma, hemen işaretleme yapılınca yarıda kalıyordu
   } else {
     seciliFaturaIdler.clear();
     if ($("topluSeciliSayac")) $("topluSeciliSayac").innerText = "0";
