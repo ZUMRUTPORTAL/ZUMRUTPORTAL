@@ -59,6 +59,8 @@ function hareketTuru(v) {
 const gunSayisi = g => new Date(Math.floor(g / 10000), Math.floor(g / 100) % 100 - 1, g % 100);
 const gunNo = d => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 const gunYaz = g => g ? String(g % 100).padStart(2, "0") + "." + String(Math.floor(g / 100) % 100).padStart(2, "0") + "." + Math.floor(g / 10000) : "";
+const gunGeri = (son, g) => son ? Math.round((gunSayisi(g) - gunSayisi(son)) / 864e5) : 0;   // son, g gününden kaç gün geride
+const satisEski = o => !!o && o.son > 0 && gunGeri(o.son, gunNo(new Date())) > 7;   // listedeki son satış bir haftadan eski
 function ayGeri(g, n) {   // 31 Mart'tan bir ay geri: 28 Şubat
   const d = gunSayisi(g), a = new Date(d.getFullYear(), d.getMonth() - n, 1), son = new Date(a.getFullYear(), a.getMonth() + 1, 0).getDate();
   return gunNo(new Date(a.getFullYear(), a.getMonth(), Math.min(d.getDate(), son)));
@@ -315,9 +317,9 @@ function hareketBilgisiCiz() {
   const ac = !!aktifKullanici && aktifKullanici.rol === "admin" && eksikFiltre === "ana";
   k.style.display = ac ? "" : "none";
   if (!ac) return;
-  const donem = o => kisaZaman(o.t) + " yüklendi" + (o.son ? " · satışlar " + gunYaz(o.bas) + " – " + gunYaz(o.son) : "");
+  const donem = o => kisaZaman(o.t) + " yüklendi" + (o.son ? " · satışlar " + gunYaz(o.bas) + " – " + gunYaz(o.son) : "") + (satisEski(o) ? ". Satışlar eski, yenisini yükleyin." : "");
   $("hareketSubeler").innerHTML = topluSubeleri().map(id => '<div><button type="button" class="btn sube-' + id + '" onclick="hareketDosyaSec(\'' + id + '\')">📊 ' + esc(subeAdi(id)) + ' hareket listesi yükle</button><div class="not">' +
-    (!satisOkundu ? "Yükleniyor…" : satisOzetleri[id] ? "✅ " + donem(satisOzetleri[id]) : "Henüz yüklenmedi") + '</div></div>').join("");
+    (!satisOkundu ? "Yükleniyor…" : satisOzetleri[id] ? (satisEski(satisOzetleri[id]) ? "⚠️ " : "✅ ") + donem(satisOzetleri[id]) : "Henüz yüklenmedi") + '</div></div>').join("");
   if (!satisOkundu) { $("hareketBilgi").innerText = ""; satisOku().then(hareketBilgisiCiz, e => { $("hareketBilgi").innerText = "Hareket listesi okunamadı: " + bolumHatasi(e); }); return; }
   $("hareketBilgi").innerText = satisOzetleri[""] ? "Şubelere ayrılmadan yüklenen ortak liste kullanılıyor (" + donem(satisOzetleri[""]) + "). Bir şubeninkini yükleyince yerine o geçer." : "";
 }
@@ -379,10 +381,12 @@ async function hareketDosyaSecildi(input) {
     const dosyalar = [];
     for (const f of l) {
       const tampon = await f.arrayBuffer(), wb = excelOku(tampon);
+      let sonSayfa = null;
       wb.SheetNames.forEach(s => {
         const satirlar = XLSX.utils.sheet_to_json(wb.Sheets[s], { header: 1, raw: true, defval: "" });
-        if (satirlar.length > 1) dosyalar.push({ ad: f.name + (wb.SheetNames.length > 1 ? " / " + s : ""), satirlar, k: hareketSutunlari(satirlar), donem: 3 });
+        if (satirlar.length > 1) dosyalar.push(sonSayfa = { ad: f.name + (wb.SheetNames.length > 1 ? " / " + s : ""), dosya: f.name, satirlar, k: hareketSutunlari(satirlar), donem: 3 });
       });
+      if (sonSayfa && sonSayfa.satirlar.length >= XLS_SATIR - 6 && sonSayfa.satirlar.length <= XLS_SATIR) sonSayfa.kesik = true;
     }
     if (!dosyalar.length) { alert("Dosyada satır bulunamadı."); return; }
     const kart = dosyalar.filter(d => stokKarti(d, dosyalar));
@@ -409,6 +413,18 @@ function hareketSutunSec(i, alan, v) {
 }
 function hareketDonemSec(i, v) { hareketYuk.dosyalar[i].donem = +v; hareketCiz(); }
 function hareketTurSec(i, acik) { const t = hareketYuk.turler[i]; t.isaret = acik ? hareketTuru(t.ad) || (/iade/.test(hareketBaslik(t.ad)) ? -1 : 1) : 0; hareketCiz(); }
+/* Dosya eksikse baştan söylenir: .xls dosyası 65.536 satırda kesilir, kesilen liste eski bir günde biter ve satışlar az görünür */
+const XLS_SATIR = 65536;
+function hareketEksikYaz(r) {
+  const bugun = gunNo(new Date()), geri = gunGeri(r.son, bugun), l = [], kesik = hareketYuk.dosyalar.filter(d => d.kesik), gun = (g, n) => { const d = gunSayisi(g); return gunNo(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+  const bas = ayGeri(bugun, 3), orta = gun(bas, Math.floor(gunGeri(bas, bugun) / 2)), nasil = "Programdan son 3 ayı iki parça alın: " + gunYaz(bas) + " – " + gunYaz(orta) + " ve " + gunYaz(gun(orta, 1)) + " – " + gunYaz(bugun) + ". Sonra iki dosyayı birlikte seçin.";
+  if (kesik.length) l.push("✂️ " + kesik.map(d => esc(d.ad)).join(", ") + " 65.536 satırda kesilmiş. Bu Excel türü (.xls) daha fazla satır almaz, sonraki satışlar dosyada yok. " + nasil);
+  if (geri > 3) l.push("⛔ Dosyadaki son satış " + gunYaz(r.son) + ", bugünden " + sayiYaz(geri) + " gün geride. Sonraki satışlar sayılmaz, 1 ay ve 3 ay adetleri eksik çıkar." + (kesik.length ? "" : " " + nasil));
+  const a = hareketYuk.dosyalar.filter(d => d.k.t >= 0 && d.dosya).map(d => { let ilk = 0, son = 0; for (let i = d.k.bas + 1; i < d.satirlar.length; i++) { const g = hareketGun((d.satirlar[i] || [])[d.k.t]); if (g && g <= bugun) { if (g > son) son = g; if (!ilk || g < ilk) ilk = g; } } return { ad: d.dosya, ilk, son }; }).filter(x => x.son);
+  const cakisan = a.find((x, i) => a.slice(i + 1).some(y => y.ad !== x.ad && x.ilk <= y.son && y.ilk <= x.son));
+  if (cakisan) l.push("⚠️ Seçtiğiniz dosyaların tarihleri çakışıyor, aynı günün satışı iki kez sayılır. Biri öbürünün bittiği günün ertesinden başlasın.");
+  return l.map(x => '<div class="bolum-hata" style="display:block">' + x + '</div>').join("");
+}
 function hareketCiz() {
   const { dosyalar, turler } = hareketYuk, eksik = dosyalar.some(d => d.k.m < 0 || (d.k.b < 0 && d.k.ad < 0 && d.k.kod < 0)), kodlu = dosyalar.some(d => d.k.b < 0 && d.k.kod >= 0);
   const sec = (i, k, alan, ad) => '<label class="hareket-sutun">' + ad + '<select onchange="hareketSutunSec(' + i + ',\'' + alan + '\',this.value)"><option value="-1">' + (alan === "tur" || alan === "t" || alan === "kod" ? "Yok" : "Seçin") + '</option>' +
@@ -422,7 +438,7 @@ function hareketCiz() {
     (turler.length ? '<h3>Satış sayılacak işlemler</h3>' + turler.slice(0, 30).map((t, i) => '<label class="hareket-tur"><input type="checkbox"' + (t.isaret ? " checked" : "") + ' onchange="hareketTurSec(' + i + ',this.checked)"> <span>' + esc(t.ad || "(boş)") + ' <small>' + sayiYaz(t.satir) + ' satır' + (t.isaret < 0 ? " · satıştan düşülür" : !t.isaret && !/alis|alim|giris|depo|transfer|sayim|fire|sarf|devir|uretim|virman|iade|iptal/.test(hareketBaslik(t.ad)) ? " · ⚠️ sayılmıyor, satışsa işaretleyin" : "") + '</small></span></label>').join("") :
       r && !dosyalar.every(d => hareketTek(d.k)) ? '<div class="bolum-hata" style="display:block">Dosyada satış ile alışı ayıran sütun yok. Bütün satırlar satış sayılıyor.</div>' : "") +
     (eksik ? '<div class="bolum-hata" style="display:block">Sütunlar bulunamadı. Yukarıdan ürün (barkod, stok kodu ya da ad) ve miktar sütunlarını seçin.</div>' :
-      '<h3>Sonuç</h3><div class="hareket-sonuc">' + (r.son ? "Dönem: <b>" + gunYaz(r.bas) + " – " + gunYaz(r.son) + "</b><br>" : "") + "Satışı olan ürün: <b>" + sayiYaz(ozet.length) + "</b>" +
+      hareketEksikYaz(r) + '<h3>Sonuç</h3><div class="hareket-sonuc">' + (r.son ? "Dönem: <b>" + gunYaz(r.bas) + " – " + gunYaz(r.son) + "</b><br>" : "") + "Satışı olan ürün: <b>" + sayiYaz(ozet.length) + "</b>" +
       (ozet.length ? '<table><tr><th>En çok satanlar</th><th>1 ay</th><th>3 ay</th></tr>' + ozet.slice(0, 5).map(([a, v]) => '<tr><td>' + esc(r.ad[a] || urunAdi(a) || a) + '</td><td>' + sayiYaz(v[0]) + '</td><td>' + sayiYaz(v[1]) + '</td></tr>').join("") + '</table>' : "") + '</div>' +
       (r.son && r.bas > ayGeri(r.son, 3) + 3 ? '<div class="bolum-hata" style="display:block">Dosya 3 aydan kısa: ilk hareket ' + gunYaz(r.bas) + '. 3 aylık satış eksik görünür.</div>' : "") + hareketAtlaYaz(r) +
       '<label class="hareket-sutun" style="display:block;margin-top:14px;">🔎 Bir ürünü kontrol et (ad, barkod ya da stok kodu)<input type="search" id="hareketAra" autocomplete="off" placeholder="Örn: bebelac 800" oninput="clearTimeout(hareketUrunBak.t);hareketUrunBak.t=setTimeout(hareketUrunBak,350)"></label><div id="hareketAraSonuc"></div>' + (kodlu ? hareketKodYaz(r) : "") + (es.length ? hareketEsYaz(es) : ""));
@@ -465,6 +481,8 @@ function hareketKodYaz(r) {
 async function hareketKaydet() {
   const r = hareketYuk && hareketYuk.sonuc;
   if (!r || eksikGidiyor) return;
+  const geri = gunGeri(r.son, gunNo(new Date()));
+  if (geri > 7 && !confirm("Bu dosyadaki son satış " + gunYaz(r.son) + ", bugünden " + geri + " gün geride. 1 ay ve 3 ay adetleri yanlış çıkar.\n\nYine de kaydedilsin mi?")) return;
   // Adıyla gelen satır eşleştiği ürünün barkoduna, aynı adlı birkaç barkod varsa ortak "#ad" anahtarına yazılır
   const satis = {}, ad = {}, es = {}, sube = hareketYuk.sube, eski = satisOzetleri[sube] || {}, kod = Object.assign({}, eski.kod, Object.fromEntries([...hareketYuk.kodBul.bulunan].filter(x => !hareketYuk.kodBul.adla.has(x[0]))));
   for (const a in r.satis) {
@@ -805,10 +823,12 @@ async function anaListePdf() {
     const satislar = await satisOku(true), bugun = Date.now(), gunluk = o => Math.floor((bugun - o.t) / 864e5);
     hareketBilgisiCiz();
     const isteyen = SUBE_IDLERI.filter(id => l.some(x => x.subeId === id && !x.alindi)), ortak = satislar[""];
-    const yok = ortak ? [] : isteyen.filter(id => !satislar[id]), eski = ortak ? (gunluk(ortak) >= 2 ? ["Hareket listesi " + gunluk(ortak) + " gün"] : []) : isteyen.filter(id => satislar[id] && gunluk(satislar[id]) >= 2).map(id => subeAdi(id) + " hareket listesi " + gunluk(satislar[id]) + " gün");
+    const yok = ortak ? [] : isteyen.filter(id => !satislar[id]), eski = ortak ? (gunluk(ortak) >= 2 && !satisEski(ortak) ? ["Hareket listesi " + gunluk(ortak) + " gün"] : []) : isteyen.filter(id => satislar[id] && !satisEski(satislar[id]) && gunluk(satislar[id]) >= 2).map(id => subeAdi(id) + " hareket listesi " + gunluk(satislar[id]) + " gün");
     // Soru sorulmaz (telefon soruyu engellerse PDF hiç inmiyordu): eksik ya da eski liste "PDF hazır" penceresinde yazar
     const notlar = [];
     if (yok.length) notlar.push("⚠️ " + yok.map(subeAdi).join(" ve ") + " hareket listesi yüklenmemiş, " + (yok.length < isteyen.length ? "o şubenin" : "bütün") + " satış adetleri boş.");
+    const bitmis = (ortak ? [""] : isteyen).filter(id => satisEski(satislar[id]));
+    if (bitmis.length) notlar.push("⚠️ " + bitmis.map(id => (id ? subeAdi(id) + " satışları " : "Satışlar ") + gunYaz(satislar[id].son) + " gününde bitiyor").join(", ") + ". Adetler eski, yeni hareket listesi yükleyin.");
     if (eski.length) notlar.push("⚠️ " + eski.join(", ") + " önce yüklenmiş, satış adetleri o güne ait.");
     await digerListeleriYukle();
     const kimlikler = [...new Set(SUBE_IDLERI.map(subeListeId))], fiyatlar = {};
