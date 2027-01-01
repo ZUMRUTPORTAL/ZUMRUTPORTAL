@@ -3628,7 +3628,9 @@ function excelHazirAc(blob, ad, yazi, tur) {   // tur: "Excel" (verilmezse), "PD
   excelHazir = { url, dosya };
   $("excelHazirYazi").innerText = yazi;
   $("excelHazirIndir").href = url; $("excelHazirIndir").download = ad;
-  $("excelHazirPaylas").style.display = navigator.canShare && navigator.canShare({ files: [dosya] }) ? "" : "none";
+  const paylasir = !!(navigator.canShare && navigator.canShare({ files: [dosya] }));
+  $("excelHazirPaylas").style.display = paylasir ? "" : "none";
+  $("excelHazirInmezse").innerText = "Yine inmezse " + (paylasir ? "“Paylaş / Dosyalara kaydet” düğmesine basın." : "portalı WhatsApp gibi bir uygulamanın içinden değil, Safari ya da Chrome'dan açın.");
   $("excelHazirYer").style.display = $("excelHazirTemizle").style.display = "none";
   $("excelHazirModal").style.display = "flex";
 }

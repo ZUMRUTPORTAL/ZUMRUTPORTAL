@@ -239,8 +239,22 @@ function zamSatirHtml(x) {
 const zamBenzerHtml = x => '<div class="zam-satir" data-b="' + esc(x.id) + '" data-k="' + esc(x.k) + '"><div><small>Listede</small><b>' + esc(x.ad) + '</b><small>Sende</small><b>' + esc(x.aday) + '</b></div><div class="row"><button type="button" class="btn btn-success" onclick="zamAdOnay(this,true)">✅ Aynı ürün</button><button type="button" class="btn btn-gray" onclick="zamAdOnay(this,false)">✖️ Değil</button></div></div>';
 function zamAdOnay(e, ayni) { const d = e.closest("[data-b]").dataset; zam.adlar[subeListeId(zamSube) + "|" + d.b] = ayni ? d.k : "-"; zamYaz(); zamCiz(); }
 const ZAM_GRUP = [["etiket", "🏷️ Etiket basılacak"], ["satilmamis", "😴 Kayıtlı ama 3 aydır satılmamış"], ["ayni", "✅ Satış fiyatın zaten aynı ya da daha yüksek"]];
+/* Fiyat yazıp hemen düğmeye basınca ekran o anda yeniden çizilirse parmağın altındaki düğme yok olur, basış boşa gider.
+   Bu yüzden yazı kutusundan gelen çizim, süren basış bitip düğme işini yapana kadar bekler. */
+let zamBasis = 0, zamCizSaat = 0;   // zamBasis: bu ana kadar süren bir basış var
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => { zamBasis = Date.now() + 3000; }, true);
+  ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => { zamBasis = Date.now() + 500; }, true));
+  document.addEventListener("click", () => { zamBasis = zamCizSaat ? Date.now() + 60 : 0; }, true);
+}
+function zamCizSonra() {
+  clearTimeout(zamCizSaat); zamCizSaat = 0;
+  if (Date.now() < zamBasis) zamCizSaat = setTimeout(zamCizSonra, 40); else zamCiz();
+}
 function zamCiz() {
+  clearTimeout(zamCizSaat); zamCizSaat = 0;
   if (!zam || !$("zamIcerik")) return;
+  const kutuda = document.activeElement, yazilan = kutuda && kutuda.matches("#zamIcerik input[type=text]") ? (kutuda.id ? "#" + kutuda.id : '#zamIcerik [data-b="' + CSS.escape(zamKimlik(kutuda)) + '"] .zam-fiyat input') : "";
   const subeler_ = tumSube() ? '<div class="tabs iki-sekme">' + SUBE_IDLERI.map(id => '<button type="button" class="' + (id === zamSube ? "active" : "") + '" onclick="zamSubeSec(\'' + id + '\')">' + esc(subeAdi(id)) + '</button>').join("") + '</div>' : "";
   const dosya = zam.dosyalar.map((d, i) => {
     const e = d.es, adi = k => d.kolonlar[k] ? d.kolonlar[k].ad : "yok", tamam = zamTamam(d), u = zamListeUrunleri(d), kodsuz = u.filter(x => !x.b).length;
@@ -258,9 +272,11 @@ function zamCiz() {
     (h.benzer.length ? '<details class="zam-grup" data-g="benzer"' + (zamAcikGrup.has("benzer") ? " open" : "") + '><summary>🔎 Adı benziyor, siz onaylayın <b>' + h.benzer.length + '</b></summary>' + (zamAcikGrup.has("benzer") ? h.benzer.slice(0, 200).map(zamBenzerHtml).join("") : "") + '</details>' : "") +
     ZAM_GRUP.map(([g, ad]) => { const l = h.l.filter(x => x.grup === g), acik = zamAcikGrup.has(g); return '<details class="zam-grup" data-g="' + g + '"' + (acik ? " open" : "") + '><summary>' + ad + ' <b>' + l.length + '</b></summary>' + (acik ? l.map(zamSatirHtml).join("") || '<div class="not">Bu bölümde ürün yok.</div>' : "") + '</details>'; }).join("") +
     (h.yok.length ? '<details class="zam-grup" data-g="yok"' + (zamAcikGrup.has("yok") ? " open" : "") + '><summary>🚫 ' + esc(subeAdi(zamSube)) + " şubesinde kaydı yok, etikete girmez <b>" + h.yok.length + '</b></summary><div class="zam-yok">' + h.yok.map(x => esc(x.ad) + ' <small>' + esc(x.b) + (x.kutu ? " · kutu/koli barkodu kayıtlı" : "") + '</small>').join("<br>") + '</div></details>' : "") +
-    '<div class="zam-alt"><button type="button" class="btn btn-success" id="btnZamEtiket" onclick="zamEtiketIndir()"' + (secili ? "" : " disabled") + '>🏷️ ' + esc(subeAdi(zamSube)) + ": " + secili + ' ürünün etiket Excel\'i</button></div>' +
+    '<div class="zam-alt"><button type="button" class="btn btn-success" id="btnZamEtiket" onclick="zamEtiketIndir()">🏷️ ' + esc(subeAdi(zamSube)) + ": " + secili + ' ürünün etiket Excel\'i</button></div>' +
     '<button type="button" class="btn btn-info" onclick="zamAnalizIndir()">📊 Analiz Excel\'i</button><label class="izin-satir"><input type="checkbox"' + (zam.alisYaz ? " checked" : "") + ' onchange="zam.alisYaz=this.checked;zamYaz()"> Etiket Excel\'ine yeni alış fiyatını da yaz (işaretlenmezse şimdiki alışın kalır)</label>';
   $("zamIcerik").querySelectorAll("details.zam-grup").forEach(d => d.addEventListener("toggle", () => { const g = d.dataset.g; if (d.open === zamAcikGrup.has(g)) return; d.open ? zamAcikGrup.add(g) : zamAcikGrup.delete(g); if (d.open && g !== "yok") zamCiz(); }));
+  const ayniKutu = yazilan && document.querySelector(yazilan);
+  if (ayniKutu) ayniKutu.focus({ preventScroll: true });   // sıradaki fiyat kutusuna geçilmişti, orada kalınır
 }
 function zamSubeSec(id) { zamSube = id; zamCokluSil = null; zamCiz(); }
 function zamKolon(i, k, v) {
@@ -272,13 +288,13 @@ function zamKolon(i, k, v) {
 }
 function zamIskonto(e) {
   if (iskontoCoz(e.value) === null) { alert("İskonto anlaşılmadı. Örnek: 10 ya da 5-3"); zamCiz(); return; }
-  zam.isk = String(e.value).trim(); zamYaz(); zamCiz();
+  zam.isk = String(e.value).trim(); zamYaz(); if (document.activeElement === e) e.blur(); zamCizSonra();
 }
 function zamFiyatYaz(b, e) {
   const v = alisSayi(e.value);
   if (e.value.trim() && !(v > 0)) { alert("Fiyat anlaşılmadı. Örnek: 99,95"); zamCiz(); return; }
   if (v > 0) { zam.fiyat[b] = v; zam.sec[zamSube + "|" + b] = true; } else { delete zam.fiyat[b]; delete zam.sec[zamSube + "|" + b]; }   // silinirse listedeki fiyata döner
-  zamYaz(); zamCiz();
+  zamYaz(); if (document.activeElement === e) e.blur(); zamCizSonra();
 }
 function zamSec(b, secili) {
   if (zamCokluSil) secili ? zamCokluSil.add(b) : zamCokluSil.delete(b); else { zam.sec[zamSube + "|" + b] = secili; zamYaz(); }
@@ -297,6 +313,9 @@ function zamDosyaKaldir(i) {
 
 /* ---------- EXCEL ---------- */
 function zamExcel(tablo, genislik, sayfa, ad, yazi) {
+  try { zamExcelYaz(tablo, genislik, sayfa, ad, yazi); } catch (e) { alert("Excel hazırlanamadı: " + hataMetni(e)); }   // sessiz kalmasın
+}
+function zamExcelYaz(tablo, genislik, sayfa, ad, yazi) {
   const ws = XLSX.utils.aoa_to_sheet(tablo), wb = XLSX.utils.book_new();
   ws["!cols"] = genislik.map(wch => ({ wch }));
   XLSX.utils.book_append_sheet(wb, ws, sayfa);
@@ -308,12 +327,14 @@ const zamDosyaAdi = ad => ad + "_" + dosyaAdiSade(subeAdi(zamSube)).replace(/ /g
 function zamEtiketIndir() {   // sütunlar Ürün Listesi'nden inen Excel'le aynı: etiket programı ve stok programı aynı düzeni okur
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
   const l = zamHesapla().l.filter(x => x.sec);
-  if (!l.length) { alert("Etikete girecek ürün işaretlenmemiş."); return; }
+  if (!l.length) { alert(subeAdi(zamSube) + " şubesinde etikete girecek işaretli ürün yok.\n\nListedeki raf fiyatı sizin satış fiyatınızla aynı ya da daha düşükse ürün kendiliğinden işaretlenmez. İstediğiniz ürünün kutusunu işaretleyin ya da yeni satış fiyatını yazın.\n\nBütün ürünleri görmek için Analiz Excel'ini indirin."); return; }
   zamExcel([STOK_BASLIKLARI].concat(l.map(x => stokSatiri(x.k, x.ad, Object.assign({}, x.f, { s: zamIki(x.yeniS) }, zam.alisYaz && x.yeniA ? { a: zamIki(x.yeniA) } : {}), true))), STOK_GENISLIK, "Etiket", zamDosyaAdi("Zam_Etiket"), l.length + " ürün, hepsi ETİKET işaretli. Satış fiyatları yeni, alış fiyatları " + (zam.alisYaz ? "yeni liste fiyatı (KDV hariç)." : "şimdiki alışın."));
 }
 function zamAnalizIndir() {
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
-  const l = zamHesapla().l, ad = Object.fromEntries(ZAM_GRUP.map(([g, a]) => [g, a.replace(/^\S+ /, "")])), y = v => v === null ? "" : v;
+  const l = zamHesapla().l;
+  if (!l.length) { alert("Bu listedeki ürünlerin hiçbiri " + subeAdi(zamSube) + " şubesinde kayıtlı değil, analiz edilecek ürün yok."); return; }
+  const ad = Object.fromEntries(ZAM_GRUP.map(([g, a]) => [g, a.replace(/^\S+ /, "")])), y = v => v === null ? "" : v;
   zamExcel([["Barkod", "Ürün Adı", "Durum", "Etiket", "Eski Satış", "Yeni Satış", "Satış Farkı %", "Eski Alış", "Yeni Alış", "Alış Farkı %", "Kar % Şimdi", "Kar % Satış Değişmezse", "Kar % Yeni Fiyatla", "Eski Kar İçin Satış", "1 Ay Satış", "3 Ay Satış", "Not"]].concat(l.map(x => [x.k, buyukAd(x.ad), ad[x.grup], x.sec ? "EVET" : "", y(x.eskiS), zamIki(x.yeniS), y(zamYuzde(x.yeniS, x.eskiS)), y(x.eskiA), zamIki(x.yeniA), y(zamYuzde(x.yeniA, x.eskiA)), ...x.kar, zamIki(x.koruyan), x.s ? x.s[0] : "", x.s ? x.s[1] : "", x.not])),
     [16, 40, 34, 8, 11, 11, 12, 11, 11, 12, 12, 20, 17, 18, 10, 10, 40], "Zam Analizi", zamDosyaAdi("Zam_Analizi"), l.length + " kayıtlı ürünün eski ve yeni fiyatı, kârı ve satışı. Alışlar KDV hariç.");
 }
