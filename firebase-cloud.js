@@ -1693,6 +1693,7 @@ function otomatikKdvAyikla(okunan, kayitli) {
   for (const b in okunan.fiyatlar) {
     const f = okunan.fiyatlar[b];
     if (f.k !== undefined && (okunan.eskiBicim || f.k === excelBilgisi(okunan.urunler[b], kayitli[b] || {}, b).kdv)) delete f.k;
+    if (f.k !== undefined && typeof (kayitli[b] || {}).kd === "number") f.kd = f.k;   // dosyada elle değiştirilen oran, fiyat ekranında seçilmiş olanın yerine geçer
     if (!Object.keys(f).length) delete okunan.fiyatlar[b];
   }
 }
@@ -3416,7 +3417,7 @@ function hizliTarihSec(t) {
   faturaListesiGuncelle();
 }
 function hizliTarihIsaretle() {
-  document.querySelectorAll("#hizliTarih button").forEach(d => {
+  document.querySelectorAll(".hizli-tarih button").forEach(d => {
     const [bas, bit] = hizliTarihAraligi(d.dataset.t);
     d.setAttribute("aria-pressed", $("faturaTarihBas").value === bas && $("faturaTarihBit").value === bit);
   });
@@ -3555,32 +3556,47 @@ async function personelFaturaSil() {
   } catch (e) { alert(hataMetni(e)); }
 }
 
-/* SEÇİLEN FATURALAR: toplu Excel, XML, sırayla fiyat girme, çöpe atma */
+/* SEÇİLEN FATURALAR: hepsine tek pencerede fiyat girme (alis-fiyat.js), toplu Excel, çöpe atma */
 function seciliFaturalar() { return filtrelenmisFaturalar().filter(x => seciliFaturaIdler.has(x[0])).map(x => x[1]); }
-async function seciliExcelIndir(kimlikler) {   // kimlikler verilmezse ekranda işaretli olanlar; her şube ayrı dosya
+async function seciliExcelIndir(kimlikler) {   // kimlikler verilmezse ekranda işaretli olanlar. Tek dosya: bütün faturaların ürünleri alt alta, her satırda faturası ve şubesi
   if (!aktifKullanici || aktifKullanici.rol !== "admin" || topluHazirlaniyor) return;
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi. İnterneti kontrol edip sayfayı yenileyin."); return; }
-  const l = (kimlikler ? kimlikler.map(id => tumFaturalar[id]).filter(Boolean) : seciliFaturalar()).filter(f => (f.kalemler || []).length).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
+  const sira = f => SUBE_IDLERI.indexOf(faturaSubeId(f));
+  const l = (kimlikler ? kimlikler.map(id => tumFaturalar[id]).filter(Boolean) : seciliFaturalar()).filter(f => (f.kalemler || []).length).sort((a, b) => sira(a) - sira(b) || faturaTarihi(a) - faturaTarihi(b));
   if (!l.length) { alert("Önce faturaları işaretleyin."); return; }
   topluHazirlaniyor = true;
   uyari("⏳ Excel hazırlanıyor…", false, 20000);
   try {
-    const fiyatlar = await faturaFiyatlari(l), subeler_ = SUBE_IDLERI.filter(id => l.some(f => faturaSubeId(f) === id));
-    for (let i = 0; i < subeler_.length; i++) {
-      const q = l.filter(f => faturaSubeId(f) === subeler_[i]), wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, kalemSayfasi(q.flatMap(f => satirlariHazirla(f, fiyatlar))), "Tüm Kalemler");
-      XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(q), "Fatura Özeti");
-      if (i) await new Promise(r => setTimeout(r, 900));   // art arda iki indirmede tarayıcı ikinciyi yutmasın
-      XLSX.writeFile(wb, "Secilen_" + buyukAd(subeAdi(subeler_[i])).replace(/[^A-Z0-9]+/g, "_") + "_" + q.length + "_fatura_" + tarihYmd(new Date()) + ".xlsx");
-    }
-    uyari("📦 " + l.length + " fatura indirildi" + (subeler_.length > 1 ? ", her şube ayrı Excel" : ""), false, 3500);
+    const fiyatlar = await faturaFiyatlari(l), satirlar = l.flatMap(f => satirlariHazirla(f, fiyatlar)), wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, kalemSayfasi(satirlar), "Tüm Kalemler");
+    XLSX.utils.book_append_sheet(wb, faturaOzetSayfasi(l), "Fatura Özeti");
+    const ad = "Secilen_" + l.length + "_fatura_" + tarihYmd(new Date()) + ".xlsx", blob = new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    $("okunduUyari").style.display = "none";
+    excelHazirAc(blob, ad, l.length + " faturanın " + satirlar.length + " ürünü alt alta, tek Excel'de.");
+    dosyaIndir(blob, ad);
   } catch (e) { uyari("Excel hazırlanamadı", true); alert("Excel hazırlanamadı: " + hataMetni(e)); }
   finally { topluHazirlaniyor = false; }
+}
+/* Telefonlar fiyatlar okunduktan sonra kendiliğinden başlayan indirmeyi engelleyebiliyor: dosya pencerede de durur, dokununca iner ya da paylaşılır. */
+let excelHazir = null;   // {url, dosya}
+function excelHazirAc(blob, ad, yazi) {
+  excelHazirKapat();
+  const dosya = new File([blob], ad, { type: blob.type }), url = URL.createObjectURL(blob);
+  excelHazir = { url, dosya };
+  $("excelHazirYazi").innerText = yazi;
+  $("excelHazirIndir").href = url; $("excelHazirIndir").download = ad;
+  $("excelHazirPaylas").style.display = navigator.canShare && navigator.canShare({ files: [dosya] }) ? "" : "none";
+  $("excelHazirModal").style.display = "flex";
+}
+function excelHazirPaylas() { if (excelHazir) navigator.share({ files: [excelHazir.dosya], title: excelHazir.dosya.name }).catch(() => {}); }   // vazgeçilirse sessiz
+function excelHazirKapat() {
+  $("excelHazirModal").style.display = "none";
+  if (excelHazir) { const u = excelHazir.url; excelHazir = null; setTimeout(() => URL.revokeObjectURL(u), 60000); }
 }
 function seciliFiyatGir() {
   const l = seciliFaturalar().filter(f => (f.kalemler || []).length).sort((a, b) => faturaTarihi(a) - faturaTarihi(b));
   if (!l.length) { alert("Önce faturaları işaretleyin."); return; }
-  alisSiraBaslat(l.map(f => f.id));
+  alisGirAc(l.map(f => f.id));
 }
 
 let seciliFaturaIdler = new Set();
@@ -3592,7 +3608,9 @@ function topluSilPanelDegistir(zorlaAcik) {
   const acilacak = typeof zorlaAcik === "boolean" ? zorlaAcik : panel.style.display !== "block";
   panel.style.display = acilacak ? "block" : "none";
   if (acilacak) {
+    hizliTarihIsaretle();
     topluSilListesiCiz();
+    panel.scrollIntoView({ block: "start", behavior: "smooth" });
   } else {
     seciliFaturaIdler.clear();
     if ($("topluSeciliSayac")) $("topluSeciliSayac").innerText = "0";
@@ -3622,7 +3640,7 @@ function topluSilListesiCiz(verilenRows) {
     return '<label class="bulk-row">' +
       '<input type="checkbox" data-id="' + esc(id) + '"' + checked + ' onchange="faturaSecimDegistir(this.dataset.id, this.checked)">' +
       '<span><b>' + esc(f.baslik || "(Başlıksız)") + '</b> — ' + esc(f.personel || "-") + '</span>' +
-      '<span class="bulk-meta">' + esc(f.tarih || "") + ' · ' + kSay + ' kalem / ' + toplamYaz(f.kalemler) + '</span>' +
+      '<span class="bulk-meta">' + subeEtiketi(faturaSubeId(f)) + " " + esc(f.tarih || "") + ' · ' + kSay + ' kalem / ' + toplamYaz(f.kalemler) + '</span>' +
     '</label>';
   }).join("");
 }
@@ -3723,7 +3741,7 @@ const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1
 function excelBilgisi(ad, f, barkod) {
   if (typeof urunCozumle !== "function") return { ad, marka: "", grup: "", kdv: f.k === undefined ? "" : f.k };
   const o = urunCozumle(ad || "", String(barkod || "")), manav = o.ana === GRUPSUZ && f.m === 1, olasi = manav ? 1 : o.olasi;
-  let kdv = o.kdv;
+  let kdv = typeof f.kd === "number" ? f.kd : o.kdv;   // kd: yöneticinin fiyat ekranında seçtiği oran (alis-fiyat.js), her şeyden önce gelir
   if (kdv === null) kdv = f.k || (olasi !== null ? olasi : o.ana === "KITAP" && f.k === 0 ? 0 : "");
   return { ad: buyukAd(ad), marka: o.marka, grup: manav ? "MEYVE SEBZE" : genelGrup(o.grup, o.ana, ad), kdv };
 }

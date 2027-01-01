@@ -1186,7 +1186,7 @@ td {
 #altFotoModal,
 #sigaraModal,
 #sigaraAdetModal,
-#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal, #alisModal, #anaDuzeltModal,
+#eksikSubeModal, #eksikVarModal, #hareketModal, #mesajModal, #alisModal, #anaDuzeltModal, #excelHazirModal,
 #eksikKoliModal,
 #epostaModal,
 #sifreModal {
@@ -1202,7 +1202,7 @@ td {
 }
 
 #sifreModal, #epostaModal, #eksikSubeModal { z-index: 1200; }
-#mesajModal { z-index: 1210; }
+#mesajModal, #excelHazirModal { z-index: 1210; }
 #resimOnizlemeModal { z-index: 1250; }
 
 .modal-kutu {
@@ -1301,9 +1301,11 @@ td {
   display: none;
   margin-top: 14px;
   padding: 14px;
-  background: #fff5f5;
-  border: 1px solid #fecaca;
+  background: #fffaf3;
+  border: 2px solid #c7782c;
   border-radius: 12px;
+  margin-bottom: 18px;
+  scroll-margin-top: 70px;
 }
 
 .bulk-toolbar {
@@ -1316,10 +1318,10 @@ td {
 }
 
 .bulk-list {
-  max-height: 260px;
+  max-height: 46vh;
   overflow-y: auto;
   background: #fff;
-  border: 1px solid #f1d5d5;
+  border: 1px solid #e5d3bf;
   border-radius: 9px;
 }
 
@@ -1327,11 +1329,12 @@ td {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  flex-wrap: wrap;
+  padding: 11px 12px;
   margin-top: 0;
   border-bottom: 1px solid #f3f4f6;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .bulk-row:last-child {
@@ -1339,13 +1342,15 @@ td {
 }
 
 .bulk-row:hover {
-  background: #fff8f8;
+  background: #fffaf3;
 }
 
+.bulk-row > span:first-of-type { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
+
 .bulk-row input[type="checkbox"] {
-  width: 17px;
-  height: 17px;
-  min-height: 17px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
   margin: 0;
   accent-color: var(--orbit-red);
   cursor: pointer;
@@ -1353,11 +1358,12 @@ td {
 }
 
 .bulk-meta {
-  font-size: 11px;
-  color: #6e7b87;
+  font-size: 12px;
+  color: #5b6874;
   margin-left: auto;
-  white-space: nowrap;
 }
+
+@media (max-width: 680px) { .bulk-meta { flex: 1 0 100%; margin-left: 34px; } }
 
 .orbit-nav button, .orbit-actions button, .orbit-actions .user-tag { white-space: nowrap; }
 .portal-tile .tile-badge { color: #fff; }
@@ -1485,7 +1491,11 @@ td {
 .ana-ciz small { display: block; color: #64748b; font-size: 13px; }
 .ana-duzelt { margin: 0 0 4px 40px; min-height: 36px; padding: 5px 12px; border: 1px solid #cbd5e1; border-radius: 9px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
 #anaDuzeltModal .modal-kutu { width: min(560px, 100%); max-width: none; max-height: 100%; overflow-y: auto; text-align: left; }
-#anaDuzeltOneri { max-height: 34vh; overflow-y: auto; margin-bottom: 12px; }
+#anaDuzeltOneri, #anaDuzeltCesit { max-height: 34vh; overflow-y: auto; margin-bottom: 12px; }
+#anaDuzeltCesit { max-height: 44vh; }
+#anaDuzeltCesitBas { font-size: 15px; }
+#anaDuzeltModal .oneri em { font-style: normal; font-weight: 700; color: #166534; }
+#btnAnaDuzelt { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -8px 14px #fff; }
 .ana-satir.cizili b { text-decoration: line-through; color: #64748b; }
 .ana-satir.cizili i { background: #178968; border-color: #178968; color: #fff; }
 .mesaj-yazi { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; text-align: left; color: #202c38; }
@@ -1564,6 +1574,28 @@ td {
 #alisModal .modal-kutu { width: min(1100px, 100%); max-width: none; max-height: none; margin: auto; display: flex; flex-direction: column; height: min(100%, 900px); padding: 16px; text-align: left; overflow: hidden; }
 #alisModal h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
 #alisListe { flex: 1; overflow-y: auto; margin: 10px -4px; padding: 0 4px; -webkit-overflow-scrolling: touch; }
+.alis-fatura { padding: 10px 12px; margin: 14px 0 8px; border-radius: 12px; background: #1f2937; color: #fff; }
+.alis-fatura:first-child { margin-top: 0; }
+.alis-fatura > b { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.alis-fatura > span, .alis-fatura-toplam { font-size: 13px; color: #d7dee6; }
+.alis-fatura-toplam b { color: #fff; }
+.alis-fatura-toplam .artti { color: #fca5a5; }
+.toplu-cubuk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border-top: 1px solid #d5dde5; background: #f8fafc; }
+.toplu-cubuk > b { flex: 1 0 100%; font-size: 15px; }
+.toplu-cubuk .btn { flex: 1 1 200px; width: auto; min-height: 48px; margin: 0; }
+.ana-cesit { margin: 0 0 6px 40px; line-height: 1.5; font-size: 13px; color: #475569; overflow-wrap: anywhere; }
+#anaDuzeltSecili { margin: 6px 0 12px; }
+#anaDuzeltSecili > b { display: block; margin-bottom: 6px; font-size: 14px; color: #166534; }
+.secili-urun { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px; border: 1px solid #86c7a4; border-radius: 10px; background: #f0faf4; }
+.secili-urun span { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.secili-urun small { display: block; color: #526070; }
+.secili-urun button { flex: none; width: 40px; min-height: 40px; border: 0; border-radius: 9px; background: #fee2e2; color: #b91c1c; font-size: 16px; font-weight: 800; cursor: pointer; }
+.oneri-liste .oneri[aria-pressed="true"] { border-color: #16a34a; background: #f0faf4; }
+.oneri-liste .oneri-hepsi { padding: 10px 12px; border: 1px dashed #94a3b8; border-radius: 10px; background: #f8fafc; color: #334155; font: inherit; font-size: 14px; font-weight: 700; text-align: left; cursor: pointer; }
+.barkod-ekle { display: flex; gap: 8px; align-items: stretch; }
+.barkod-ekle input { flex: 1; min-width: 0; width: auto; margin: 0; }
+#anaDuzeltModal .barkod-ekle { margin-bottom: 12px; }
+.barkod-ekle .btn { flex: none; width: auto; margin: 0; padding: 0 18px; }
 .alis-satir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; align-items: end; padding: 12px; margin-bottom: 10px; border: 1px solid #d5dde5; border-left: 5px solid #cbd5e1; border-radius: 12px; background: #fff; }
 .alis-satir.tamam { border-left-color: #16a34a; }
 .alis-satir.hatali { border-left-color: #dc2626; background: #fef2f2; }
@@ -1582,6 +1614,10 @@ td {
 .alis-satir input { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 17px; }
 .alis-koli { display: none; }
 .alis-satir.koli .alis-koli { display: block; }
+.alis-satir select { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 17px; }
+.alis-kdv { grid-column: 1 / -1; }
+.alis-satir.koli .alis-kdv { grid-column: auto; }
+#excelHazirModal .btn { display: block; margin-top: 10px; text-align: center; text-decoration: none; }
 .alis-birim { display: flex; min-height: 46px; align-items: center; }
 .alis-birim button { flex: 1; min-height: 46px; border: 1px solid #94a3b8; background: #fff; color: #334155; font-weight: 700; font-size: 15px; cursor: pointer; }
 .alis-birim button:first-child { border-radius: 10px 0 0 10px; }
@@ -1597,8 +1633,9 @@ td {
   #btnAlisExcel { grid-column: 1 / -1; }
 }
 @media (min-width: 900px) {
-  .alis-satir { grid-template-columns: 2.2fr 1.1fr 1.1fr .9fr 1fr 1.1fr 2.2fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
-  .alis-ad, .alis-net { grid-column: auto; }
+  .alis-fatura { position: sticky; top: 0; z-index: 2; }
+  .alis-satir { grid-template-columns: 2.1fr 1.1fr 1.1fr .9fr 1fr 1.1fr .8fr 2.3fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
+  .alis-ad, .alis-net, .alis-kdv { grid-column: auto; }
   .alis-koli { display: block; visibility: hidden; }   /* sütunlar kaymasın */
   .alis-satir.koli .alis-koli { visibility: visible; }
 }
@@ -2226,9 +2263,33 @@ td {
         <span class="action-group" style="margin-top:0;">
           <button class="btn-del" style="background:#1d6fd6;" onclick="adminFaturaDuzenle()">✏️ Düzenle</button>
           <button class="btn-del" onclick="faturaSil()">🗑️ Seçiliyi Çöpe At</button>
-          <button class="btn-del" style="background:#334155;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Fatura Seç (toplu işlem)</button>
+          <button class="btn-del" style="background:#c7782c;" id="btnTopluSilPanel" onclick="topluSilPanelDegistir()">☑️ Çoklu seç: fiyat gir, Excel indir</button>
         </span>
       </h3>
+
+      <div id="topluSilPanel" class="bulk-panel">
+        <div class="bulk-toolbar">
+          <div style="font-size:15px;font-weight:700;">☑️ Faturaları işaretleyin, sonra alttaki düğmelere basın</div>
+          <div class="hizli-tarih" role="group" aria-label="Listelenecek günler">
+            <button type="button" data-t="bugun" onclick="hizliTarihSec(this.dataset.t)">Bugün</button>
+            <button type="button" data-t="dun" onclick="hizliTarihSec(this.dataset.t)">Dün</button>
+            <button type="button" data-t="hafta" onclick="hizliTarihSec(this.dataset.t)">Son 7 gün</button>
+            <button type="button" data-t="ay" onclick="hizliTarihSec(this.dataset.t)">Bu ay</button>
+          </div>
+          <div class="action-group" style="margin-top:0;">
+            <button type="button" class="btn-del" style="background:#475569;" onclick="topluSilTumunuSec(true)">Tümünü Seç</button>
+            <button type="button" class="btn-del" style="background:#64748b;" onclick="topluSilTumunuSec(false)">Seçimi Temizle</button>
+            <button type="button" class="btn-del" style="background:#94a3b8;" onclick="topluSilPanelDegistir(false)">Kapat</button>
+          </div>
+        </div>
+        <div id="topluSilListesi" class="bulk-list"></div>
+        <div class="toplu-cubuk">
+          <b><span id="topluSeciliSayac">0</span> fatura seçili</b>
+          <button type="button" class="btn btn-warn" onclick="seciliFiyatGir()">💰 Seçilenlere fiyat gir</button>
+          <button type="button" class="btn btn-success" onclick="seciliExcelIndir()">📊 Seçilenleri Excel indir</button>
+          <button type="button" class="btn-del" id="btnTopluFaturaSil" onclick="topluFaturaSil()">🗑️ Seçilenleri Sil</button>
+        </div>
+      </div>
 
       <div class="toplu-kutu">
         <div class="toplu-bas">
@@ -2267,23 +2328,6 @@ td {
           <button type="button" data-t="hafta" onclick="hizliTarihSec(this.dataset.t)">Son 7 gün</button>
           <button type="button" data-t="ay" onclick="hizliTarihSec(this.dataset.t)">Bu ay</button>
         </div>
-      </div>
-
-      <div id="topluSilPanel" class="bulk-panel">
-        <div class="bulk-toolbar">
-          <div style="font-size:14px;font-weight:700;">☑️ Toplu işlem: aşağıdan faturaları işaretleyin</div>
-          <div class="action-group" style="margin-top:0;">
-            <button type="button" class="btn-del" style="background:#c7782c;" onclick="seciliFiyatGir()">💰 Seçilenlere fiyat gir</button>
-            <button type="button" class="btn-del" style="background:#178968;" onclick="seciliExcelIndir()">📊 Seçilenleri Excel indir</button>
-          </div>
-          <div class="action-group" style="margin-top:0;">
-            <button type="button" class="btn-del" style="background:#475569;" onclick="topluSilTumunuSec(true)">Tümünü Seç</button>
-            <button type="button" class="btn-del" style="background:#64748b;" onclick="topluSilTumunuSec(false)">Seçimi Temizle</button>
-            <button type="button" class="btn-del" style="background:#b91c1c;" id="btnTopluFaturaSil" onclick="topluFaturaSil()">🗑️ Seçilenleri Sil (<span id="topluSeciliSayac">0</span>)</button>
-            <button type="button" class="btn-del" style="background:#94a3b8;" onclick="topluSilPanelDegistir(false)">Kapat</button>
-          </div>
-        </div>
-        <div id="topluSilListesi" class="bulk-list"></div>
       </div>
 
       <label>Faturayı Seçin (en yeniden eskiye):</label>
@@ -2592,6 +2636,16 @@ td {
     <button class="btn btn-gray" onclick="mesajKapat()">Kapat</button>
   </div>
 </div>
+<div id="excelHazirModal" role="dialog" aria-modal="true" aria-labelledby="excelHazirBaslik">
+  <div class="modal-kutu">
+    <h2 id="excelHazirBaslik">✅ Excel hazır</h2>
+    <p id="excelHazirYazi"></p>
+    <a id="excelHazirIndir" class="btn btn-success">⬇️ Excel'i indir</a>
+    <button type="button" id="excelHazirPaylas" class="btn btn-info" onclick="excelHazirPaylas()">📤 Paylaş / Dosyalara kaydet</button>
+    <button type="button" class="btn btn-gray" onclick="excelHazirKapat()">Kapat</button>
+    <div class="not">İndirme kendiliğinden başlar. Başlamadıysa yeşil düğmeye basın.</div>
+  </div>
+</div>
 <div id="alisModal" role="dialog" aria-modal="true" aria-labelledby="alisBaslik">
   <div class="modal-kutu">
     <h2 id="alisBaslik">💰 Alış ve satış fiyatları</h2>
@@ -2611,11 +2665,18 @@ td {
     <div id="anaDuzeltEski" class="not"></div>
     <label for="anaDuzeltAra">Ürün ara (ad ya da barkod)</label>
     <input type="search" id="anaDuzeltAra" autocomplete="off" oninput="anaDuzeltAraYaz()">
+    <div class="not">Birden çok ürün seçebilirsiniz: dokunduğunuz işaretlenir, satışları toplanır.</div>
     <div id="anaDuzeltOneri" class="oneri-liste"></div>
-    <label for="anaDuzeltAd">Ürün adı</label>
-    <input type="text" id="anaDuzeltAd" maxlength="120" autocomplete="off">
-    <label for="anaDuzeltBarkod">Barkod</label>
-    <input type="text" id="anaDuzeltBarkod" maxlength="64" inputmode="numeric" autocomplete="off" oninput="this.dataset.bz=''">
+    <div id="anaDuzeltCesitAlani" style="display:none">
+      <b id="anaDuzeltCesitBas"></b>
+      <div class="not">Alırken takviye edilecek çeşitleri de işaretleyin, listede ve PDF'te bu satırın altında yazar.</div>
+      <div id="anaDuzeltCesit" class="oneri-liste"></div>
+    </div>
+    <div id="anaDuzeltSecili" role="status"></div>
+    <label for="anaDuzeltBarkod">Barkodu elle ekle</label>
+    <div class="barkod-ekle"><input type="text" id="anaDuzeltBarkod" maxlength="64" inputmode="numeric" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();anaDuzeltBarkodEkle();}"><button type="button" class="btn btn-info" onclick="anaDuzeltBarkodEkle()">➕ Ekle</button></div>
+    <label for="anaDuzeltAd">Listede görünecek ad</label>
+    <input type="text" id="anaDuzeltAd" maxlength="120" autocomplete="off" oninput="this.dataset.elle='1'">
     <button type="button" class="btn btn-success" id="btnAnaDuzelt" onclick="anaDuzeltKaydet()">✅ Kaydet</button>
     <button type="button" class="btn btn-gray" onclick="anaDuzeltKapat()">Vazgeç</button>
   </div>
@@ -2868,14 +2929,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-6"></script>
-<script src="katalog.js?v=20261231-6"></script>
-<script src="firebase-cloud.js?v=20261231-6"></script>
-<script src="bolumler.js?v=20261231-6"></script>
-<script src="alis-fiyat.js?v=20261231-6"></script>
-<script src="pdf-liste.js?v=20261231-6"></script>
-<script src="duyuru.js?v=20261231-6"></script>
-<script src="tahsilat.js?v=20261231-6"></script>
-<script src="yedek.js?v=20261231-6"></script>
+<script src="barkod-okuyucu.js?v=20261231-7"></script>
+<script src="katalog.js?v=20261231-7"></script>
+<script src="firebase-cloud.js?v=20261231-7"></script>
+<script src="bolumler.js?v=20261231-7"></script>
+<script src="alis-fiyat.js?v=20261231-7"></script>
+<script src="pdf-liste.js?v=20261231-7"></script>
+<script src="duyuru.js?v=20261231-7"></script>
+<script src="tahsilat.js?v=20261231-7"></script>
+<script src="yedek.js?v=20261231-7"></script>
 </body>
 </html>

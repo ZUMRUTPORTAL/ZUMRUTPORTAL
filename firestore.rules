@@ -232,11 +232,12 @@ service cloud.firestore {
       && ((!eksikDegisen().hasAny(['farkDurum','gelmedi']) && (resource.data.gonderenUid == request.auth.uid || isAdmin()))
         || (request.resource.data.get('farkDurum', '') == 'acik' && request.resource.data.gelmedi.gonderilen == resource.data.gonderilen));
    }
-   // Yönetici yanlış ya da eksik yazılmış ürünün adını ve barkodunu düzeltir; başka hiçbir şey değişmez.
+   // Yönetici yanlış ya da eksik yazılmış ürünün adını ve barkodunu düzeltir (barkodlar: birden çok ürün seçildiyse [{b, ad}]); başka hiçbir şey değişmez.
    function eksikUrunDuzelt(){
-    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ad','barkod'])
+    return isAdmin() && (tumSube() || resource.data.subeId == mySube()) && resource.data.durum == 'acik' && eksikDegisen().hasOnly(['ad','barkod','barkodlar'])
       && request.resource.data.ad is string && request.resource.data.ad.size() > 0 && request.resource.data.ad.size() <= 120
-      && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64;
+      && request.resource.data.barkod is string && request.resource.data.barkod.size() <= 64
+      && request.resource.data.get('barkodlar', []) is list && request.resource.data.get('barkodlar', []).size() <= 60;
    }
    // Teslim alınan transferi yönetici kontrol eder: listesinden kalkar, kayıt durur.
    function eksikKontrol(){
