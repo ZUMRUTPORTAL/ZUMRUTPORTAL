@@ -1709,6 +1709,7 @@ function bolumleriSifirla() {
   if (typeof duyuruSifirla === "function") duyuruSifirla();
   if (typeof tahsilatSifirla === "function") tahsilatSifirla();
   if (typeof yedekSifirla === "function") yedekSifirla();
+  if (typeof zamSifirla === "function") zamSifirla();
   if (eksikSubeCevap) eksikSubeSec("");
   if ($("anaDuzeltModal")) anaDuzeltKapat();
   eksikKoli = null; eksikIstenen = []; eksikIstenenCiz(); eksikFotoKaldir();

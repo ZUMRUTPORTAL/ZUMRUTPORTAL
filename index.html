@@ -1628,6 +1628,35 @@ td {
   .alis-satir.koli .alis-kdv { order: 6; grid-column: 1 / -1; }
   .alis-net { order: 7; }
 }
+.zam-dosya { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-start; margin: 10px 0; padding: 10px 12px; border: 1px solid #d5dde5; border-radius: 10px; }
+.zam-dosya > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.zam-dosya small, .zam-satir small { display: block; margin-top: 4px; color: #475569; font-size: 13px; line-height: 1.5; }
+.zam-dosya details { flex-basis: 100%; font-size: 13px; color: #475569; }
+.zam-dosya summary { cursor: pointer; padding: 6px 0; }
+.zam-ayar { margin: 10px 0; }
+.zam-ayar input { min-height: 46px; font-size: 17px; }
+.zam-grup { margin: 12px 0; }
+.zam-grup > summary { cursor: pointer; padding: 12px; border-radius: 10px; background: #e2e8f0; font-weight: 800; }
+.zam-grup > summary b { float: right; }
+.zam-satir { margin: 8px 0; padding: 12px; border: 1px solid #d5dde5; border-left: 5px solid #cbd5e1; border-radius: 12px; background: #fff; }
+.zam-satir.secili { border-left-color: #16a34a; }
+.zam-satir.silinecek { border-left-color: #dc2626; background: #fef2f2; }
+.zam-ust { display: flex; gap: 10px; align-items: flex-start; }
+.zam-ust label { flex: 1; min-width: 0; margin: 0; display: flex; gap: 10px; align-items: flex-start; font-size: 15px; color: #0f172a; cursor: pointer; }
+.zam-ust input { width: 24px; height: 24px; min-height: 24px; flex: none; margin: 0; }
+.zam-ust .btn-del { flex: none; min-height: 40px; }
+.zam-fiyat { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 10px; align-items: end; margin-top: 8px; }
+.zam-fiyat span, .zam-fiyat label { margin: 0; font-size: 13px; font-weight: 600; color: #475569; }
+.zam-fiyat strong { display: flex; align-items: center; min-height: 46px; font-size: 17px; color: #0f172a; }
+.zam-fiyat input { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 18px; font-weight: 700; }
+.zam-satir em { font-style: normal; font-weight: 700; white-space: nowrap; }
+.zam-satir em.art { color: #b91c1c; }
+.zam-satir em.az { color: #15803d; }
+.zam-yok { padding: 10px 4px; font-size: 14px; line-height: 1.7; }
+.zam-yok small { color: #64748b; }
+.zam-alt { position: sticky; bottom: 0; z-index: 2; margin: 14px -4px 0; padding: 8px 4px; background: #fff; border-top: 1px solid #d5dde5; }
+.zam-alt .btn { margin: 0; }
+@media (min-width: 900px) { .zam-satir { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 1.4fr); gap: 4px 20px; align-items: center; padding: 8px 12px; } .zam-satir > small:nth-of-type(1) { grid-row: 2; grid-column: 1; } .zam-fiyat { grid-row: 1 / 3; grid-column: 2; margin: 0; } .zam-satir > small:nth-of-type(2) { grid-row: 1 / 3; grid-column: 3; } }
 #excelHazirModal .btn { display: block; margin-top: 10px; text-align: center; text-decoration: none; }
 .alis-birim { display: flex; min-height: 46px; align-items: center; }
 .alis-birim button { flex: 1; min-height: 46px; border: 1px solid #94a3b8; background: #fff; color: #334155; font-weight: 700; font-size: 15px; cursor: pointer; }
@@ -2263,6 +2292,7 @@ td {
       <button id="btnTabKayitsiz" onclick="adminSekmeDegis('kayitsiz')">📸 Kayıtsız Ürünler (<span id="kayitsizSayacBadge">0</span>)</button>
       <button id="btnTabKullanicilar" onclick="adminSekmeDegis('kullanicilar')">👥 Personel</button>
       <button id="btnTabUrunler" onclick="adminSekmeDegis('urunler')">🏷️ Ürün Listesi</button>
+      <button id="btnTabZam" onclick="adminSekmeDegis('zam')">📈 Zam Listesi</button>
       <button id="btnTabKarsilastir" onclick="adminSekmeDegis('karsilastir')">🔍 Fatura Karşılaştır</button>
       <button id="btnTabCop" onclick="adminSekmeDegis('cop')">🗑️ Çöp Kutusu (<span id="copSayac">0</span>)</button>
       <button id="btnTabDuyuru" onclick="adminSekmeDegis('duyuru')">📣 Mesaj ve Reklam</button>
@@ -2553,6 +2583,15 @@ td {
     </div>
 
     <!-- UZAKTAN ERİŞİM / SENKRON AYARI -->
+    <!-- ZAM LİSTESİ (zam.js) -->
+    <div id="adminSekmeZam" class="card" style="display:none;">
+      <h3>📈 Zam Listesi</h3>
+      <div class="not">Toptancının fiyat listesini yükleyin. Yalnız sizde kayıtlı ürünler çıkar; satış fiyatı artan ve son 3 ayda satılanlar etikete işaretlenir. Portaldaki fiyatlar değişmez.</div>
+      <button type="button" class="btn btn-purple" onclick="document.getElementById('zamDosya').click()">📄 Zam listesi yükle (PDF ya da Excel)</button>
+      <input type="file" id="zamDosya" class="gizli-dosya" multiple accept=".pdf,.xlsx,.xlsm,.xls,.csv,application/pdf" aria-label="Zam listesi dosyası" onchange="zamDosyaSecildi(this)">
+      <div id="zamIcerik"></div>
+    </div>
+
     <!-- YEDEK (yedek.js) -->
     <div id="adminSekmeYedek" class="card" style="display:none;">
       <h3>💾 Site Yedeği</h3>
@@ -2947,14 +2986,15 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270101-3"></script>
-<script src="katalog.js?v=20270101-3"></script>
-<script src="firebase-cloud.js?v=20270101-3"></script>
-<script src="bolumler.js?v=20270101-3"></script>
-<script src="alis-fiyat.js?v=20270101-3"></script>
-<script src="pdf-liste.js?v=20270101-3"></script>
-<script src="duyuru.js?v=20270101-3"></script>
-<script src="tahsilat.js?v=20270101-3"></script>
-<script src="yedek.js?v=20270101-3"></script>
+<script src="barkod-okuyucu.js?v=20270101-4"></script>
+<script src="katalog.js?v=20270101-4"></script>
+<script src="firebase-cloud.js?v=20270101-4"></script>
+<script src="bolumler.js?v=20270101-4"></script>
+<script src="alis-fiyat.js?v=20270101-4"></script>
+<script src="pdf-liste.js?v=20270101-4"></script>
+<script src="duyuru.js?v=20270101-4"></script>
+<script src="tahsilat.js?v=20270101-4"></script>
+<script src="yedek.js?v=20270101-4"></script>
+<script src="zam.js?v=20270101-4"></script>
 </body>
 </html>

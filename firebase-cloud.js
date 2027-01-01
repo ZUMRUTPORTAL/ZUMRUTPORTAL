@@ -606,7 +606,7 @@ function portalOzetCiz() {
 function adminSekmeDegis(t) {
   // Yönetici olmayan ama ürün listesi yetkisi olan personel yalnızca "Ürün Listesi" sekmesini görür.
   if (aktifKullanici && aktifKullanici.rol !== "admin") t = "urunler";
-  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "yedek", "manav", "duyuru"].forEach(x => {
+  ["faturalar", "kayitsiz", "kullanicilar", "urunler", "cop", "gecmis", "karsilastir", "bulut", "yedek", "manav", "duyuru", "zam"].forEach(x => {
     const panel = $("adminSekme" + x[0].toUpperCase() + x.slice(1));
     const btn = $("btnTab" + x[0].toUpperCase() + x.slice(1));
     if (panel) panel.style.display = x === t ? "block" : "none";
@@ -621,6 +621,7 @@ function adminSekmeDegis(t) {
   if (t === "manav") manavCiz();
   if (t === "duyuru") duyuruAc();
   if (t === "yedek") yedekCiz();
+  if (t === "zam") zamAc();
   if (t === "karsilastir") karsFaturaListesiDoldur();
   if (t === "gecmis" && !islemKayitlari.length) islemGecmisiYukle();
 }
@@ -2108,6 +2109,13 @@ const ETIKET_ISARETI = "ETİKET";
 const ozelkod = degisti => [degisti ? "ETIKET" : "", "HATIPSTOK"];
 function etiketMi(f) { return !!f && f.e === tarihYmd(new Date()); }   // stok listesinde: fiyatı bugün değişen
 
+// Stok listesi Excel'inin sütunları; zam listesinin etiket Excel'i de (zam.js) aynı düzende iner.
+const STOK_BASLIKLARI = ["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Özelkod-1", "Özelkod-2"], STOK_GENISLIK = [18, 45, 16, 16, 10, 10, 12, 18, 22, 12, 14];
+function stokSatiri(b, ad, f, etiket) {
+  const kt = excelBilgisi(ad, f, b);
+  return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiket ? ETIKET_ISARETI : "", kt.marka, kt.grup, ...ozelkod(etiket)];
+}
+
 async function stokListesiIndir() {
   if (!aktifKullanici || aktifKullanici.rol !== "admin") return;
   if (!window.XLSX) { alert("Excel kütüphanesi yüklenemedi."); return; }
@@ -2118,12 +2126,9 @@ async function stokListesiIndir() {
   } catch (e) { alert("Fiyatlar okunamadı: " + hataMetni(e)); return; }
   uyari("⏳ Excel hazırlanıyor…");
   await new Promise(r => setTimeout(r, 60));   // binlerce ürün işlenirken yazı görünsün
-  const satirlar = Object.keys(urunler).map(b => {
-    const f = fiyat[b] || {}, kt = excelBilgisi(urunler[b], f, b);
-    return [b.startsWith("BZ-") ? "" : b, kt.ad, f.s === undefined ? "" : f.s, f.a === undefined ? "" : f.a, kt.kdv, kt.kdv, etiketMi(f) ? ETIKET_ISARETI : "", kt.marka, kt.grup, ...ozelkod(etiketMi(f))];
-  });
-  const ws = XLSX.utils.aoa_to_sheet([["Barkod", "Ürün Adı", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Grup Adı -2", "Marka", "Ürün Grubu", "Özelkod-1", "Özelkod-2"]].concat(satirlar));
-  ws["!cols"] = [{ wch: 18 }, { wch: 45 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 22 }, { wch: 12 }, { wch: 14 }];
+  const satirlar = Object.keys(urunler).map(b => stokSatiri(b, urunler[b], fiyat[b] || {}, etiketMi(fiyat[b])));
+  const ws = XLSX.utils.aoa_to_sheet([STOK_BASLIKLARI].concat(satirlar));
+  ws["!cols"] = STOK_GENISLIK.map(wch => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Stok Listesi");
   XLSX.writeFile(wb, "Stok_Listesi_" + (urunListeId ? buyukAd(subeAdi(urunListeId)) + "_" : "") + tarihYmd(new Date()) + ".xlsx");
