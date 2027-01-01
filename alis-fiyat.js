@@ -76,7 +76,8 @@ async function alisGirAc(ozel) {   // ozel: fatura ya da faturaların listesi; v
     $("alisBaslik").innerText = "💰 " + (cok ? fl.length + " fatura, " + alisAcik.l.length + " ürün" : fl[0][1].baslik || "Fatura");
     $("btnAlisExcel").innerText = cok ? "📊 Kaydet, " + fl.length + " faturayı Excel indir" : "📊 Kaydet ve Excel indir";
     $("alisListe").innerHTML = alisAcik.l.map((x, i) => (cok && (!i || alisAcik.l[i - 1].fid !== x.fid) ? alisFaturaHtml(x.fid) : "") + '<div class="alis-satir" id="alis' + i + '"><div class="alis-ad">' + alisAdHtml(x, i) + '</div>' +
-      '<label>Alış (KDV hariç)<input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
+      '<label>Yeni alış (KDV hariç)<input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
+      '<div class="alis-eski">Eski alış (adet)<output></output></div>' +
       '<div class="alis-birim" role="group" aria-label="Fiyat birimi">' + (x.kg ? '<span class="not">KG fiyatı</span>' : '<button type="button" onclick="alisBirim(' + i + ',false)">Adet</button><button type="button" onclick="alisBirim(' + i + ',true)">Koli</button>') + '</div>' +
       '<label class="alis-koli">Kolide kaç adet<input data-i="' + i + '" data-a="n" inputmode="numeric" autocomplete="off" placeholder="12" value="' + esc(x.n) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
       '<label>İskonto %<input data-i="' + i + '" data-a="i" inputmode="text" autocomplete="off" placeholder="5 ya da 5-5" value="' + esc(x.i) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
@@ -194,9 +195,9 @@ function alisSatirCiz(i) {
   const x = alisAcik.l[i], k = $("alis" + i), r = alisSonuc(x), n = k.querySelector(".alis-net");
   k.classList.toggle("koli", !!x.k); k.classList.toggle("tamam", !!r.net); k.classList.toggle("hatali", !!r.hata);
   k.querySelectorAll(".alis-birim button").forEach((b, j) => { b.classList.toggle("active", !!j === !!x.k); b.setAttribute("aria-pressed", !!j === !!x.k); });
+  k.querySelector(".alis-eski output").textContent = x.eski > 0 ? paraYaz(x.eski) : "yok";
   const fark = r.net && x.eski > 0 ? (r.net / x.eski - 1) * 100 : 0;
-  n.innerHTML = r.hata ? "⚠️ " + r.hata : r.net ? "Net alış <b>" + paraYaz(r.net) + " TL</b> KDV hariç" + (typeof x.kdv === "number" ? " (KDV ile " + paraYaz(r.net * (1 + x.kdv / 100)) + ")" : "") + "<br>" + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + " = " + paraYaz(r.net * x.adet) + " TL + KDV" +
-    (x.eski > 0 ? '<span class="' + (fark >= 0.5 ? "artti" : fark <= -0.5 ? "dustu" : "") + '">Eski alış ' + paraYaz(x.eski) + (Math.abs(fark) >= 0.5 ? (fark > 0 ? " · ▲ %" : " · ▼ %") + sayiYaz(Math.round(Math.abs(fark) * 10) / 10) : "") + '</span>' : "") :
+  n.innerHTML = r.hata ? "⚠️ " + r.hata : r.net ? (x.eski > 0 ? "Eski " + paraYaz(x.eski) + " → Yeni" : "Alış") + " <b>" + paraYaz(r.net) + " TL</b>" + (Math.abs(fark) >= 0.5 ? ' <em class="' + (fark > 0 ? "artti" : "dustu") + '">' + (fark > 0 ? "▲ %" : "▼ %") + sayiYaz(Math.round(Math.abs(fark) * 10) / 10) + '</em>' : "") + " KDV hariç" + "<br>" + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + " = " + paraYaz(r.net * x.adet) + " TL + KDV" :
     (x.liste > 0 ? "Yazılmazsa eski alış kalır: " + paraYaz(x.liste) + " TL KDV hariç" : "Listede alış fiyatı yok");
   if (!r.hata) n.innerHTML += karYazisi(x, r);
 }

@@ -1571,7 +1571,7 @@ td {
 
 /* ALIŞ FİYATI GİRİŞİ (alis-fiyat.js) */
 #alisModal { align-items: stretch; }
-#alisModal .modal-kutu { width: min(1100px, 100%); max-width: none; max-height: none; margin: auto; display: flex; flex-direction: column; height: min(100%, 900px); padding: 16px; text-align: left; overflow: hidden; }
+#alisModal .modal-kutu { width: min(1280px, 100%); max-width: none; max-height: none; margin: auto; display: flex; flex-direction: column; height: min(100%, 900px); padding: 16px; text-align: left; overflow: hidden; }
 #alisModal h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
 #alisListe { flex: 1; overflow-y: auto; margin: 10px -4px; padding: 0 4px; -webkit-overflow-scrolling: touch; }
 .alis-fatura { padding: 10px 12px; margin: 14px 0 8px; border-radius: 12px; background: #1f2937; color: #fff; }
@@ -1615,8 +1615,19 @@ td {
 .alis-koli { display: none; }
 .alis-satir.koli .alis-koli { display: block; }
 .alis-satir select { width: 100%; margin: 3px 0 0; min-height: 46px; font-size: 17px; }
-.alis-kdv { grid-column: 1 / -1; }
-.alis-satir.koli .alis-kdv { grid-column: auto; }
+.alis-eski { font-size: 13px; font-weight: 600; color: #526070; }
+.alis-eski output { display: flex; align-items: center; min-height: 46px; margin-top: 3px; padding: 0 12px; border: 1px dashed #94a3b8; border-radius: 10px; background: #f1f5f9; color: #1f2937; font-size: 17px; font-weight: 700; }
+.alis-net em { font-style: normal; font-weight: 700; }
+/* Telefonda sıra: yeni alış | eski alış, adet/koli | KDV (koliyse kolideki adet), iskonto | satış */
+@media (max-width: 899px) {
+  .alis-satir > * { order: 5; }
+  .alis-ad { order: 0; }
+  .alis-satir > label:first-of-type, .alis-eski { order: 1; }
+  .alis-birim { order: 2; }
+  .alis-koli, .alis-kdv { order: 3; }
+  .alis-satir.koli .alis-kdv { order: 6; grid-column: 1 / -1; }
+  .alis-net { order: 7; }
+}
 #excelHazirModal .btn { display: block; margin-top: 10px; text-align: center; text-decoration: none; }
 .alis-birim { display: flex; min-height: 46px; align-items: center; }
 .alis-birim button { flex: 1; min-height: 46px; border: 1px solid #94a3b8; background: #fff; color: #334155; font-weight: 700; font-size: 15px; cursor: pointer; }
@@ -1634,8 +1645,12 @@ td {
 }
 @media (min-width: 900px) {
   .alis-fatura { position: sticky; top: 0; z-index: 2; }
-  .alis-satir { grid-template-columns: 2.1fr 1.1fr 1.1fr .9fr 1fr 1.1fr .8fr 2.3fr; align-items: center; padding: 8px 12px; margin-bottom: 6px; }
+  .alis-satir { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, 2.2fr); align-items: end; padding: 8px 12px; margin-bottom: 6px; }
   .alis-ad, .alis-net, .alis-kdv { grid-column: auto; }
+  .alis-ad, .alis-net { align-self: center; }
+  .alis-satir label, .alis-eski { font-size: 12px; }
+  .alis-satir input, .alis-eski output { padding: 0 8px; }
+  .alis-satir select { padding: 0 2px; }
   .alis-koli { display: block; visibility: hidden; }   /* sütunlar kaymasın */
   .alis-satir.koli .alis-koli { visibility: visible; }
 }
@@ -2929,14 +2944,14 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20261231-7"></script>
-<script src="katalog.js?v=20261231-7"></script>
-<script src="firebase-cloud.js?v=20261231-7"></script>
-<script src="bolumler.js?v=20261231-7"></script>
-<script src="alis-fiyat.js?v=20261231-7"></script>
-<script src="pdf-liste.js?v=20261231-7"></script>
-<script src="duyuru.js?v=20261231-7"></script>
-<script src="tahsilat.js?v=20261231-7"></script>
-<script src="yedek.js?v=20261231-7"></script>
+<script src="barkod-okuyucu.js?v=20261231-8"></script>
+<script src="katalog.js?v=20261231-8"></script>
+<script src="firebase-cloud.js?v=20261231-8"></script>
+<script src="bolumler.js?v=20261231-8"></script>
+<script src="alis-fiyat.js?v=20261231-8"></script>
+<script src="pdf-liste.js?v=20261231-8"></script>
+<script src="duyuru.js?v=20261231-8"></script>
+<script src="tahsilat.js?v=20261231-8"></script>
+<script src="yedek.js?v=20261231-8"></script>
 </body>
 </html>

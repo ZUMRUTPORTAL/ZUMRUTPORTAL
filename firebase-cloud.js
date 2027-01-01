@@ -3733,7 +3733,7 @@ async function eskiVerileriAktar() {
 }
 
 /* EXCEL & CSV DIŞA AKTARIM */
-const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2", "Eski Alış", "Şimdiki Alış", "KDV Dahil Alış", "Kar Oranı %", "Elimizde"];   // yeni sütun sona eklenir. Excel'de "Alış Kdv"den sonra "Net Alış (Adet)" de vardır (kalemSayfasi)
+const BASLIKLAR = ["Sıra No", "Barkod", "Ürün Adı", "Adet", "S.Birim Fiyat-1", "A.Birim Fiyat-1", "Alış Kdv", "Satış Kdv", "Kayıt Saati", "Personel", "Fatura Başlığı", "Fatura Tarihi", "Şube", "Grup Adı -2", "Birim", "Marka", "Ürün Grubu", "Durum", "Özelkod-1", "Özelkod-2", "Eski Alış", "Şimdiki Alış", "KDV Dahil Alış", "Kar Oranı %", "Elimizde"];   // satırların iç sırası: yeni sütun sona eklenir ve EXCEL_SUTUNLARI'na da yazılır, Excel'deki sıra oradadır
 
 /* Yalnızca indirilen Excel/CSV için: büyük harfli Türkçe karaktersiz ad ve ürün adından bulunan marka, grup, KDV (katalog.js). Ad yetmezse barkodun üretici hanelerine bakılır.
    Uygulamadaki ürün listesi değişmez. Oran kesin değilse kayıtlı KDV yazılır; kayıtlı oran yoksa ya da 0 ise ürün cinsinin beklenen oranı.
@@ -3785,11 +3785,18 @@ function karHesapla(fy, kdv) {
   return [iki(maliyet), fy.s > 0 ? iki((fy.s / maliyet - 1) * 100) : ""];
 }
 
-const KALEM_GENISLIK = [8, 18, 28, 8, 16, 16, 10, 10, 12, 20, 24, 20, 12, 12, 8, 18, 30, 11, 11, 12, 12, 14, 16, 12, 10];
-function kalemSayfasi(satirlar) {   // "Alış Kdv"nin yanına adet başı net alış girer. Hücrelerde formül olmaz: stok programı yalnız düz rakam okuyor.
-  const ALIS = 5, YER = 7, araya = (l, x) => l.slice(0, YER).concat([x], l.slice(YER));
-  const ws = XLSX.utils.aoa_to_sheet([araya(BASLIKLAR, "Net Alış (Adet)")].concat(satirlar.map(r => araya(r, r[ALIS]))));
-  ws["!cols"] = araya(KALEM_GENISLIK, 16).map(wch => ({ wch }));
+/* İndirilen Excel'in sütun sırası ve genişliği. satirlariHazirla satırları BASLIKLAR sırasında kurar, burada dizilir: fiyatlar önde, bilgi sütunları en sonda.
+   Tek alış fiyatı vardır: A.Birim Fiyat-1 = fiyat ekranında girilen alış, bir adet için, KDV hariç; eskisi yanında. (BASLIKLAR'daki Şimdiki Alış ve KDV Dahil Alış Excel'e yazılmaz.)
+   Hücrelerde formül olmaz: stok programı yalnız düz rakam okuyor. */
+const EXCEL_SUTUNLARI = [["Sıra No", 8], ["Barkod", 18], ["Ürün Adı", 28], ["Adet", 8], ["S.Birim Fiyat-1", 16], ["A.Birim Fiyat-1", 16], ["Eski Alış", 12], ["Alış Kdv", 10], ["Satış Kdv", 10], ["Kar Oranı %", 12], ["Elimizde", 10], ["Özelkod-1", 11],
+  ["Kayıt Saati", 12], ["Personel", 20], ["Fatura Başlığı", 24], ["Fatura Tarihi", 20], ["Şube", 12], ["Grup Adı -2", 12], ["Birim", 8], ["Marka", 18], ["Ürün Grubu", 30], ["Durum", 11], ["Özelkod-2", 11]];
+function excelTablosu(satirlar) {   // → [başlıklar, ...satırlar]
+  const yer = EXCEL_SUTUNLARI.map(([ad]) => BASLIKLAR.indexOf(ad));
+  return [EXCEL_SUTUNLARI.map(x => x[0])].concat(satirlar.map(r => yer.map(i => r[i])));
+}
+function kalemSayfasi(satirlar) {
+  const ws = XLSX.utils.aoa_to_sheet(excelTablosu(satirlar));
+  ws["!cols"] = EXCEL_SUTUNLARI.map(x => ({ wch: x[1] }));
   return ws;
 }
 function faturaOzetSayfasi(faturalar) {
@@ -3818,7 +3825,7 @@ async function csvIndir(ozelId) {
   const f = tumFaturalar[id];
   if (!f) { alert("İndirilecek fatura seçilmedi."); return; }
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-  const csv = "\uFEFF" + BASLIKLAR.map(q).join(";") + "\n" + satirlariHazirla(f, await faturaFiyatlari([f])).map(a => a.map(q).join(";")).join("\n") + "\n";
+  const csv = "\uFEFF" + excelTablosu(satirlariHazirla(f, await faturaFiyatlari([f]))).map(a => a.map(q).join(";")).join("\n") + "\n";
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   link.download = (f.baslik || "fatura").replace(/[\\/:*?"<>|]/g, "_") + ".csv";
