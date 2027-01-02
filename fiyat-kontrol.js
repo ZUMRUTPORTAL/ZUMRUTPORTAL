@@ -80,14 +80,31 @@ async function fkOkundu(ham) {
 /* ---------- ÇEŞİTLER ---------- */
 const fkSatis = b => { const s = ((fkFiyatlar[urunKovaId(b)] || {})[b] || {}).s; return s > 0 ? s : 0; };
 const fkEski = b => { const o = fkListe[b]; return o && !o.w ? o.e : fkSatis(b); };   // Excel'i inmemiş kayıtta ilk okunan eski fiyat durur
-const FK_RENK = /^(sari|mavi|pembe|kirmizi|yesil|mor|turuncu|siyah|beyaz|gri|lacivert|kahverengi|bej|bordo|lila|turkuaz|fusya|gold|altin|gumus|ekru|haki|antrasit|pudra|seffaf|renkli|acik|koyu)$/;
-function fkRenkKardes(ad) {   // yalnız rengi ayrı olanlar: "SARI KOVA 10 LT" → "PEMBE KOVA 10 LT" (renk başta da olsa bulunur)
-  const sade = t => { const s = sozler(t), k = s.filter(w => !FK_RENK.test(w)); return k.length > 0 && k.length < s.length ? k.join(" ") : ""; }, aranan = sade(ad);
-  return aranan ? Object.keys(urunler).filter(b => sade(urunler[b]) === aranan).map(b => [b, urunler[b]]) : [];
+// Çeşidi söyleyen sözcükler: renk, tat, koku, tür. "-li, -lu" ile bitenler (çilekli, tuzlu) de sayılır.
+const FK_CESIT = new Set(("sari mavi pembe kirmizi yesil mor turuncu siyah beyaz gri lacivert kahverengi kahve bej bordo lila turkuaz fusya gold altin gumus ekru haki antrasit pudra seffaf renkli acik koyu karisik " +
+  "limon portakal mandalina greyfurt cilek muz visne kiraz kayisi seftali elma armut karpuz kavun nar uzum ananas mango kivi incir erik bogurtlen ahududu frambuaz orman tropik hindistan cevizi ceviz vanilya kakao cikolata findik fistik antep badem karamel bal tarcin zencefil sade klasik orijinal original bitter sutlu aci tatli tuzsuz sekersiz " +
+  "nane mentol lavanta gul yasemin orkide lilyum leylak zambak manolya papatya menekse hanimeli nilufer bergamot amber tutun cam okyanus deniz bahar cicek pudrasi argan keratin aloe vera zeytinyagi").split(" "));
+function fkCesitAnahtar(ad) {   // çeşit sözcükleri atılmış ad ve ölçü: "LİMON KOLONYA 400 ML" ile "LAVANTA KOLONYA 400 ML" aynı
+  const p = adParcala(ad), k = p.s.filter(w => !FK_CESIT.has(w) && !/^[a-z]{3,}(li|lu)$/.test(w));
+  return { s: p.s, k, o: p.o, a: k.slice().sort().join(" ") + "|" + p.o.join(" ") };
+}
+function fkYakinOlcu(a, b) {   // ölçüler aynı türde ve en çok beşte bir farklı (74 g çorba, 76 g çorba)
+  return a.length === b.length && a.every((x, i) => { const y = b[i]; if (x === y) return true; if (x[0] === "n" || olcuTipi(x) !== olcuTipi(y)) return false; const m = parseFloat(x), n = parseFloat(y); return Math.max(m, n) <= Math.min(m, n) * 1.2; });
+}
+function fkKardesler(ad) {   // cesitleriBul'un markayı ya da ürün grubunu ayrı sandığı çeşitler; yalnız şubenin listesinde
+  const t = fkCesitAnahtar(ad), cikti = [];
+  if (!t.k.length) return cikti;
+  for (const b in urunler) {
+    const sade = kucukHarf(urunler[b]), hepsi = t.k.every(w => sade.includes(w));
+    if (!hepsi && !sade.startsWith(t.s[0])) continue;
+    const p = fkCesitAnahtar(urunler[b]), ortak = t.s.filter(w => p.s.includes(w)).length;
+    if (p.a === t.a || (p.s[0] === t.s[0] && ortak > 1 && t.s.length - ortak < 2 && p.s.length - ortak < 2 && fkYakinOlcu(t.o, p.o))) cikti.push([b, urunler[b]]);
+  }
+  return cikti;
 }
 function fkCesitBul() {
   const x = fkAcik;
-  x.cesit = [...new Map(fkRenkKardes(x.ad).concat(cesitleriBul([x.ad], 300)))].filter(([b]) => b !== x.b && urunler[b] !== undefined).slice(0, 60).map(([b, ad]) => ({ b, ad }));   // yalnız seçili şubenin ürünleri
+  x.cesit = [...new Map(fkKardesler(x.ad).concat(cesitleriBul([x.ad], 300)))].filter(([b]) => b !== x.b && urunler[b] !== undefined).slice(0, 60).map(([b, ad]) => ({ b, ad }));   // yalnız seçili şubenin ürünleri
   x.sec = new Set();
   if (!fkFiyatBirak && x.cesit.length) {
     const lid = subeListeId(fkSube), sube = fkSube;
