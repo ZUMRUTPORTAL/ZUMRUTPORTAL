@@ -1,12 +1,10 @@
 /* FİYAT KONTROL ve FİYAT GÖR (yalnız yönetici). zam.js'ten sonra yüklenir.
    Fiyat Kontrol: şube seçilir, barkod okutulur; şubenin o anki satış fiyatı "eski", yanına yazılan "yeni" fiyattır. "Ekle" denenler birikir, "Atla" denen listeye girmez.
-   Excel fatura Excel'iyle aynı düzendedir (Eski Satış ve Mismar Fiyatı sütunları eklenir). İndirilince yeni fiyatlar şubenin fiyat listesine de yazılır.
+   Excel fatura Excel'iyle aynı düzendedir (Eski Satış sütunu eklenir). İndirilince yeni fiyatlar şubenin fiyat listesine de yazılır.
    Fiyat Gör: barkodu okutulan ürünün alış ve satış fiyatı gösterilir, hiçbir şey kaydedilmez.
    Fiyat her okutmada sunucudan, şubenin o an yüklü listesinden okunur.
-   Firestore: fiyatKovalari/fiyatkontrol_<şube> → {l: {barkod: {ad, e: eski satış (0: yoktu), y: yeni satış, m: Mismar'ın fiyatı (0: yazılmadı), t: eklendiği an, w: fiyat listesine yazılan (0: Excel inmedi)}}}
-   Mismar'ın fiyatı otomatik çekilmez: sitesi aramayı otomatik araçlara kapatıyor (robots.txt). Düğme ürünü kendi sitesinde açar, fiyatı yönetici yazar. */
+   Firestore: fiyatKovalari/fiyatkontrol_<şube> → {l: {barkod: {ad, e: eski satış (0: yoktu), y: yeni satış, t: eklendiği an, w: fiyat listesine yazılan (0: Excel inmedi)}}} */
 const fkBelge = sube => db.collection("fiyatKovalari").doc("fiyatkontrol_" + sube);
-const mismarAdres = b => "https://www.mismarsanalmarket.com/arama?Keyword=" + encodeURIComponent(b);
 const fkYonetici = () => !!aktifKullanici && aktifKullanici.rol === "admin";
 let fkSekme = "kontrol", fkSube = "", fkHazir = false, fkListe = {}, fkAcik = null, fkBirak = null, fkSira = 0, fkIniyor = false;
 // fkAcik: karttaki ürün {b, ad, f: listedeki fiyatları, e: eski satış, once: listedeki kaydı} | {b, bekle} | {b, yok}
@@ -81,7 +79,6 @@ function fkKartCiz() {
   el.innerHTML = bas + (o ? '<div class="edit-banner" style="display:flex"><span>Bu ürün listede: <b>' + (o.e ? paraYaz(o.e) : "yok") + " → " + paraYaz(o.y) + " TL</b>" + (o.w ? " (Excel'i indi)" : "") + '</span></div>' : "") +
     '<div class="fk-iki"><div class="fk-kutu">Eski fiyat (şu anki)<b>' + (x.e ? paraYaz(x.e) + " TL" : "yok") + '</b></div><label class="fk-kutu satis">Yeni fiyat<input id="fkYeni" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + (o && !o.w ? esc(sayiYaz4(o.y)) : "") + '" oninput="fkHesap()" onkeydown="if(event.key===\'Enter\'){event.preventDefault();fkEkle();}"></label></div>' +
     '<div id="fkHesap" class="not" role="status"></div>' +
-    '<div class="fk-mismar"><a class="btn-inline btn-gray" href="' + esc(mismarAdres(x.b)) + '" target="_blank" rel="noopener noreferrer">🔎 Mismar\'da gör</a><label>Mismar fiyatı<input id="fkMismar" inputmode="decimal" autocomplete="off" placeholder="isterseniz" value="' + (o && o.m ? esc(sayiYaz4(o.m)) : "") + '" onkeydown="if(event.key===\'Enter\'){event.preventDefault();fkEkle();}"></label></div>' +
     '<div class="row ikili"><button type="button" class="btn btn-success" onclick="fkEkle()">✅ ' + (o ? "Güncelle" : "Ekle") + '</button>' + kapat + '</div>';
   fkHesap();
 }
@@ -94,11 +91,10 @@ function fkAtla() { fkAcik = null; fkSira++; fkKartCiz(); fkOdak(); }
 function fkEkle() {
   const x = fkAcik;
   if (!fkYonetici() || !x || x.bekle || x.yok) return;
-  const y = fkSayi("fkYeni"), m = fkSayi("fkMismar");
+  const y = fkSayi("fkYeni");
   if (!y) { alert(y === null ? "Yeni fiyat anlaşılmadı. Örnek: 125,50" : "Yeni fiyatı yazın. Değişmeyecekse Atla'ya basın."); $("fkYeni").focus(); return; }
-  if (m === null) { alert("Mismar fiyatı anlaşılmadı. Örnek: 119,90"); $("fkMismar").focus(); return; }
   if (y === x.e) { alert("Yeni fiyat eskisiyle aynı. Değişmeyecekse Atla'ya basın."); $("fkYeni").focus(); return; }
-  const kayit = { ad: x.ad, e: x.e, y, m, t: Date.now(), w: 0 };
+  const kayit = { ad: x.ad, e: x.e, y, t: Date.now(), w: 0 };
   // İnternet yavaşken de sıradaki ürün okutulabilsin: kayıt beklenmez, olmazsa söylenir
   fkBelge(fkSube).set({ l: { [x.b]: kayit } }, { merge: true }).catch(e => alert(x.ad + " listeye yazılamadı: " + hataMetni(e)));
   uyari("✅ " + x.ad + ": " + (x.e ? paraYaz(x.e) + " → " : "") + paraYaz(y) + " TL", false, 1500);
@@ -112,7 +108,7 @@ function fkListeCiz() {
   $("fkListeKart").style.display = goster ? "block" : "none";
   if (!goster) return;
   $("fkSayac").innerText = l.length;
-  $("fkListe").innerHTML = l.length ? l.slice(0, 300).map(x => '<div class="fk-satir" data-b="' + esc(x.b) + '"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + (x.m ? " · Mismar " + paraYaz(x.m) : "") + (x.w ? " · Excel'i indi" : "") + '</span></div>' +
+  $("fkListe").innerHTML = l.length ? l.slice(0, 300).map(x => '<div class="fk-satir" data-b="' + esc(x.b) + '"><div><b>' + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + (x.w ? " · Excel'i indi" : "") + '</span></div>' +
     '<div class="fk-fiyat"><s>' + (x.e ? paraYaz(x.e) : "yok") + '</s> <b>' + paraYaz(x.y) + '</b></div>' +
     '<div class="action-group"><button type="button" class="btn-inline btn-gray" aria-label="Düzelt" onclick="fkOkundu(this.closest(\'[data-b]\').dataset.b)">✏️</button><button type="button" class="btn-del" aria-label="Listeden çıkar" onclick="fkSil(this.closest(\'[data-b]\').dataset.b)">🗑️</button></div></div>').join("") + (l.length > 300 ? '<div class="not">Son 300 ürün gösteriliyor, Excel\'e hepsi girer.</div>' : "") :
     '<div class="not">Henüz ürün yok. Barkodu okutup yeni fiyatı yazın.</div>';
@@ -132,11 +128,11 @@ function fkTemizle() {
 }
 
 /* ---------- EXCEL ---------- */
-const FK_EK = [["Eski Satış", 12], ["Mismar Fiyatı", 14]];   // satış fiyatının hemen yanına girer
+const FK_EK = [["Eski Satış", 12]];   // satış fiyatının hemen yanına girer
 function fkTablo(l, fiyatlar, sube) {   // fatura Excel'inin sütunları + FK_EK; Adet boş kalır, stok değişmesin
   const f = { baslik: "Fiyat Kontrol", personel: aktifKullanici.ad || "", tarih: new Date().toLocaleDateString("tr-TR"), subeId: sube, kalemler: l.map((x, i) => ({ sira: i + 1, barkod: x.b, urun: x.ad, adet: "", birim: "Adet", saat: new Date(x.t).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) })) };
   const t = excelTablosu(satirlariHazirla(f, fiyatlar)), yer = t[0].indexOf("S.Birim Fiyat-1") + 1;
-  return { tablo: t.map((r, i) => r.slice(0, yer).concat(i ? [l[i - 1].e || "", l[i - 1].m || ""] : FK_EK.map(x => x[0]), r.slice(yer))), genislik: EXCEL_SUTUNLARI.map(x => x[1]).slice(0, yer).concat(FK_EK.map(x => x[1]), EXCEL_SUTUNLARI.map(x => x[1]).slice(yer)) };
+  return { tablo: t.map((r, i) => r.slice(0, yer).concat(i ? [l[i - 1].e || ""] : FK_EK.map(x => x[0]), r.slice(yer))), genislik: EXCEL_SUTUNLARI.map(x => x[1]).slice(0, yer).concat(FK_EK.map(x => x[1]), EXCEL_SUTUNLARI.map(x => x[1]).slice(yer)) };
 }
 async function fkExcel() {
   if (!fkYonetici() || !fkSube || fkIniyor) return;
@@ -158,8 +154,8 @@ async function fkExcel() {
     }
     const n = Object.keys(isaret).length;
     if (n) { w.set(fkBelge(sube), { l: isaret }, { merge: true }); await w.commit(); islemKaydet("fiyat_kontrol", (n + " ürünün satış fiyatı değişti: " + l.filter(x => isaret[x.b]).map(x => x.ad + " " + (x.e || "-") + "→" + x.y).join(", ")).slice(0, 300), "", sube); }
-    const { tablo, genislik } = fkTablo(l, fiyatlar, sube), mismar = l.filter(x => x.m).length;
-    zamExcel(tablo, genislik, "Fiyat Kontrol", "Fiyat_Kontrol_" + dosyaAdiSade(subeAdi(sube)).replace(/ /g, "_") + "_" + gun + ".xlsx", l.length + " ürün, hepsi ETIKET işaretli." + (mismar ? " " + mismar + " üründe Mismar fiyatı var." : "") + " Yeni fiyatlar portalda da " + subeAdi(sube) + " listesine yazıldı.");
+    const { tablo, genislik } = fkTablo(l, fiyatlar, sube);
+    zamExcel(tablo, genislik, "Fiyat Kontrol", "Fiyat_Kontrol_" + dosyaAdiSade(subeAdi(sube)).replace(/ /g, "_") + "_" + gun + ".xlsx", l.length + " ürün, hepsi ETIKET işaretli." + " Yeni fiyatlar portalda da " + subeAdi(sube) + " listesine yazıldı.");
   } catch (e) { alert("Excel hazırlanamadı: " + hataMetni(e) + "\nListeniz duruyor."); }
   finally { fkIniyor = false; fkListeCiz(); }
 }
