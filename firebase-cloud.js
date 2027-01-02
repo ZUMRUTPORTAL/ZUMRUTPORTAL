@@ -3161,6 +3161,8 @@ function faturaUstuneYaz(ref, payload, bilinenSurum) {
       if (e.kayitNo && e.kayitNo === payload.kayitNo) return;   // yanıtı gecikmiş önceki deneme zaten yazılmış
       if (bilinenSurum && zamanMs(e.updatedAt) !== bilinenSurum) throw Object.assign(new Error("degismis"), { kod: "degismis", kim: e.sonDuzenleyen || e.personel || "başka biri", surum: zamanMs(e.updatedAt) });
       if (e.createdAt) payload.createdAt = e.createdAt;
+      const copte = (e.copKalemler || []).filter(k => !(payload.kalemler || []).some(y => y.barkod === k.barkod));   // çöpe atılmış ürünler düzenlemede kaybolmasın
+      if (copte.length) payload.copKalemler = copte;
       payload.onceki = { baslik: e.baslik || "", tarih: e.tarih || "", kaydeden: e.sonDuzenleyen || e.personel || "", kalemler: e.kalemler || [] };
     }
     if (!payload.createdAt) payload.createdAt = firebase.firestore.FieldValue.serverTimestamp();
@@ -4120,15 +4122,65 @@ async function personelYetkiKaydet() {
   } catch (e) { alert("Kaydedilemedi: " + hataMetni(e)); }
 }
 
+/* FATURADAN ÇÖPE ATILAN ÜRÜNLER: faturanın copKalemler alanında durur. kalemler'de olmadıkları için Excel, XML, PDF ve toplamlara girmezler.
+   Alış fiyatı buraya yazılmaz (personel kendi faturasını okur). updatedAt'e dokunulmaz: faturanın günü odur. */
+const copKimlik = k => [k.barkod, k.sira, k.silinme].join("|");
+async function faturaKalemTasi(id, yon, k) {   // yon: "cop" | "geri" | "sil" → taşınan kalem
+  const f = tumFaturalar[id], ref = db.collection("invoices").doc(id), ayni = y => copKimlik(y) === copKimlik(k);
+  let kalemler, cop, x;
+  await db.runTransaction(async t => {
+    const s = await t.get(ref), e = s.exists ? s.data() : {};
+    kalemler = (e.kalemler || []).map(y => Object.assign({}, y)); cop = (e.copKalemler || []).slice();
+    const l = yon === "cop" ? kalemler : cop;
+    let i = l.findIndex(yon === "cop" ? y => y.barkod === k.barkod && String(y.sira) === String(k.sira) : ayni);
+    if (i < 0 && yon === "cop") i = l.findIndex(y => y.barkod === k.barkod);
+    if (i < 0 || e.silindi === true || (yon === "cop" && l.length < 2)) throw new Error("Fatura bu arada değişmiş. Sayfayı yenileyip yeniden deneyin.");
+    x = Object.assign({}, l.splice(i, 1)[0]);
+    if (yon === "cop") { if (!x.urun && k.urun) x.urun = k.urun; Object.assign(x, { silinme: Date.now(), silen: aktifKullanici.ad || "" }); cop.push(x); }
+    if (yon === "geri") {
+      const y = Object.assign({}, x), var_ = kalemler.find(q => q.barkod === y.barkod);
+      delete y.silinme; delete y.silen;
+      if (var_) var_.adet = uclu((+var_.adet || 0) + (+y.adet || 0));
+      else { const j = kalemler.findIndex(q => +q.sira > +y.sira); kalemler.splice(j < 0 ? kalemler.length : j, 0, y); }   // eski sırasına
+    }
+    t.update(ref, yon === "sil" ? { copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() } : { kalemler, copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() });
+  });
+  for (const g of new Set([f, tumFaturalar[id]])) if (g) { g.kalemler = kalemler; g.copKalemler = cop; }   // canlı dinleyici gelmeden Excel de doğru olsun
+  const n = { cop: "çöpe atıldı", geri: "çöpten geri yüklendi", sil: "çöpten kalıcı silindi" }[yon], sube = faturaSubeId(f || {});
+  islemKaydet("urun_cop", ("'" + ((f || {}).baslik || "") + "' — " + (x.urun || x.barkod) + " (" + x.barkod + ", " + sayiYaz(+x.adet || 0) + ") " + n).slice(0, 300), id, sube);
+  copKutusuCiz(); faturaListesiGuncelle(); portalOzetCiz();
+  return x;
+}
+const copUrunleri = () => Object.values(tumFaturalar).flatMap(f => (f.copKalemler || []).map(k => ({ f, k }))).sort((a, b) => (b.k.silinme || 0) - (a.k.silinme || 0));
+function copUrunHtml(l) {
+  return '<h3 style="margin-top:16px;">📦 Faturadan çıkarılan ürünler (' + l.length + ')</h3>' + l.slice(0, 200).map(({ f, k }) =>
+    '<div class="kayitsiz-item"><div style="flex:1"><b>' + esc(kalemAdi(k, faturaSubeId(f)) || "Adsız ürün") + '</b> — ' + sayiYaz(+k.adet || 0) + (kalemKg(k) ? " KG" : " adet") +
+      '<div class="not">' + esc(barkodGoster(k.barkod)) + ' · 🧾 ' + esc(f.baslik || "(Başlıksız)") + ' · 🏬 ' + esc(subeAdi(faturaSubeId(f))) + ' · Silen: ' + esc(k.silen || "-") + ' · ' + esc(k.silinme ? new Date(k.silinme).toLocaleString("tr-TR") : "-") + '</div>' +
+      '<div class="action-group"><button class="btn-del" style="background:#178968" data-id="' + esc(f.id) + '" data-k="' + esc(copKimlik(k)) + '" onclick="copUrunIs(this,\'geri\')">♻️ Geri Yükle</button>' +
+      '<button class="btn-del" style="background:#7f1d1d" data-id="' + esc(f.id) + '" data-k="' + esc(copKimlik(k)) + '" onclick="copUrunIs(this,\'sil\')">Kalıcı Sil</button></div></div></div>').join("") +
+    (l.length > 200 ? '<div class="not">İlk 200 ürün gösteriliyor.</div>' : "");
+}
+async function copUrunIs(d, yon) {
+  const f = tumFaturalar[d.dataset.id], k = f && (f.copKalemler || []).find(y => copKimlik(y) === d.dataset.k);
+  if (!k || !aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const ad = kalemAdi(k, faturaSubeId(f)) || "Adsız ürün", var_ = (f.kalemler || []).find(y => y.barkod === k.barkod);
+  if (yon === "sil" && !confirm(ad + " KALICI olarak silinecek. Geri alınamaz. Devam edilsin mi?")) return;
+  if (yon === "geri" && var_ && !confirm(ad + " bu faturada zaten var (" + sayiYaz(+var_.adet || 0) + "). Çöpteki " + sayiYaz(+k.adet || 0) + " üstüne eklensin mi?")) return;
+  d.disabled = true;
+  try { await faturaKalemTasi(f.id, yon, k); uyari(yon === "geri" ? "♻️ " + ad + " faturaya geri yüklendi" : "🗑️ " + ad + " kalıcı olarak silindi"); }
+  catch (e) { d.disabled = false; alert((yon === "geri" ? "Geri yüklenemedi: " : "Silinemedi: ") + hataMetni(e)); }
+}
+
 /* ÇÖP KUTUSU */
 function copKutusuCiz() {
   const el = $("copListesi");
   if (!el || !aktifKullanici || aktifKullanici.rol !== "admin") return;
   const tarih = f => f.silinmeTarihi && typeof f.silinmeTarihi.toDate === "function" ? f.silinmeTarihi.toDate() : new Date(0);
   const rows = Object.values(copFaturalar).filter(subeUygun).sort((a, b) => tarih(b) - tarih(a));
-  if ($("copSayac")) $("copSayac").innerText = Object.keys(copFaturalar).length;
-  if (!rows.length) { el.innerHTML = '<div class="not" style="padding:12px;">Çöp kutusu boş.</div>'; return; }
-  el.innerHTML = rows.map(f => {
+  if ($("copSayac")) $("copSayac").innerText = Object.keys(copFaturalar).length + copUrunleri().length;
+  const urunler_ = copUrunleri().filter(x => subeUygun(x.f));
+  if (!rows.length && !urunler_.length) { el.innerHTML = '<div class="not" style="padding:12px;">Çöp kutusu boş.</div>'; return; }
+  el.innerHTML = (rows.length && urunler_.length ? '<h3>🧾 Silinen faturalar (' + rows.length + ')</h3>' : "") + rows.map(f => {
     const t = tarih(f);
     return '<div class="kayitsiz-item"><div style="flex:1">' +
       '<b>' + esc(f.baslik || "(Başlıksız)") + '</b> — ' + esc(f.personel || "-") + ' · 🏬 ' + esc(subeAdi(faturaSubeId(f))) +
@@ -4138,7 +4190,7 @@ function copKutusuCiz() {
         '<button class="btn-del" style="background:#178968" data-id="' + esc(f.id) + '" onclick="copGeriYukle(this.dataset.id)">♻️ Geri Yükle</button>' +
         '<button class="btn-del" style="background:#7f1d1d" data-id="' + esc(f.id) + '" onclick="copKaliciSil(this.dataset.id)">Kalıcı Sil</button>' +
       '</div></div></div>';
-  }).join("");
+  }).join("") + (urunler_.length ? copUrunHtml(urunler_) : "");
 }
 
 async function copGeriYukle(id) {
@@ -4170,7 +4222,7 @@ async function copKaliciSil(id) {
 let islemKayitlari = [];
 const ISLEM_ADLARI = {
   eksik_duzelt: "Ana Eksik ürün düzeltme", yedek: "Yedek alma", temizlik: "Eski kayıt temizliği", tahsilat_sil: "Tahsilat fotoğrafı silme",
-  fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)",
+  fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)", urun_cop: "Faturadan ürün çıkarma (çöp)",
   fatura_geri_yukle: "Fatura geri yükleme", fatura_kalici_sil: "Fatura kalıcı silme",
   urun_ekle: "Ürün ekleme", urun_duzenle: "Ürün düzenleme", urun_sil: "Ürün silme", urun_excel: "Ürün Excel yükleme",
   urun_listesi: "Ürün listesi güncelleme", urun_liste_degistir: "Ürün listesi toplu değiştirme",

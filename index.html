@@ -1602,7 +1602,15 @@ td {
 .alis-ad, .alis-net { grid-column: 1 / -1; }
 .alis-ad b { display: block; overflow-wrap: anywhere; }
 .alis-ad span, .alis-net { font-size: 13px; color: #526070; }
-.alis-duzelt { display: block; margin-top: 6px; min-height: 34px; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
+.alis-duzelt { display: inline-block; margin: 6px 6px 0 0; min-height: 34px; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
+.alis-ad > span { display: block; }
+.alis-ad .alis-cope span { color: inherit; font-size: inherit; }
+.alis-cope { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+.alis-satir.copte { display: block; border-left-color: #94a3b8; background: #f1f5f9; }
+.alis-satir.copte > :not(.alis-ad) { display: none; }
+.alis-copte { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.alis-copte b { display: inline; text-decoration: line-through; }
+.alis-copte .btn-inline { flex: none; min-height: 40px; margin: 0; }
 .alis-ad .izin-satir { display: flex; font-weight: 600; }
 .alis-ad .izin-satir input { width: 22px; min-height: 22px; flex: none; }
 .alis-duzelt-dugme { display: flex; gap: 8px; margin-top: 6px; }
@@ -1685,6 +1693,8 @@ td {
   .alis-satir { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, 2.2fr); align-items: end; padding: 8px 12px; margin-bottom: 6px; }
   .alis-ad, .alis-net, .alis-kdv { grid-column: auto; }
   .alis-ad, .alis-net { align-self: center; }
+  .alis-duzelt { font-size: 12px; padding: 4px 7px; margin-right: 4px; }
+  .alis-ad .alis-cope span { display: none; }   /* bilgisayarda satır uzamasın */
   .alis-satir label, .alis-eski { font-size: 12px; }
   .alis-satir input, .alis-eski output { padding: 0 8px; }
   .alis-satir select { padding: 0 2px; }
@@ -2542,7 +2552,7 @@ td {
     </div>
     <div id="adminSekmeCop" class="card" style="display:none;">
       <h3><span>🗑️ Çöp Kutusu</span></h3>
-      <div class="not">Silinen faturalar burada durur. Geri yükleyebilir veya kalıcı olarak silebilirsiniz. Şube seçimi üstteki şube süzgecine uyar.</div>
+      <div class="not">Silinen faturalar ve fiyat girerken çöpe attığınız ürünler burada durur. Geri yükleyebilir veya kalıcı olarak silebilirsiniz. Şube seçimi üstteki şube süzgecine uyar.</div>
       <div id="copListesi" style="margin-top:12px;"></div>
     </div>
 
@@ -2725,7 +2735,7 @@ td {
 <div id="alisModal" role="dialog" aria-modal="true" aria-labelledby="alisBaslik">
   <div class="modal-kutu">
     <h2 id="alisBaslik">💰 Alış ve satış fiyatları</h2>
-    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın. Satış fiyatını yalnız değiştirecekseniz yazın (KDV dahil raf fiyatı): Excel'de yalnız o ürünlerin Özelkod-1'i ETIKET olur.</div>
+    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın. Satış fiyatını yalnız değiştirecekseniz yazın (KDV dahil raf fiyatı): Excel'de yalnız o ürünlerin Özelkod-1'i ETIKET olur. İstemediğiniz ürünü 🗑️ ile çöpe atın, Excel'e girmez.</div>
     <div id="alisListe"></div>
     <div id="alisToplam" role="status"></div>
     <div class="row">
@@ -3005,15 +3015,15 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270101-7"></script>
-<script src="katalog.js?v=20270101-7"></script>
-<script src="firebase-cloud.js?v=20270101-7"></script>
-<script src="bolumler.js?v=20270101-7"></script>
-<script src="alis-fiyat.js?v=20270101-7"></script>
-<script src="pdf-liste.js?v=20270101-7"></script>
-<script src="duyuru.js?v=20270101-7"></script>
-<script src="tahsilat.js?v=20270101-7"></script>
-<script src="yedek.js?v=20270101-7"></script>
-<script src="zam.js?v=20270101-7"></script>
+<script src="barkod-okuyucu.js?v=20270102-1"></script>
+<script src="katalog.js?v=20270102-1"></script>
+<script src="firebase-cloud.js?v=20270102-1"></script>
+<script src="bolumler.js?v=20270102-1"></script>
+<script src="alis-fiyat.js?v=20270102-1"></script>
+<script src="pdf-liste.js?v=20270102-1"></script>
+<script src="duyuru.js?v=20270102-1"></script>
+<script src="tahsilat.js?v=20270102-1"></script>
+<script src="yedek.js?v=20270102-1"></script>
+<script src="zam.js?v=20270102-1"></script>
 </body>
 </html>

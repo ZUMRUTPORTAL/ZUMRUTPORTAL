@@ -5,7 +5,7 @@
    Personel bu koleksiyonu okuyamaz. */
 const alisBelge = id => db.collection("fiyatKovalari").doc("alis_" + id);
 const alisBellek = new Map();   // fatura → {barkod: [fiyat, koli, iskonto]}
-let alisKoli = null, alisAcik = null;   // alisAcik: {idler: [açık faturalar], l: [{fid: fatura, lid: ürün listesi, ls: listedeki fiyatlar, b, ad, adet, kg, kdv, eski, f, k, n, i}], ilk: {fatura: iz}}
+let alisKoli = null, alisAcik = null;   // alisAcik: {idler: [açık faturalar], l: [{fid: fatura, lid: ürün listesi, ls: listedeki fiyatlar, b, ad, adet, kg, kdv, eski, f, k, n, i, iz: açılıştaki yazılanlar, cop: çöpe atıldıysa kaydı}]}
 
 function iskontoCoz(v) {   // "5-5", "1,5-4,5", "%8" → [5, 5]; anlaşılmazsa null
   const t = String(v == null ? "" : v).replace(/[%\s]+/g, " ").trim();
@@ -65,15 +65,15 @@ async function alisGirAc(ozel) {   // ozel: fatura ya da faturaların listesi; v
     const [girisler, listeler] = await Promise.all([Promise.all(fl.map(([id]) => alisOku(id))), Promise.all(lidler.map(lid => fiyatlariOku(lid).catch(() => ({})))),
       alisKoli || alisBelge("koli").get().then(d => { alisKoli = (d.exists && d.data().koli) || {}; }, () => { alisKoli = {}; })]);
     $("okunduUyari").style.display = "none";
-    alisAcik = { idler: fl.map(([id]) => id), ilk: {}, l: fl.flatMap(([id, f], n) => {
+    alisAcik = { idler: fl.map(([id]) => id), l: fl.flatMap(([id, f], n) => {
       const giris = girisler[n], lid = subeListeId(faturaSubeId(f)), liste = listeler[lidler.indexOf(lid)];
       return f.kalemler.map(k => {
         const g = giris[k.barkod], fy = liste[k.barkod] || liste[barkodCoz(k.barkod)] || {}, ad = kalemAdi(k, faturaSubeId(f)), kg = kalemKg(k), koli = kg ? 0 : alisKoli[k.barkod] || 0;
         return { fid: id, lid, ls: liste, b: k.barkod, sira: k.sira, ad: ad || "Adsız ürün", adet: +k.adet || 0, kg, ...kdvBilgisi(ad, fy, k.barkod), eski: eskiAlis(g, fy), liste: fy.a, f: g ? sayiYaz4(g[0]) : "", k: g ? g[1] > 0 : koli > 0, n: g ? g[1] || koli || "" : koli || "", i: g ? g[2] : "", satis: fy.s, yeniS: "" };
       });
     }) };
-    alisAcik.idler.forEach(id => { alisAcik.ilk[id] = alisIz(id); });
-    $("alisBaslik").innerText = "💰 " + (cok ? fl.length + " fatura, " + alisAcik.l.length + " ürün" : fl[0][1].baslik || "Fatura");
+    alisAcik.l.forEach(x => { x.iz = alisIz(x); });
+    alisBaslikYaz();
     $("btnAlisExcel").innerText = cok ? "📊 Kaydet, " + fl.length + " faturayı Excel indir" : "📊 Kaydet ve Excel indir";
     $("alisListe").innerHTML = alisAcik.l.map((x, i) => (cok && (!i || alisAcik.l[i - 1].fid !== x.fid) ? alisFaturaHtml(x.fid) : "") + '<div class="alis-satir" id="alis' + i + '"><div class="alis-ad">' + alisAdHtml(x, i) + '</div>' +
       '<label>Yeni alış (KDV hariç)<input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
@@ -104,9 +104,49 @@ function alisKdv(e) {
   });
   alisToplamCiz();
 }
-const alisKdvDegisen = () => alisAcik.l.filter(x => x.kdv !== x.kdvIlk);
+const alisKdvDegisen = () => alisCanli().filter(x => x.kdv !== x.kdvIlk);
 const alisFaturaHtml = id => { const f = tumFaturalar[id]; return '<div class="alis-fatura" data-id="' + esc(id) + '"><b>🧾 ' + esc(f.baslik || "Fatura") + '</b><span>' + esc(subeAdi(faturaSubeId(f))) + " · " + esc(f.personel || "-") + " · " + esc(f.tarih || "") + '</span><div class="alis-fatura-toplam"></div></div>'; };
-const alisAdHtml = (x, i) => '<b>' + esc(x.sira || i + 1) + ". " + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + " · " + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + '</span><button type="button" class="alis-duzelt" onclick="alisDuzeltAc(' + i + ')">✏️ Ad / barkod düzelt</button>';
+const alisAdHtml = (x, i) => '<b>' + esc(x.sira || i + 1) + ". " + esc(x.ad) + '</b><span>' + esc(barkodGoster(x.b)) + " · " + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + '</span><button type="button" class="alis-duzelt" onclick="alisDuzeltAc(' + i + ')">✏️ Ad / barkod düzelt</button><button type="button" class="alis-duzelt alis-cope" onclick="alisCopeAt(' + i + ')" title="Çöpe at" aria-label="Çöpe at">🗑️<span> Çöpe at</span></button>';
+function alisBaslikYaz() {
+  const n = new Set(alisCanli().map(x => x.fid)).size;
+  $("alisBaslik").innerText = "💰 " + (alisAcik.idler.length > 1 ? n + " fatura, " + alisCanli().length + " ürün" : (tumFaturalar[alisAcik.idler[0]] || {}).baslik || "Fatura");
+}
+
+/* ---------- ÜRÜNÜ ÇÖPE ATMA (fiyat penceresinde) ----------
+   Ürün faturadan hemen çıkar, Excel'e, XML'e ve toplama girmez. Satırdan "Geri al" ya da Çöp Kutusu'ndan geri yüklenir. Sayfa yerinde kalsın diye satır silinmez, kapanır. */
+const alisCanli = () => alisAcik.l.filter(x => !x.cop);
+let alisKuyruk = Promise.resolve(), alisTasinan = 0;   // art arda basılan satırlar sırayla yazılır
+function alisSira(is) { alisTasinan++; return alisKuyruk = alisKuyruk.then(is).finally(() => { alisTasinan--; }); }
+function alisCopCiz(i) {
+  const x = alisAcik.l[i], k = $("alis" + i);
+  k.classList.toggle("copte", !!x.cop);
+  k.querySelector(".alis-ad").innerHTML = !x.cop ? alisAdHtml(x, i) : '<div class="alis-copte"><span>🗑️ <b>' + esc(x.ad) + '</b> ' + (x.cop.bekle ? "çöpe atılıyor…" : x.cop.fatura ? "faturasıyla birlikte çöpe atıldı" : "çöpe atıldı, Excel'e girmez") + '</span>' +
+    (x.cop.bekle || x.cop.fatura ? "" : '<button type="button" class="btn-inline btn-success" onclick="alisGeriAl(' + i + ')">♻️ Geri al</button>') + '</div>';
+  alisBaslikYaz(); alisToplamCiz();
+}
+function alisCopeAt(i) {
+  if (!alisAcik || alisDuzeltiliyor || alisKaydediliyor || alisAcik.l[i].cop) return;
+  const pencere = alisAcik, x = pencere.l[i], id = x.fid, son = alisCanli().filter(y => y.fid === id).length < 2;
+  if (son && !confirm("Bu faturada başka ürün yok. Fatura bütünüyle çöp kutusuna taşınsın mı?")) return;
+  x.cop = { bekle: true }; alisCopCiz(i);
+  return alisSira(async () => {
+    try {
+      if (son) { await faturalariCopeAt([id]); x.cop = { fatura: true }; }
+      else x.cop = await faturaKalemTasi(id, "cop", { barkod: x.b, sira: x.sira, urun: x.ad });
+    } catch (e) { x.cop = null; alert(x.ad + " çöpe atılamadı: " + hataMetni(e)); }
+    if (alisAcik === pencere) alisCopCiz(i);
+  });
+}
+function alisGeriAl(i) {
+  if (!alisAcik || alisKaydediliyor || !alisAcik.l[i].cop) return;
+  const pencere = alisAcik, x = pencere.l[i], eski = x.cop;
+  return alisSira(async () => {
+    if (x.cop !== eski || eski.bekle) return;
+    try { await faturaKalemTasi(x.fid, "geri", eski); x.cop = null; }
+    catch (e) { alert("Geri alınamadı: " + hataMetni(e)); }
+    if (alisAcik === pencere) { alisCopCiz(i); alisSatirCiz(i); }
+  });
+}
 
 /* ---------- AD VE BARKOD DÜZELTME (fiyat penceresinde) ----------
    Hemen faturaya yazılır; miktar, tarih ve yazılmış fiyatlar aynı kalır. İstenirse şubenin ürün listesi de düzeltilir. */
@@ -126,7 +166,7 @@ async function alisDuzeltKaydet(i) {
   const yazilan = barkodTemizle(al("b").value), eskiB = x.b, b = !yazilan ? eskiB : subeListeId(sube) === urunListeId ? barkodCoz(yazilan) : yazilan, listedeki = subeUrunAdi(b, sube), listeye = al("liste").checked;
   let ad = urunAdiSade(al("ad").value);
   if (!gecerliBarkod(b)) { alert("Geçerli bir barkod girin (boşluk veya / içeremez, en fazla 64 karakter)."); al("b").focus(); return; }
-  const cift = l.findIndex((y, j) => j !== i && y.fid === id && y.b === b);
+  const cift = l.findIndex((y, j) => j !== i && !y.cop && y.fid === id && y.b === b);
   if (cift >= 0) { alert(b + " barkodu bu faturada zaten #" + (l[cift].sira || cift + 1) + " sırada: " + l[cift].ad + "\nİki satırı birleştirmek için faturayı ✏️ Düzenle ile açın."); al("b").focus(); return; }
   if (b !== eskiB && listedeki && ad === urunAdiSade(x.ad)) ad = listedeki;   // yalnız barkod düzeltildi: adı yeni barkodun ürününden gelir
   if (ad.length < 2) { alert("Ürünün adını yazın."); al("ad").focus(); return; }
@@ -175,8 +215,8 @@ async function alisDuzeltKaydet(i) {
 }
 const sayiYaz4 = n => (+n).toLocaleString("tr-TR", { maximumFractionDigits: 4, useGrouping: false });
 const paraYaz = n => n.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const alisIz = id => JSON.stringify(alisAcik.l.filter(x => x.fid === id).map(x => [x.f, x.k ? x.n : 0, x.i, x.yeniS]).filter(x => String(x[0]).trim() || String(x[3]).trim()));
-const alisDegisen = () => alisAcik.idler.filter(id => alisIz(id) !== alisAcik.ilk[id]);   // fiyatı yazılıp kaydedilmemiş faturalar
+const alisIz = x => String(x.f).trim() || String(x.yeniS).trim() ? JSON.stringify([x.f, x.k ? x.n : 0, x.i, x.yeniS]) : "";
+const alisDegisen = () => alisAcik.idler.filter(id => alisCanli().some(x => x.fid === id && alisIz(x) !== x.iz));   // fiyatı yazılıp kaydedilmemiş faturalar
 function yeniSatis(x) {   // yazılan satış fiyatı; boş ya da eskisiyle aynıysa 0, anlaşılmazsa null
   if (!String(x.yeniS).trim()) return 0;
   const n = alisSayi(x.yeniS);
@@ -215,8 +255,8 @@ function alisToplamHtml(satirlar) {   // kâğıttaki "Net Tutar" ve "Toplam Tut
     (oran.size ? '<div>' + [...oran].sort((a, b) => a[0] - b[0]).map(([o, v]) => "KDV %" + sayiYaz(o) + ": " + paraYaz(v)).join(" · ") + '</div>' : "") : "") + (belirsiz ? '<div class="artti">' + belirsiz + " ürünün KDV oranı seçilmemiş</div>" : "");
 }
 function alisToplamCiz(fid) {   // fid: yalnız o faturanın başlığı ile en alttaki toplam yenilenir
-  $("alisListe").querySelectorAll(".alis-fatura").forEach(d => { if (!fid || d.dataset.id === fid) d.querySelector(".alis-fatura-toplam").innerHTML = alisToplamHtml(alisAcik.l.filter(x => x.fid === d.dataset.id)); });
-  $("alisToplam").innerHTML = alisToplamHtml(alisAcik.l);
+  $("alisListe").querySelectorAll(".alis-fatura").forEach(d => { if (!fid || d.dataset.id === fid) d.querySelector(".alis-fatura-toplam").innerHTML = alisToplamHtml(alisCanli().filter(x => x.fid === d.dataset.id)); });
+  $("alisToplam").innerHTML = alisToplamHtml(alisCanli());
 }
 function alisYaz(e) { const i = +e.dataset.i; alisAcik.l[i][e.dataset.a] = e.value; alisSatirCiz(i); alisToplamCiz(alisAcik.l[i].fid); }
 function alisBirim(i, koli) { alisAcik.l[i].k = koli; alisSatirCiz(i); alisToplamCiz(alisAcik.l[i].fid); if (koli && !alisAcik.l[i].n) $("alis" + i).querySelector('[data-a="n"]').focus(); }
@@ -236,8 +276,11 @@ let alisKaydediliyor = false;
 async function alisKaydet(excel) {
   if (!alisAcik || alisKaydediliyor) return;
   if (alisDuzeltiliyor || $("alisListe").querySelector("[data-d]")) { alert("Önce ad / barkod düzeltmesini bitirin: ✅ Düzelt ya da Vazgeç."); const a = $("alisListe").querySelector("[data-d]"); if (a) a.scrollIntoView({ block: "center" }); return; }
-  const { idler, l } = alisAcik, cok = idler.length > 1, hata = l.findIndex(x => alisSonuc(x).hata), nerede = x => (cok ? (tumFaturalar[x.fid] || {}).baslik + ", " : "") + (x.sira || l.indexOf(x) + 1) + ". satır";
-  if (hata >= 0) { const k = $("alis" + hata); k.scrollIntoView({ block: "center" }); alert(nerede(l[hata]) + ": " + alisSonuc(l[hata]).hata); return; }
+  if (alisTasinan) { uyari("⏳ Çöpe atılan ürünler kaydediliyor…", false, 3000); await alisKuyruk; if (!alisAcik || alisKaydediliyor) return; }
+  const tum = alisAcik.l, l = alisCanli(), idler = alisAcik.idler.filter(id => l.some(x => x.fid === id));   // çöpe atılan ürünler kaydedilmez, Excel'e girmez
+  if (!l.length) { alisKapat(true); return; }
+  const cok = idler.length > 1, hata = tum.findIndex(x => !x.cop && alisSonuc(x).hata), nerede = x => (cok ? (tumFaturalar[x.fid] || {}).baslik + ", " : "") + (x.sira || tum.indexOf(x) + 1) + ". satır";
+  if (hata >= 0) { const k = $("alis" + hata); k.scrollIntoView({ block: "center" }); alert(nerede(tum[hata]) + ": " + alisSonuc(tum[hata]).hata); return; }
   const alislar = {}, koli = {}, satis = {}, listeler = {}, kdvler = {};   // satis: {liste: {barkod: yeni satış fiyatı}}, kdvler: {liste: {barkod: oran; null: otomatik orana döndü}}
   alisKdvDegisen().forEach(x => { (kdvler[x.lid] = kdvler[x.lid] || {})[listeBarkodu(x)] = x.kdv === x.kdvOto ? null : x.kdv; listeler[x.lid] = x.ls; });
   idler.forEach(id => { alislar[id] = {}; });
@@ -246,12 +289,15 @@ async function alisKaydet(excel) {
     const sat = s ? [s, g[5] > 0 ? g[5] : x.satis || 0] : [g[4] || 0, g[5] || 0];   // önceki değişiklik etiketli kalır
     if (s) {
       const m = satis[x.lid] = satis[x.lid] || {}, b = listeBarkodu(x);
-      if (m[b] && m[b] !== s) { $("alis" + l.indexOf(x)).scrollIntoView({ block: "center" }); alert(x.ad + " için iki faturada farklı satış fiyatı yazdınız (" + paraYaz(m[b]) + " ve " + paraYaz(s) + "). Aynı fiyatı yazın ya da birini silin."); return; }
+      if (m[b] && m[b] !== s) { $("alis" + tum.indexOf(x)).scrollIntoView({ block: "center" }); alert(x.ad + " için iki faturada farklı satış fiyatı yazdınız (" + paraYaz(m[b]) + " ve " + paraYaz(s) + "). Aynı fiyatı yazın ya da birini silin."); return; }
       m[b] = s; listeler[x.lid] = x.ls;
     }
     if (r.net || sat[0]) alislar[x.fid][x.b] = [r.net ? r.fiyat : 0, r.net ? r.koli : 0, r.net ? String(x.i).trim() : "", x.eski === undefined ? null : x.eski].concat(sat);
     if (r.net && !x.kg && (alisKoli[x.b] || 0) !== r.koli) koli[x.b] = r.koli;
   }
+  const yazilan = Object.values(alislar).reduce((n, a) => n + Object.values(a).filter(g => g[0]).length, 0);
+  // Çöpteki ürünün önceden kaydedilmiş fiyatı durur: geri yüklenirse yeniden yazılmasın
+  idler.forEach(id => ((tumFaturalar[id] || {}).copKalemler || []).forEach(k => { const g = (alisBellek.get(id) || {})[k.barkod]; if (g && !alislar[id][k.barkod]) alislar[id][k.barkod] = g; }));
   alisKaydediliyor = $("btnAlisKaydet").disabled = $("btnAlisExcel").disabled = true;
   try {
     const degisen = alisDegisen(), say = o => Object.values(o).reduce((n, m) => n + Object.keys(m).length, 0), satisSay = say(satis), kdvSay = say(kdvler);
@@ -272,7 +318,7 @@ async function alisKaydet(excel) {
       for (const lid in kdvler) for (const b in kdvler[lid]) { const y = listeler[lid][b] = Object.assign({}, listeler[lid][b]); if (kdvler[lid][b] === null) delete y.kd; else y.kd = kdvler[lid][b]; }
     }
     alisKapat(true);
-    uyari("💾 " + (cok ? idler.length + " faturada " : "") + Object.values(alislar).reduce((n, a) => n + Object.values(a).filter(g => g[0]).length, 0) + " ürünün alış fiyatı kaydedildi" + (satisSay ? "\n🏷️ " + satisSay + " ürünün satış fiyatı değişti" : "") + (kdvSay ? "\n🧮 " + kdvSay + " ürünün KDV oranı değişti" : ""), false, 3500);
+    uyari("💾 " + (cok ? idler.length + " faturada " : "") + yazilan + " ürünün alış fiyatı kaydedildi" + (satisSay ? "\n🏷️ " + satisSay + " ürünün satış fiyatı değişti" : "") + (kdvSay ? "\n🧮 " + kdvSay + " ürünün KDV oranı değişti" : ""), false, 3500);
     if (excel) await (cok ? seciliExcelIndir(idler) : excelIndir(idler[0], l[0].ls));
   } catch (e) { alert("Kaydedilemedi: " + hataMetni(e) + "\nYazdıklarınız ekranda duruyor."); }
   finally { alisKaydediliyor = $("btnAlisKaydet").disabled = $("btnAlisExcel").disabled = false; }
