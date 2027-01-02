@@ -1625,6 +1625,10 @@ td {
 .fk-kutu b { display: block; margin-top: 6px; font-size: 22px; line-height: 1.25; color: #0f172a; overflow-wrap: anywhere; }
 .fk-kutu span { font-size: 12px; font-weight: 400; }
 .fk-kutu input { min-height: 46px; margin-top: 4px; padding: 0 10px; font-size: 22px; font-weight: 700; }
+#fkOneri { max-height: 44vh; overflow-y: auto; }
+#fkCesit { max-height: 46vh; overflow-y: auto; margin-top: 12px; }
+.fk-cesit-bas { font-size: 14px; font-weight: 700; color: #334155; }
+#fkCesit summary { min-height: 44px; padding: 10px 2px; font-size: 14px; font-weight: 700; color: #475569; cursor: pointer; }
 .fk-satir { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid #e5e8eb; }
 .fk-satir b { overflow-wrap: anywhere; }
 .fk-satir span { display: block; font-size: 12px; color: #64748b; }
@@ -2219,9 +2223,10 @@ td {
       <div id="fiyatReader"></div>
       <button type="button" class="btn btn-primary" onclick="fkKamera()">📷 Kamerayı Aç / Kapat</button>
       <div class="barkodlu-kutu" style="margin-top:12px;">
-        <input type="text" id="fkBarkod" inputmode="numeric" autocomplete="off" placeholder="Barkodu elle yazın" aria-label="Barkod" onkeydown="if(event.key==='Enter'){event.preventDefault();fkYazildi();}">
+        <input type="text" id="fkBarkod" autocomplete="off" placeholder="Barkod ya da ürün adı yazın" aria-label="Barkod ya da ürün adı" oninput="fkAraYaz()" onkeydown="if(event.key==='Enter'){event.preventDefault();fkYazildi();}">
         <button type="button" class="btn-inline btn-success" onclick="fkYazildi()">Devam</button>
       </div>
+      <div id="fkOneri" class="oneri-liste"></div>
     </div>
     <div id="fkListeKart" class="card" style="display:none;">
       <h3><span>Fiyatı değişecekler (<span id="fkSayac">0</span>)</span></h3>
@@ -3093,16 +3098,16 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270102-4"></script>
-<script src="katalog.js?v=20270102-4"></script>
-<script src="firebase-cloud.js?v=20270102-4"></script>
-<script src="bolumler.js?v=20270102-4"></script>
-<script src="alis-fiyat.js?v=20270102-4"></script>
-<script src="pdf-liste.js?v=20270102-4"></script>
-<script src="duyuru.js?v=20270102-4"></script>
-<script src="tahsilat.js?v=20270102-4"></script>
-<script src="yedek.js?v=20270102-4"></script>
-<script src="zam.js?v=20270102-4"></script>
-<script src="fiyat-kontrol.js?v=20270102-4"></script>
+<script src="barkod-okuyucu.js?v=20270102-5"></script>
+<script src="katalog.js?v=20270102-5"></script>
+<script src="firebase-cloud.js?v=20270102-5"></script>
+<script src="bolumler.js?v=20270102-5"></script>
+<script src="alis-fiyat.js?v=20270102-5"></script>
+<script src="pdf-liste.js?v=20270102-5"></script>
+<script src="duyuru.js?v=20270102-5"></script>
+<script src="tahsilat.js?v=20270102-5"></script>
+<script src="yedek.js?v=20270102-5"></script>
+<script src="zam.js?v=20270102-5"></script>
+<script src="fiyat-kontrol.js?v=20270102-5"></script>
 </body>
 </html>
