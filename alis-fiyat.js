@@ -1,11 +1,11 @@
 /* ALIŞ FİYATI (yalnız yönetici): tedarikçi faturasındaki koli ya da adet fiyatı ve iskonto yazılır, adet başı net alış (KDV hariç) burada hesaplanır.
    Excel'e yalnız sonuç, düz rakam olarak gider: stok programı formüllü hücreyi okumuyor.
-   Firestore: fiyatKovalari/alis_<fatura> → {alis: {barkod: [fiyat, kolideki adet (0: fiyat bir adedin), "5-5", eski alış (null: yoktu), yeni satış (0: yazılmadı), o andaki satış]}}; fiyatKovalari/alis_koli → {koli: {barkod: adet}} son girilen koli içi adetler.
+   Firestore: fiyatKovalari/alis_<fatura> → {alis: {barkod: [fiyat, kolideki adet (0: fiyat bir adedin), "5-5", eski alış (null: yoktu), yeni satış (0: yazılmadı), o andaki satış, KDV dahil yazıldıysa yazılan fiyat, ayrılan oran]}} (ilk sayı hep KDV hariçtir); fiyatKovalari/alis_koli → {koli: {barkod: adet}} son girilen koli içi adetler.
    KDV: seçilen oran şubenin fiyat listesine yazılır (fiyatKovalari/<şube>_kNN → fiyat.<barkod>.kd), ürünün bütün Excel ve XML'lerinde o kullanılır.
    Personel bu koleksiyonu okuyamaz. */
 const alisBelge = id => db.collection("fiyatKovalari").doc("alis_" + id);
 const alisBellek = new Map();   // fatura → {barkod: [fiyat, koli, iskonto]}
-let alisKoli = null, alisAcik = null;   // alisAcik: {idler: [açık faturalar], l: [{fid: fatura, lid: ürün listesi, ls: listedeki fiyatlar, b, ad, adet, kg, kdv, eski, f, k, n, i, iz: açılıştaki yazılanlar, cop: çöpe atıldıysa kaydı}]}
+let alisKoli = null, alisAcik = null;   // alisAcik: {idler: [açık faturalar], l: [{fid: fatura, lid: ürün listesi, ls: listedeki fiyatlar, b, ad, adet, kg, kdv, eski, f, k, n, i, iz: açılıştaki yazılanlar, cop: çöpe atıldıysa kaydı, d: fiyat KDV dahil yazıldı (KDV ayrılır), f0: açılıştaki fiyat}]}
 
 function iskontoCoz(v) {   // "5-5", "1,5-4,5", "%8" → [5, 5]; anlaşılmazsa null
   const t = String(v == null ? "" : v).replace(/[%\s]+/g, " ").trim();
@@ -68,24 +68,26 @@ async function alisGirAc(ozel) {   // ozel: fatura ya da faturaların listesi; v
     alisAcik = { idler: fl.map(([id]) => id), l: fl.flatMap(([id, f], n) => {
       const giris = girisler[n], lid = subeListeId(faturaSubeId(f)), liste = listeler[lidler.indexOf(lid)];
       return f.kalemler.map(k => {
-        const g = giris[k.barkod], fy = liste[k.barkod] || liste[barkodCoz(k.barkod)] || {}, ad = kalemAdi(k, faturaSubeId(f)), kg = kalemKg(k), koli = kg ? 0 : alisKoli[k.barkod] || 0;
-        return { fid: id, lid, ls: liste, b: k.barkod, sira: k.sira, ad: ad || "Adsız ürün", adet: +k.adet || 0, kg, ...kdvBilgisi(ad, fy, k.barkod), eski: eskiAlis(g, fy), liste: fy.a, f: g ? sayiYaz4(g[0]) : "", k: g ? g[1] > 0 : koli > 0, n: g ? g[1] || koli || "" : koli || "", i: g ? g[2] : "", satis: fy.s, yeniS: "" };
+        const g = giris[k.barkod], fy = liste[k.barkod] || liste[barkodCoz(k.barkod)] || {}, ad = kalemAdi(k, faturaSubeId(f)), kg = kalemKg(k), koli = kg ? 0 : alisKoli[k.barkod] || 0, kdv = kdvBilgisi(ad, fy, k.barkod);
+        const d = !!g && g[6] > 0 && g[7] === kdv.kdv, yazilan = g ? sayiYaz4(d ? g[6] : g[0]) : "";   // ürünün KDV oranı sonradan değiştiyse kayıtlı KDV hariç fiyat gösterilir
+        return { fid: id, lid, ls: liste, b: k.barkod, sira: k.sira, ad: ad || "Adsız ürün", adet: +k.adet || 0, kg, ...kdv, eski: eskiAlis(g, fy), liste: fy.a, f: yazilan, f0: yazilan, d, k: g ? g[1] > 0 : koli > 0, n: g ? g[1] || koli || "" : koli || "", i: g ? g[2] : "", satis: fy.s, yeniS: "" };
       });
     }) };
     alisAcik.l.forEach(x => { x.iz = alisIz(x); });
     alisBaslikYaz();
     $("btnAlisExcel").innerText = cok ? "📊 Kaydet, " + fl.length + " faturayı Excel indir" : "📊 Kaydet ve Excel indir";
     $("alisListe").innerHTML = alisAcik.l.map((x, i) => (cok && (!i || alisAcik.l[i - 1].fid !== x.fid) ? alisFaturaHtml(x.fid) : "") + '<div class="alis-satir" id="alis' + i + '"><div class="alis-ad">' + alisAdHtml(x, i) + '</div>' +
-      '<label>Yeni alış (KDV hariç)<input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
+      '<label><span class="alis-fiyat-ad"></span><input data-i="' + i + '" data-a="f" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc(x.f) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
       '<div class="alis-eski">Eski alış (adet)<output></output></div>' +
       '<div class="alis-birim" role="group" aria-label="Fiyat birimi">' + (x.kg ? '<span class="not">KG fiyatı</span>' : '<button type="button" onclick="alisBirim(' + i + ',false)">Adet</button><button type="button" onclick="alisBirim(' + i + ',true)">Koli</button>') + '</div>' +
       '<label class="alis-koli">Kolide kaç adet<input data-i="' + i + '" data-a="n" inputmode="numeric" autocomplete="off" placeholder="12" value="' + esc(x.n) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
       '<label>İskonto %<input data-i="' + i + '" data-a="i" inputmode="text" autocomplete="off" placeholder="5 ya da 5-5" value="' + esc(x.i) + '" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
       '<label>Satış fiyatı<input data-i="' + i + '" data-a="yeniS" inputmode="decimal" autocomplete="off" placeholder="' + (x.satis > 0 ? sayiYaz4(x.satis) : "yok") + '" value="" oninput="alisYaz(this)" onkeydown="alisTus(event)"></label>' +
-      '<label class="alis-kdv">KDV<select data-i="' + i + '" onchange="alisKdv(this)">' + kdvSecenekleri(x) + '</select></label>' +
+      '<div class="alis-kdv"><label>KDV<select data-i="' + i + '" onchange="alisKdv(this)">' + kdvSecenekleri(x) + '</select></label><button type="button" class="alis-ayir" onclick="alisAyir(' + i + ')"></button></div>' +
       '<div class="alis-net" role="status"></div></div>').join("");
     alisAcik.l.forEach((_, i) => alisSatirCiz(i));
     alisToplamCiz();
+    $("alisHepsiAyir").checked = alisAcik.l.every(x => x.d);
     $("alisModal").style.display = "flex";
     $("alisModal").scrollTop = $("alisListe").scrollTop = 0;
   } catch (e) { $("okunduUyari").style.display = "none"; alisAcik = null; alert("Fiyatlar getirilemedi: " + hataMetni(e)); }
@@ -102,6 +104,12 @@ function alisKdv(e) {
     if (y.lid !== x.lid || listeBarkodu(y) !== b) return;
     y.kdv = +e.value; $("alis" + i).querySelector(".alis-kdv select").innerHTML = kdvSecenekleri(y); alisSatirCiz(i);
   });
+  alisToplamCiz();
+}
+/* KDV ayırma: kâğıttaki fiyat KDV dahilse kutuya olduğu gibi yazılır, seçili orandan KDV hariç alış hesaplanır. Kutudaki sayı değişmez, oran değişince yeniden ayrılır. */
+function alisAyir(i) { const x = alisAcik.l[i]; x.d = !x.d; alisSatirCiz(i); alisToplamCiz(x.fid); $("alisHepsiAyir").checked = alisCanli().every(y => y.d); }
+function alisHepsiAyir(ac) {   // önceden kaydedilmiş ve bu açılışta değiştirilmemiş fiyatlara dokunulmaz
+  alisAcik.l.forEach((x, i) => { if (x.cop || (x.f0 && x.f === x.f0)) return; x.d = ac; alisSatirCiz(i); });
   alisToplamCiz();
 }
 const alisKdvDegisen = () => alisCanli().filter(x => x.kdv !== x.kdvIlk);
@@ -215,29 +223,33 @@ async function alisDuzeltKaydet(i) {
 }
 const sayiYaz4 = n => (+n).toLocaleString("tr-TR", { maximumFractionDigits: 4, useGrouping: false });
 const paraYaz = n => n.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const alisIz = x => String(x.f).trim() || String(x.yeniS).trim() ? JSON.stringify([x.f, x.k ? x.n : 0, x.i, x.yeniS]) : "";
+const alisIz = x => String(x.f).trim() || String(x.yeniS).trim() ? JSON.stringify([x.f, x.k ? x.n : 0, x.i, x.yeniS].concat(x.d && String(x.f).trim() ? ["KDV", x.kdv] : [])) : "";
 const alisDegisen = () => alisAcik.idler.filter(id => alisCanli().some(x => x.fid === id && alisIz(x) !== x.iz));   // fiyatı yazılıp kaydedilmemiş faturalar
 function yeniSatis(x) {   // yazılan satış fiyatı; boş ya da eskisiyle aynıysa 0, anlaşılmazsa null
   if (!String(x.yeniS).trim()) return 0;
   const n = alisSayi(x.yeniS);
   return !(n > 0) || /[^\d.,\s₺]/.test(x.yeniS) ? null : n === x.satis ? 0 : n;
 }
-function alisSonuc(x) {   // → {bos} | {hata} | {fiyat, koli, net}
+function alisSonuc(x) {   // → {bos} | {hata} | {fiyat (KDV hariç), koli, net, yazilan (kutudaki)}
   if (yeniSatis(x) === null) return { hata: "Satış fiyatı anlaşılmadı" };
   if (!String(x.f).trim()) return { bos: true };
   const fiyat = alisSayi(x.f), koli = x.k ? (/^\d{1,4}$/.test(String(x.n).trim()) ? +x.n : 0) : 0;
   if (!(fiyat > 0) || /[^\d.,\s₺]/.test(x.f)) return { hata: "Fiyat anlaşılmadı" };
   if (x.k && !koli) return { hata: "Kolide kaç adet olduğunu yazın" };
   if (!iskontoCoz(x.i)) return { hata: "İskonto anlaşılmadı. Örnek: 5-5" };
-  return { fiyat, koli, net: netAlis(fiyat, koli, x.i) };
+  if (x.d && typeof x.kdv !== "number") return { hata: "KDV'yi ayırmak için KDV oranını seçin" };
+  const haric = x.d ? fiyat / (1 + x.kdv / 100) : fiyat;
+  return { fiyat: haric, koli, net: netAlis(haric, koli, x.i), yazilan: fiyat };
 }
 function alisSatirCiz(i) {
   const x = alisAcik.l[i], k = $("alis" + i), r = alisSonuc(x), n = k.querySelector(".alis-net");
   k.classList.toggle("koli", !!x.k); k.classList.toggle("tamam", !!r.net); k.classList.toggle("hatali", !!r.hata);
   k.querySelectorAll(".alis-birim button").forEach((b, j) => { b.classList.toggle("active", !!j === !!x.k); b.setAttribute("aria-pressed", !!j === !!x.k); });
   k.querySelector(".alis-eski output").textContent = x.eski > 0 ? paraYaz(x.eski) : "yok";
+  k.querySelector(".alis-fiyat-ad").textContent = x.d ? "Yeni alış (KDV dahil)" : "Yeni alış (KDV hariç)";
+  const ayir = k.querySelector(".alis-ayir"); ayir.textContent = !x.d ? "KDV ayır" : r.net ? "✓ Ayrıldı" : "✓ Ayır"; ayir.classList.toggle("active", !!x.d); ayir.setAttribute("aria-pressed", !!x.d);
   const fark = r.net && x.eski > 0 ? (r.net / x.eski - 1) * 100 : 0;
-  n.innerHTML = r.hata ? "⚠️ " + r.hata : r.net ? (x.eski > 0 ? "Eski " + paraYaz(x.eski) + " → Yeni" : "Alış") + " <b>" + paraYaz(r.net) + " TL</b>" + (Math.abs(fark) >= 0.5 ? ' <em class="' + (fark > 0 ? "artti" : "dustu") + '">' + (fark > 0 ? "▲ %" : "▼ %") + sayiYaz(Math.round(Math.abs(fark) * 10) / 10) + '</em>' : "") + " KDV hariç" + "<br>" + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + " = " + paraYaz(r.net * x.adet) + " TL + KDV" :
+  n.innerHTML = r.hata ? "⚠️ " + r.hata : r.net ? (x.d ? '<span class="alis-ayrim">' + paraYaz(r.yazilan) + " = " + paraYaz(r.fiyat) + " + KDV " + paraYaz(r.yazilan - r.fiyat) + "</span>" : "") + (x.eski > 0 ? "Eski " + paraYaz(x.eski) + " → Yeni" : "Alış") + " <b>" + paraYaz(r.net) + " TL</b>" + (Math.abs(fark) >= 0.5 ? ' <em class="' + (fark > 0 ? "artti" : "dustu") + '">' + (fark > 0 ? "▲ %" : "▼ %") + sayiYaz(Math.round(Math.abs(fark) * 10) / 10) + '</em>' : "") + " KDV hariç" + "<br>" + sayiYaz(x.adet) + (x.kg ? " KG" : " adet") + " = " + paraYaz(r.net * x.adet) + " TL + KDV" :
     (x.liste > 0 ? "Yazılmazsa eski alış kalır: " + paraYaz(x.liste) + " TL KDV hariç" : "Listede alış fiyatı yok");
   if (!r.hata) n.innerHTML += karYazisi(x, r);
 }
@@ -292,7 +304,7 @@ async function alisKaydet(excel) {
       if (m[b] && m[b] !== s) { $("alis" + tum.indexOf(x)).scrollIntoView({ block: "center" }); alert(x.ad + " için iki faturada farklı satış fiyatı yazdınız (" + paraYaz(m[b]) + " ve " + paraYaz(s) + "). Aynı fiyatı yazın ya da birini silin."); return; }
       m[b] = s; listeler[x.lid] = x.ls;
     }
-    if (r.net || sat[0]) alislar[x.fid][x.b] = [r.net ? r.fiyat : 0, r.net ? r.koli : 0, r.net ? String(x.i).trim() : "", x.eski === undefined ? null : x.eski].concat(sat);
+    if (r.net || sat[0]) alislar[x.fid][x.b] = [r.net ? r.fiyat : 0, r.net ? r.koli : 0, r.net ? String(x.i).trim() : "", x.eski === undefined ? null : x.eski].concat(sat, r.net && x.d ? [r.yazilan, x.kdv] : []);
     if (r.net && !x.kg && (alisKoli[x.b] || 0) !== r.koli) koli[x.b] = r.koli;
   }
   const yazilan = Object.values(alislar).reduce((n, a) => n + Object.values(a).filter(g => g[0]).length, 0);

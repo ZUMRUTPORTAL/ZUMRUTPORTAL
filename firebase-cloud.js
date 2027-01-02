@@ -4125,7 +4125,8 @@ async function personelYetkiKaydet() {
 /* FATURADAN ÇÖPE ATILAN ÜRÜNLER: faturanın copKalemler alanında durur. kalemler'de olmadıkları için Excel, XML, PDF ve toplamlara girmezler.
    Alış fiyatı buraya yazılmaz (personel kendi faturasını okur). updatedAt'e dokunulmaz: faturanın günü odur. */
 const copKimlik = k => [k.barkod, k.sira, k.silinme].join("|");
-async function faturaKalemTasi(id, yon, k) {   // yon: "cop" | "geri" | "sil" → taşınan kalem
+async function faturaKalemTasi(id, yon, k) {   // yon: "cop" | "geri" | "sil" (k birden çok kalem de olabilir) → taşınan kalem
+  if (yon === "sil") return copKalemleriSil(id, [].concat(k));
   const f = tumFaturalar[id], ref = db.collection("invoices").doc(id), ayni = y => copKimlik(y) === copKimlik(k);
   let kalemler, cop, x;
   await db.runTransaction(async t => {
@@ -4143,22 +4144,70 @@ async function faturaKalemTasi(id, yon, k) {   // yon: "cop" | "geri" | "sil" �
       if (var_) var_.adet = uclu((+var_.adet || 0) + (+y.adet || 0));
       else { const j = kalemler.findIndex(q => +q.sira > +y.sira); kalemler.splice(j < 0 ? kalemler.length : j, 0, y); }   // eski sırasına
     }
-    t.update(ref, yon === "sil" ? { copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() } : { kalemler, copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() });
+    t.update(ref, { kalemler, copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() });
   });
   for (const g of new Set([f, tumFaturalar[id]])) if (g) { g.kalemler = kalemler; g.copKalemler = cop; }   // canlı dinleyici gelmeden Excel de doğru olsun
-  const n = { cop: "çöpe atıldı", geri: "çöpten geri yüklendi", sil: "çöpten kalıcı silindi" }[yon], sube = faturaSubeId(f || {});
+  const n = { cop: "çöpe atıldı", geri: "çöpten geri yüklendi" }[yon], sube = faturaSubeId(f || {});
   islemKaydet("urun_cop", ("'" + ((f || {}).baslik || "") + "' — " + (x.urun || x.barkod) + " (" + x.barkod + ", " + sayiYaz(+x.adet || 0) + ") " + n).slice(0, 300), id, sube);
   copKutusuCiz(); faturaListesiGuncelle(); portalOzetCiz();
   return x;
 }
+async function copKalemleriSil(id, l) {
+  const f = tumFaturalar[id], ref = db.collection("invoices").doc(id), sil = new Set(l.map(copKimlik));
+  let cop;
+  await db.runTransaction(async t => {
+    const s = await t.get(ref);
+    cop = ((s.exists && s.data().copKalemler) || []).filter(y => !sil.has(copKimlik(y)));
+    if (s.exists) t.update(ref, { copKalemler: cop.length ? cop : firebase.firestore.FieldValue.delete() });
+  });
+  for (const g of new Set([f, tumFaturalar[id]])) if (g) g.copKalemler = cop;
+  islemKaydet("urun_cop", ("'" + ((f || {}).baslik || "") + "' — çöpten kalıcı silinen " + l.length + " ürün: " + l.map(x => (x.urun || "") + " " + x.barkod).join(", ")).slice(0, 300), id, faturaSubeId(f || {}));
+  copKutusuCiz();
+}
 const copUrunleri = () => Object.values(tumFaturalar).flatMap(f => (f.copKalemler || []).map(k => ({ f, k }))).sort((a, b) => (b.k.silinme || 0) - (a.k.silinme || 0));
 function copUrunHtml(l) {
   return '<h3 style="margin-top:16px;">📦 Faturadan çıkarılan ürünler (' + l.length + ')</h3>' + l.slice(0, 200).map(({ f, k }) =>
-    '<div class="kayitsiz-item"><div style="flex:1"><b>' + esc(kalemAdi(k, faturaSubeId(f)) || "Adsız ürün") + '</b> — ' + sayiYaz(+k.adet || 0) + (kalemKg(k) ? " KG" : " adet") +
+    '<div class="kayitsiz-item">' + copKutuHtml(copUrunAnahtar({ f, k })) + '<div style="flex:1"><b>' + esc(kalemAdi(k, faturaSubeId(f)) || "Adsız ürün") + '</b> — ' + sayiYaz(+k.adet || 0) + (kalemKg(k) ? " KG" : " adet") +
       '<div class="not">' + esc(barkodGoster(k.barkod)) + ' · 🧾 ' + esc(f.baslik || "(Başlıksız)") + ' · 🏬 ' + esc(subeAdi(faturaSubeId(f))) + ' · Silen: ' + esc(k.silen || "-") + ' · ' + esc(k.silinme ? new Date(k.silinme).toLocaleString("tr-TR") : "-") + '</div>' +
       '<div class="action-group"><button class="btn-del" style="background:#178968" data-id="' + esc(f.id) + '" data-k="' + esc(copKimlik(k)) + '" onclick="copUrunIs(this,\'geri\')">♻️ Geri Yükle</button>' +
       '<button class="btn-del" style="background:#7f1d1d" data-id="' + esc(f.id) + '" data-k="' + esc(copKimlik(k)) + '" onclick="copUrunIs(this,\'sil\')">Kalıcı Sil</button></div></div></div>').join("") +
     (l.length > 200 ? '<div class="not">İlk 200 ürün gösteriliyor.</div>' : "");
+}
+/* Toplu silme: kutular işaretlenir ya da "Hepsini seç". Yalnız ekrandaki şube süzgecine uyan kayıtlar seçilir. */
+const copSecili = new Set(), copUrunAnahtar = x => "u|" + x.f.id + "|" + copKimlik(x.k);
+const copGorunen = () => Object.values(copFaturalar).filter(subeUygun).map(f => ({ a: "f|" + f.id, f })).concat(copUrunleri().filter(x => subeUygun(x.f)).map(x => ({ a: copUrunAnahtar(x), f: x.f, k: x.k })));
+const copKutuHtml = a => '<input type="checkbox" class="cop-sec" aria-label="Seç" data-a="' + esc(a) + '"' + (copSecili.has(a) ? " checked" : "") + ' onchange="copSec(this)">';
+function copSec(e) { if (e.checked) copSecili.add(e.dataset.a); else copSecili.delete(e.dataset.a); copBarCiz(); }
+function copHepsiniSec(ac) { copSecili.clear(); if (ac) copGorunen().forEach(x => copSecili.add(x.a)); document.querySelectorAll("#copListesi .cop-sec").forEach(e => { e.checked = ac; }); copBarCiz(); }
+function copBarCiz() {
+  const n = copGorunen().length, s = copSecili.size;
+  $("copBar").style.display = n ? "" : "none";
+  $("copHepsi").checked = n > 0 && s === n; $("copHepsi").indeterminate = s > 0 && s < n;
+  $("copHepsiYazi").innerText = "Hepsini seç (" + n + ")";
+  $("btnCopTopluSil").disabled = copSiliniyor || !s;
+  $("btnCopTopluSil").innerText = copSiliniyor ? "⏳ Siliniyor…" : s ? "🗑️ Seçilen " + s + " kaydı kalıcı sil" : "🗑️ Silmek için seçin";
+}
+let copSiliniyor = false;
+async function copTopluSil() {
+  if (copSiliniyor || !aktifKullanici || aktifKullanici.rol !== "admin") return;
+  const sec = copGorunen().filter(x => copSecili.has(x.a)), fl = sec.filter(x => !x.k), ul = sec.filter(x => x.k);
+  if (!sec.length || !confirm([fl.length ? fl.length + " fatura" : "", ul.length ? ul.length + " ürün" : ""].filter(Boolean).join(" ve ") + " KALICI olarak silinecek." + (fl.length ? "\nFaturalara yazdığınız alış fiyatları da gider." : "") + "\n\nGeri alınamaz. Devam edilsin mi?")) return;
+  let silinen = 0;
+  copSiliniyor = true; copBarCiz();
+  try {
+    for (let i = 0; i < fl.length; i += 200) {
+      const l = fl.slice(i, i + 200).map(x => x.f).filter(f => copFaturalar[f.id]), w = db.batch();   // bu arada geri yüklenen silinmez
+      if (!l.length) continue;
+      l.forEach(f => { w.delete(db.collection("invoices").doc(f.id)); w.delete(alisBelge(f.id)); });
+      await w.commit();
+      silinen += l.length;
+      islemKaydet("fatura_kalici_sil", (l.length + " fatura kalıcı olarak silindi: " + l.map(f => f.baslik).join(", ")).slice(0, 300), l.length === 1 ? l[0].id : "", l.length === 1 ? faturaSubeId(l[0]) : "");
+      l.forEach(f => { delete copFaturalar[f.id]; });
+    }
+    for (const id of new Set(ul.map(x => x.f.id))) { const l = ul.filter(x => x.f.id === id).map(x => x.k); await copKalemleriSil(id, l); silinen += l.length; }
+    uyari("🗑️ " + silinen + " kayıt kalıcı olarak silindi");
+  } catch (e) { alert("Silme tamamlanamadı: " + hataMetni(e) + "\n" + silinen + " / " + sec.length + " kayıt silindi, kalanlar çöp kutusunda duruyor."); }
+  finally { copSiliniyor = false; copKutusuCiz(); }
 }
 async function copUrunIs(d, yon) {
   const f = tumFaturalar[d.dataset.id], k = f && (f.copKalemler || []).find(y => copKimlik(y) === d.dataset.k);
@@ -4178,11 +4227,13 @@ function copKutusuCiz() {
   const tarih = f => f.silinmeTarihi && typeof f.silinmeTarihi.toDate === "function" ? f.silinmeTarihi.toDate() : new Date(0);
   const rows = Object.values(copFaturalar).filter(subeUygun).sort((a, b) => tarih(b) - tarih(a));
   if ($("copSayac")) $("copSayac").innerText = Object.keys(copFaturalar).length + copUrunleri().length;
-  const urunler_ = copUrunleri().filter(x => subeUygun(x.f));
+  const urunler_ = copUrunleri().filter(x => subeUygun(x.f)), gorunen = new Set(copGorunen().map(x => x.a));
+  copSecili.forEach(a => { if (!gorunen.has(a)) copSecili.delete(a); });
+  copBarCiz();
   if (!rows.length && !urunler_.length) { el.innerHTML = '<div class="not" style="padding:12px;">Çöp kutusu boş.</div>'; return; }
   el.innerHTML = (rows.length && urunler_.length ? '<h3>🧾 Silinen faturalar (' + rows.length + ')</h3>' : "") + rows.map(f => {
     const t = tarih(f);
-    return '<div class="kayitsiz-item"><div style="flex:1">' +
+    return '<div class="kayitsiz-item">' + copKutuHtml("f|" + f.id) + '<div style="flex:1">' +
       '<b>' + esc(f.baslik || "(Başlıksız)") + '</b> — ' + esc(f.personel || "-") + ' · 🏬 ' + esc(subeAdi(faturaSubeId(f))) +
       '<div class="not">' + (f.kalemler || []).length + ' kalem / ' + toplamYaz(f.kalemler) + ' · Silen: ' + esc(f.silenKullanici || "-") +
       ' · ' + (t.getTime() > 0 ? esc(t.toLocaleString("tr-TR")) : "-") + '</div>' +

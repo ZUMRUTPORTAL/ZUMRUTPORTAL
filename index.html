@@ -1605,6 +1605,18 @@ td {
 .alis-duzelt { display: inline-block; margin: 6px 6px 0 0; min-height: 34px; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
 .alis-ad > span { display: block; }
 .alis-ad .alis-cope span { color: inherit; font-size: inherit; }
+.alis-kdv { display: flex; gap: 6px; align-items: end; min-width: 0; }
+.alis-kdv label { flex: 1; min-width: 0; }
+.alis-satir .alis-kdv select { padding: 0 0 0 8px; }
+.alis-ayir { flex: none; min-height: 46px; padding: 0 8px; border: 1px solid #94a3b8; border-radius: 10px; background: #fff; color: #334155; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.alis-ayir.active { border-color: #15803d; background: #15803d; color: #fff; }
+.alis-net .alis-ayrim { color: #15803d; font-weight: 700; }
+.alis-hepsi { margin: 6px 0; font-weight: 700; }
+.alis-hepsi input, #copBar .izin-satir input, .cop-sec { width: 22px; height: 22px; min-height: 22px; flex: none; margin: 0; }
+#copBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 12px; padding: 10px 12px; border: 1px solid #d5dde5; border-radius: 10px; }
+#copBar .izin-satir { margin: 0; }
+#copBar .btn { width: auto; margin: 0; }
+.cop-sec { align-self: flex-start; margin: 2px 10px 0 0; }
 .alis-cope { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
 .alis-satir.copte { display: block; border-left-color: #94a3b8; background: #f1f5f9; }
 .alis-satir.copte > :not(.alis-ad) { display: none; }
@@ -1690,7 +1702,7 @@ td {
 }
 @media (min-width: 900px) {
   .alis-fatura { position: sticky; top: 0; z-index: 2; }
-  .alis-satir { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, 2.2fr); align-items: end; padding: 8px 12px; margin-bottom: 6px; }
+  .alis-satir { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.05fr) minmax(0, .95fr) minmax(0, 1.05fr) minmax(0, .75fr) minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1.55fr) minmax(0, 2fr); align-items: end; padding: 8px 12px; margin-bottom: 6px; }
   .alis-ad, .alis-net, .alis-kdv { grid-column: auto; }
   .alis-ad, .alis-net { align-self: center; }
   .alis-duzelt { font-size: 12px; padding: 4px 7px; margin-right: 4px; }
@@ -2553,6 +2565,7 @@ td {
     <div id="adminSekmeCop" class="card" style="display:none;">
       <h3><span>🗑️ Çöp Kutusu</span></h3>
       <div class="not">Silinen faturalar ve fiyat girerken çöpe attığınız ürünler burada durur. Geri yükleyebilir veya kalıcı olarak silebilirsiniz. Şube seçimi üstteki şube süzgecine uyar.</div>
+      <div id="copBar" style="display:none;"><label class="izin-satir"><input type="checkbox" id="copHepsi" onchange="copHepsiniSec(this.checked)"> <b id="copHepsiYazi">Hepsini seç</b></label><button type="button" class="btn btn-danger" id="btnCopTopluSil" onclick="copTopluSil()"></button></div>
       <div id="copListesi" style="margin-top:12px;"></div>
     </div>
 
@@ -2735,7 +2748,8 @@ td {
 <div id="alisModal" role="dialog" aria-modal="true" aria-labelledby="alisBaslik">
   <div class="modal-kutu">
     <h2 id="alisBaslik">💰 Alış ve satış fiyatları</h2>
-    <div class="not">Kâğıttaki fiyatı KDV hariç, iskonto düşmeden yazın. Fiyat kolininse "Koli"ye basıp kolide kaç adet olduğunu yazın. Satış fiyatını yalnız değiştirecekseniz yazın (KDV dahil raf fiyatı): Excel'de yalnız o ürünlerin Özelkod-1'i ETIKET olur. İstemediğiniz ürünü 🗑️ ile çöpe atın, Excel'e girmez.</div>
+    <div class="not">Fiyatı iskonto düşmeden yazın. KDV dahilse oranı seçip "KDV ayır"a, koli fiyatıysa "Koli"ye basın. Satış fiyatını yalnız değişecekse yazın (KDV dahil raf fiyatı): o ürün Excel'de ETIKET olur. 🗑️ ürünü çöpe atar, Excel'e girmez.</div>
+    <label class="izin-satir alis-hepsi"><input type="checkbox" id="alisHepsiAyir" onchange="alisHepsiAyir(this.checked)"> Fiyatlar KDV dahil, hepsinde ayır</label>
     <div id="alisListe"></div>
     <div id="alisToplam" role="status"></div>
     <div class="row">
@@ -3015,15 +3029,15 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270102-1"></script>
-<script src="katalog.js?v=20270102-1"></script>
-<script src="firebase-cloud.js?v=20270102-1"></script>
-<script src="bolumler.js?v=20270102-1"></script>
-<script src="alis-fiyat.js?v=20270102-1"></script>
-<script src="pdf-liste.js?v=20270102-1"></script>
-<script src="duyuru.js?v=20270102-1"></script>
-<script src="tahsilat.js?v=20270102-1"></script>
-<script src="yedek.js?v=20270102-1"></script>
-<script src="zam.js?v=20270102-1"></script>
+<script src="barkod-okuyucu.js?v=20270102-2"></script>
+<script src="katalog.js?v=20270102-2"></script>
+<script src="firebase-cloud.js?v=20270102-2"></script>
+<script src="bolumler.js?v=20270102-2"></script>
+<script src="alis-fiyat.js?v=20270102-2"></script>
+<script src="pdf-liste.js?v=20270102-2"></script>
+<script src="duyuru.js?v=20270102-2"></script>
+<script src="tahsilat.js?v=20270102-2"></script>
+<script src="yedek.js?v=20270102-2"></script>
+<script src="zam.js?v=20270102-2"></script>
 </body>
 </html>
