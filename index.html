@@ -931,7 +931,7 @@ td {
   margin-top: 6px;
 }
 
-#kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader {
+#kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader, #fiyatReader {
   width: 100%;
   border-radius: 10px;
   overflow: hidden;
@@ -941,8 +941,8 @@ td {
   display: none;
 }
 
-#reader, #kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader { position: relative; }
-#reader video, #kayitsizReader video, #eksikReader video, #altReader video, #koliReader video, #sigaraReader video {
+#reader, #kayitsizReader, #eksikReader, #altReader, #koliReader, #sigaraReader, #fiyatReader { position: relative; }
+#reader video, #kayitsizReader video, #eksikReader video, #altReader video, #koliReader video, #sigaraReader video, #fiyatReader video {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -1617,6 +1617,26 @@ td {
 #copBar .izin-satir { margin: 0; }
 #copBar .btn { width: auto; margin: 0; }
 .cop-sec { align-self: flex-start; margin: 2px 10px 0 0; }
+/* Fiyat Kontrol ve Fiyat Gör */
+.fk-ad { margin-bottom: 2px; }
+.fk-iki { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 8px; }
+.fk-kutu { display: block; min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid #d5dde5; border-radius: 12px; background: #f8fafc; font-size: 13px; font-weight: 600; color: #475569; }
+.fk-kutu.satis { border-color: #86c5a5; background: #f0fdf4; }
+.fk-kutu b { display: block; margin-top: 6px; font-size: 22px; line-height: 1.25; color: #0f172a; overflow-wrap: anywhere; }
+.fk-kutu span { font-size: 12px; font-weight: 400; }
+.fk-kutu input { min-height: 46px; margin-top: 4px; padding: 0 10px; font-size: 22px; font-weight: 700; }
+.fk-mismar { display: flex; align-items: flex-end; gap: 10px; margin: 10px 0; }
+.fk-mismar a { flex: none; display: inline-flex; align-items: center; min-height: 46px; margin: 0; text-decoration: none; }
+.fk-mismar label { flex: 1; min-width: 0; margin: 0; font-size: 13px; }
+.fk-mismar input { min-height: 46px; margin-top: 3px; }
+.fk-satir { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid #e5e8eb; }
+.fk-satir b { overflow-wrap: anywhere; }
+.fk-satir span { display: block; font-size: 12px; color: #64748b; }
+.fk-fiyat { text-align: right; white-space: nowrap; }
+.fk-fiyat s { color: #64748b; font-size: 13px; }
+.fk-fiyat b { display: block; color: #15803d; font-size: 17px; }
+.fk-satir .action-group { display: flex; gap: 6px; margin: 0; }
+.fk-satir .action-group button { min-width: 42px; min-height: 42px; margin: 0; }
 .alis-cope { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
 .alis-satir.copte { display: block; border-left-color: #94a3b8; background: #f1f5f9; }
 .alis-satir.copte > :not(.alis-ad) { display: none; }
@@ -2046,6 +2066,14 @@ td {
         <strong>🧾 Tahsilat Dosyaları</strong>
         <span>Tahsilat ve slip fotoğraflarını ekleyin. Her gün ve şube ayrı dosyada durur.</span>
       </button>
+      <button id="portalFiyatKontrolTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('fiyat','kontrol')">
+        <strong>🏷️ Fiyat Kontrol</strong>
+        <span>Barkodu okutun, yeni satış fiyatını yazın. Değişenler birikir, hepsini Excel indirin. Yalnız yönetici.</span>
+      </button>
+      <button id="portalFiyatGorTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('fiyat','gor')">
+        <strong>🔍 Fiyat Gör</strong>
+        <span>Barkodu okutun, ürünün alış ve satış fiyatını görün. Yalnız yönetici.</span>
+      </button>
       <button id="portalManavTile" class="portal-tile tile-intake" style="display:none" onclick="portalBolumAc('yonetim','manav')">
         <strong>🥬 Manav Mal Alım</strong>
         <span>Halden dönünce şube seçip miktar, alış ve satış fiyatı girin.</span>
@@ -2175,6 +2203,39 @@ td {
   </div>
 
   <!-- SİGARA DEPOSU (bolumler.js, yalnız yönetici) -->
+  <div id="fiyatEkrani" style="display:none;">
+    <h2 class="screen-title">
+      <span id="fiyatBaslik">🏷️ Fiyat Kontrol</span>
+      <button class="btn-danger" onclick="portalAnaMenu()">Bölümlere Dön</button>
+    </h2>
+    <div class="tabs iki-sekme">
+      <button type="button" id="btnFkKontrol" onclick="fkSekmeSec('kontrol')">🏷️ Fiyat Kontrol</button>
+      <button type="button" id="btnFkGor" onclick="fkSekmeSec('gor')">🔍 Fiyat Gör</button>
+    </div>
+    <div class="card">
+      <h3>Şube</h3>
+      <div id="fkSubeler" class="row ikili"></div>
+      <div id="fkSubeNot" class="not" role="status"></div>
+    </div>
+    <div id="fkKart" class="card" style="display:none;"></div>
+    <div id="fkOkut" class="card" style="display:none;">
+      <h3>Barkodu okutun</h3>
+      <div id="fiyatReader"></div>
+      <button type="button" class="btn btn-primary" onclick="fkKamera()">📷 Kamerayı Aç / Kapat</button>
+      <div class="barkodlu-kutu" style="margin-top:12px;">
+        <input type="text" id="fkBarkod" inputmode="numeric" autocomplete="off" placeholder="Barkodu elle yazın" aria-label="Barkod" onkeydown="if(event.key==='Enter'){event.preventDefault();fkYazildi();}">
+        <button type="button" class="btn-inline btn-success" onclick="fkYazildi()">Devam</button>
+      </div>
+    </div>
+    <div id="fkListeKart" class="card" style="display:none;">
+      <h3><span>Fiyatı değişecekler (<span id="fkSayac">0</span>)</span></h3>
+      <button type="button" class="btn btn-success" id="btnFkExcel" onclick="fkExcel()">📊 Hepsini Excel indir</button>
+      <div class="not">Excel inince yeni fiyatlar portaldaki şube listesine de yazılır.</div>
+      <div id="fkListe"></div>
+      <button type="button" class="btn btn-gray" id="btnFkTemizle" style="display:none" onclick="fkTemizle()">🧹 Listeyi temizle</button>
+    </div>
+  </div>
+
   <div id="sigaraEkrani" style="display:none;">
     <h2 class="screen-title">
       <span>🚬 Sigara Deposu</span>
@@ -2971,6 +3032,8 @@ function portalYetkiAyarla(rol) {
   if (navYonetim) navYonetim.style.display = acik ? 'inline-flex' : 'none';
   document.getElementById('portalManavTile').style.display = isAdmin ? 'block' : 'none';
   document.getElementById('portalSigaraTile').style.display = isAdmin ? 'block' : 'none';
+  document.getElementById('portalFiyatKontrolTile').style.display = isAdmin ? 'block' : 'none';
+  document.getElementById('portalFiyatGorTile').style.display = isAdmin ? 'block' : 'none';
   document.getElementById('portalDuyuruTile').style.display = isAdmin ? 'block' : 'none';
   ['btnTabFaturalar', 'btnTabKayitsiz', 'btnTabKullanicilar', 'btnTabKarsilastir', 'btnTabCop', 'btnTabGecmis', 'btnTabBulut', 'btnTabDuyuru'].forEach(id => {
     const el = document.getElementById(id);
@@ -2990,7 +3053,8 @@ function portalAnaMenu() {
   document.getElementById('portalMenu').style.display = 'block';
   if (typeof kendiListemeDon === 'function') kendiListemeDon();
   if (typeof bolumKameraKapat === 'function') bolumKameraKapat();
-  ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani', 'tahsilatEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+  if (typeof fiyatKapat === 'function') fiyatKapat();
+  ['elemanEkrani', 'adminPaneli', 'eksikEkrani', 'altEkrani', 'sigaraEkrani', 'tahsilatEkrani', 'fiyatEkrani'].forEach(id => { document.getElementById(id).style.display = 'none'; });
   navAktifAyarla('navAnaMenu');
   if (typeof portalOzetCiz === 'function') portalOzetCiz();
   if (typeof mesajCiz === 'function') mesajCiz();   // iş sırasında gelen mesaj ana menüde açılır
@@ -3002,6 +3066,8 @@ function portalBolumAc(bolum, altSekme) {
     alert('Bu bölüm yalnızca yöneticilere açıktır.');
     return;
   }
+  if (bolum === 'fiyat' && (typeof aktifKullanici === 'undefined' || !aktifKullanici || aktifKullanici.rol !== 'admin')) return;
+  if (typeof fiyatKapat === 'function') fiyatKapat();
   if (bolum === 'sigara' && (typeof aktifKullanici === 'undefined' || !aktifKullanici || aktifKullanici.rol !== 'admin')) return;
   if (bolum !== 'sayim' && typeof kameraKapat === 'function') kameraKapat();
   if (bolum !== 'sayim' && typeof kendiListemeDon === 'function') kendiListemeDon();
@@ -3013,10 +3079,12 @@ function portalBolumAc(bolum, altSekme) {
   document.getElementById('altEkrani').style.display = bolum === 'alt' ? 'block' : 'none';
   document.getElementById('sigaraEkrani').style.display = bolum === 'sigara' ? 'block' : 'none';
   document.getElementById('tahsilatEkrani').style.display = bolum === 'tahsilat' ? 'block' : 'none';
+  document.getElementById('fiyatEkrani').style.display = bolum === 'fiyat' ? 'block' : 'none';
   navAktifAyarla({ sayim: 'navSayim', eksik: 'navEksik', yonetim: 'navYonetim' }[bolum] || '');
   if (bolum === 'eksik' && typeof eksikAc === 'function') eksikAc(altSekme);
   if (bolum === 'alt' && typeof altAc === 'function') altAc();
   if (bolum === 'sigara' && typeof sigaraAc === 'function') sigaraAc();
+  if (bolum === 'fiyat' && typeof fiyatAc === 'function') fiyatAc(altSekme);
   if (bolum === 'tahsilat' && typeof tahsilatAc === 'function') tahsilatAc();
   if (bolum === 'yonetim' && typeof adminSekmeDegis === 'function') {
     adminSekmeDegis(altSekme || 'faturalar');
@@ -3029,15 +3097,16 @@ function portalBolumAc(bolum, altSekme) {
   window.scrollTo(0, 0);
 }
 </script>
-<script src="barkod-okuyucu.js?v=20270102-2"></script>
-<script src="katalog.js?v=20270102-2"></script>
-<script src="firebase-cloud.js?v=20270102-2"></script>
-<script src="bolumler.js?v=20270102-2"></script>
-<script src="alis-fiyat.js?v=20270102-2"></script>
-<script src="pdf-liste.js?v=20270102-2"></script>
-<script src="duyuru.js?v=20270102-2"></script>
-<script src="tahsilat.js?v=20270102-2"></script>
-<script src="yedek.js?v=20270102-2"></script>
-<script src="zam.js?v=20270102-2"></script>
+<script src="barkod-okuyucu.js?v=20270102-3"></script>
+<script src="katalog.js?v=20270102-3"></script>
+<script src="firebase-cloud.js?v=20270102-3"></script>
+<script src="bolumler.js?v=20270102-3"></script>
+<script src="alis-fiyat.js?v=20270102-3"></script>
+<script src="pdf-liste.js?v=20270102-3"></script>
+<script src="duyuru.js?v=20270102-3"></script>
+<script src="tahsilat.js?v=20270102-3"></script>
+<script src="yedek.js?v=20270102-3"></script>
+<script src="zam.js?v=20270102-3"></script>
+<script src="fiyat-kontrol.js?v=20270102-3"></script>
 </body>
 </html>

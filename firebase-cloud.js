@@ -4273,7 +4273,7 @@ async function copKaliciSil(id) {
 let islemKayitlari = [];
 const ISLEM_ADLARI = {
   eksik_duzelt: "Ana Eksik ürün düzeltme", yedek: "Yedek alma", temizlik: "Eski kayıt temizliği", tahsilat_sil: "Tahsilat fotoğrafı silme",
-  fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)", urun_cop: "Faturadan ürün çıkarma (çöp)",
+  fatura_olustur: "Fatura oluşturma", fatura_duzenle: "Fatura düzenleme", fatura_sil: "Fatura silme (çöp)", urun_cop: "Faturadan ürün çıkarma (çöp)", fiyat_kontrol: "Fiyat Kontrol: satış fiyatı değişikliği",
   fatura_geri_yukle: "Fatura geri yükleme", fatura_kalici_sil: "Fatura kalıcı silme",
   urun_ekle: "Ürün ekleme", urun_duzenle: "Ürün düzenleme", urun_sil: "Ürün silme", urun_excel: "Ürün Excel yükleme",
   urun_listesi: "Ürün listesi güncelleme", urun_liste_degistir: "Ürün listesi toplu değiştirme",

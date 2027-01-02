@@ -1710,6 +1710,7 @@ function bolumleriSifirla() {
   if (typeof tahsilatSifirla === "function") tahsilatSifirla();
   if (typeof yedekSifirla === "function") yedekSifirla();
   if (typeof zamSifirla === "function") zamSifirla();
+  if (typeof fiyatSifirla === "function") fiyatSifirla();
   if ($("urunYukleModal")) urunYukleSec("");
   if (eksikSubeCevap) eksikSubeSec("");
   if ($("anaDuzeltModal")) anaDuzeltKapat();
